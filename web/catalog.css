@@ -1,0 +1,6 @@
+.catalog{padding:0 30px 12px;color:#526f72;font-size:12px;line-height:1.7}.catalog strong{color:#234149}@media(max-width:800px){.catalog{padding:0 15px 12px}}
+
+.analysis-switch{flex-wrap:wrap}
+.analysis-switch button[aria-pressed="true"]{background:#19776f;border-color:#19776f;color:#fff}
+.movement-rule{margin:0 30px 12px;color:#526f72;font-size:13px}
+@media(max-width:800px){.movement-rule{margin-left:15px;margin-right:15px}}

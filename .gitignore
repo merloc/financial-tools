@@ -1,0 +1,26 @@
+# Only Markdown documentation and source/script files are tracked.
+# Git control files are the sole repository-metadata exceptions.
+*
+!*/
+!.gitignore
+!.gitattributes
+!*.md
+!*.py
+!*.js
+!*.css
+!*.html
+!*.bat
+!*.ps1
+
+# Runtime/customer data and local secrets must never be tracked.
+产出/
+年报/
+样板/
+temp-user-vocab/
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.log

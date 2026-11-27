@@ -1,0 +1,4 @@
+.notice{margin:0 30px 16px;padding:10px 12px;border-left:3px solid #bb7b16;background:#fff4db;color:#5d4314;font-size:13px;line-height:1.5}
+.config-meta{padding:0 30px 12px;color:#788c8e;font-size:11px;overflow-wrap:anywhere}
+.button-link{display:inline-block;border:1px solid #d5dfdc;border-radius:5px;padding:9px 13px;color:#27565a;text-decoration:none;background:#fff}
+@media(max-width:800px){.notice{margin:0 15px 14px}.config-meta{padding:0 15px 12px}}
