@@ -84,6 +84,8 @@
 
 普通上传默认进入审核任务分支。仅数据获取需要显式参数 `mode=extraction`、`mode=data` 或 `mode=data-only`。
 
+直接运行 `python app.py` 时，如果请求端口已有同版本工作台，会复用该服务并输出地址；如果端口被旧版本或其他程序占用，会自动回退到空闲端口，不再因 `WinError 10048` 直接退出。`VERSION` 使用无 BOM UTF-8 读取，避免健康检查和启动器版本判断出现隐藏字符。
+
 每个来源任务现在保存两类兼容输出：
 
 - `results`：现有网页、筛选、复核和 Excel 导出直接消费的结果字典列表；
@@ -424,6 +426,8 @@ ExtractionPipeline.run(...)
 | 文件 | 类/函数 | 作用 |
 | --- | --- | --- |
 | app.py | upload_task_stage | 默认审核模式与显式数据获取模式判定 |
+| app.py | existing_workbench | 检测端口上是否为指定版本的现有工作台 |
+| app.py | create_local_server | 启动服务；同版本复用，端口冲突时回退到空闲端口 |
 | app.py | process | 任务主流程、提取或审核分支、复核回填、统一结果构造 |
 | app.py | task_metadata | 结果生成版本、历史任务、来源任务信息 |
 | app.py | delete_tasks | 仅删除已完成任务 JSON，不删除上传原文件 |
@@ -665,7 +669,7 @@ audit_core/
 
 | 文件 | 行数量级 | 主要职责 |
 | --- | ---: | --- |
-| app.py | 1093 | HTTP、任务、编排、统一结果桥接、导出 |
+| app.py | 1134 | HTTP、任务、编排、统一结果桥接、服务启动与端口回退、导出 |
 | analysis_engine.py | 185 | 新华主表适配与规则 |
 | report_adapters.py | 326 | 中国人寿/友邦适配器、规则、变动筛查 |
 | note_reconciliation.py | 1027 | 附注组织、主表与附注核对 |
@@ -733,13 +737,15 @@ audit_core/
 - `ReconciliationResult` 与数据获取专用状态；
 - 单位换算、期间兼容、列示方向映射；
 - 候选筛选不使用目标金额；
-- 新旧任务结果对照、任务清理和附注结构接口。
+- 新旧任务结果对照、任务清理和附注结构接口；
+- 版本文件无 BOM、同版本服务识别、占用端口回退和 `python app.py` 进程级启动。
 
-最近完整回归结果：`77` 项测试全部通过。
+最近完整回归结果：`84` 项测试全部通过。
 
 常用检查命令：
 
 ~~~powershell
+python -m unittest tests.test_startup -v
 python -m unittest discover -s tests -q
 python -m compileall -q app.py analysis_engine.py note_reconciliation.py report_adapters.py audit_core tests
 node --check web/app.js

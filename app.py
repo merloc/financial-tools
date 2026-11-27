@@ -22,6 +22,8 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version as package_version
 from urllib.parse import parse_qs, urlparse
+from urllib.error import URLError
+from urllib.request import urlopen
 
 import pymupdf as fitz
 from analysis_engine import analyze
@@ -35,7 +37,7 @@ from audit_core.facts import AmountFact, CandidateDecision
 from audit_core.extraction.models import Table
 from audit_core.extraction.note_tree import NoteNode
 from audit_core.reconciliation import build_acquisition_result, build_reconciliation_result
-from local_server import LocalHTTPServer
+from local_server import LocalHTTPServer, save_port
 from audit_core import TerminologyStore
 from audit_core.extraction import ExtractionPipeline
 from audit_core.extraction.layout import region_name
@@ -47,7 +49,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 ROOT = Path(__file__).resolve().parent
 try:
-    APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
 except OSError:
     APP_VERSION = "development"
 DATA = (Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "AnnualCheckWorkbench") if getattr(sys, "frozen", False) else ROOT / "产出" / "annual_check_data"
@@ -59,6 +61,31 @@ LOCK = threading.RLock()
 MAX_UPLOAD = 100 * 1024 * 1024
 DEFAULT_TASK_STAGE = "reconciliation"
 ACQUISITION_MODES = {"extraction", "data", "data-only"}
+
+
+def existing_workbench(port, expected_version=None):
+    """Return whether a workbench service is already listening on the port."""
+    if not port:
+        return False
+    try:
+        with urlopen(f"http://127.0.0.1:{int(port)}/api/health", timeout=1) as response:
+            data = json.load(response)
+        matches = data.get("application") == "annual-check-workbench" and data.get("status") == "ready"
+        return bool(matches and (expected_version is None or data.get("version") == expected_version))
+    except (URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def create_local_server(requested_port):
+    """Create the HTTP server, reporting reuse or falling back to a free port."""
+    if requested_port and existing_workbench(requested_port, APP_VERSION):
+        return None, int(requested_port), "already_running"
+    try:
+        server = LocalHTTPServer(("127.0.0.1", int(requested_port)), Handler)
+        return server, int(server.server_address[1]), "started"
+    except OSError:
+        server = LocalHTTPServer(("127.0.0.1", 0), Handler)
+        return server, int(server.server_address[1]), "fallback"
 
 
 def upload_task_stage(query):
@@ -1085,9 +1112,24 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error("port must be between 0 and 65535")
     DATA.mkdir(parents=True, exist_ok=True)
-    print(f"Open http://127.0.0.1:{args.port}", flush=True)
-    LocalHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    server, actual_port, state = create_local_server(args.port)
+    if server is None:
+        print(f"Workbench is already running: http://127.0.0.1:{actual_port}", flush=True)
+    else:
+        save_port(APP_VERSION, actual_port)
+        if state == "fallback":
+            print(f"Port {args.port} is unavailable; using {actual_port} instead.", flush=True)
+        print(f"Open http://127.0.0.1:{actual_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()

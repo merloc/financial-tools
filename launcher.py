@@ -15,7 +15,7 @@ from local_server import LocalHTTPServer, save_port, saved_port
 ROOT = Path(__file__).resolve().parent
 REQUIRED = ("fitz", "docx", "openpyxl")
 try:
-    APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
 except OSError:
     APP_VERSION = "development"
 
