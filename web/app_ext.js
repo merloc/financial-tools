@@ -34,12 +34,12 @@ renderRows = function () {
     if (!result?.engine) return;
     if (analysisSection(result) === 'reasonableness') {
       const [current, prior] = result.evidence;
-      row.cells[0].querySelector('strong').textContent = current?.label || result.description;
-      row.cells[2].innerHTML = `${esc(result.calculated)}<small>本期 ${esc(current?.value ?? result.disclosed)}<br>上期 ${esc(prior?.value ?? '—')}</small>`;
+      row.cells[1].querySelector('strong').textContent = current?.label || result.description;
+      row.cells[3].innerHTML = `${esc(result.calculated)}<small>本期 ${esc(current?.value ?? result.disclosed)}<br>上期 ${esc(prior?.value ?? '—')}</small>`;
     } else {
-      row.cells[2].innerHTML = `${esc(result.calculated)}<small>披露值 ${esc(result.disclosed)}</small>`;
+      row.cells[3].innerHTML = `${esc(result.calculated)}<small>披露值 ${esc(result.disclosed)}</small>`;
     }
-    row.cells[3].textContent = `${result.evidence_count} 条原文行`;
+    row.cells[4].textContent = `${result.evidence_count} 条原文行`;
   });
 };
 
@@ -76,6 +76,11 @@ detail = function (key) {
     fields.append(label, value);
   }
   if (result.resolution_status) {
+    const fields = first.querySelector('.kv');
+    const provenance = document.createElement('div');
+    const trace = result.comparison_trace || {};
+    provenance.innerHTML = `<label>解析状态</label><span>${esc(result.resolution_status)}${result.reason_code ? ` · ${esc(result.reason_code)}` : ''}</span><label>核对结论</label><span>${esc(result.reconciliation_status || 'NOT_RUN')}</span><label>请求来源</label><span>${esc(result.requested_source || 'CITED_NOTE')}</span><label>实际来源</label><span>${esc(result.actual_source || '未确定')}</span><label>口径依据</label><span>${esc(result.scope_basis || '未知')}</span>${result.comparison_trace ? `<label>原始值</label><span>${esc(trace.main_raw)} / ${esc(trace.note_raw)}</span><label>单位倍率</label><span>${esc(trace.unit_factor)}</span><label>归一后差额</label><span>${esc(trace.normalized_difference)}</span><label>舍入容差</label><span>${esc(trace.tolerance)}</span><label>列示规则</label><span>${esc(trace.presentation_rule || '未应用')}</span>` : ''}`;
+    fields.append(...provenance.children);
     const section = document.createElement('div');
     section.className = 'detail-section';
     const candidates = result.candidates || [];
@@ -92,7 +97,11 @@ detail = function (key) {
         <small>${esc([c.match_basis, c.rejection, c.headers.join(' / ')].filter(Boolean).join(' · '))}</small>
         <a href="${source}#page=${Number(c.page)}" target="_blank" rel="noopener">打开 PDF 第 ${Number(c.page)} 页 ↗</a>
       </div>`).join('') : '<p class="muted">当前没有可展示的金额候选。</p>'}`;
-    const form = $('reviewForm');
+    if (result.candidate_decisions?.length) {
+      const decisions = document.createElement('details');
+      decisions.innerHTML = `<summary>候选筛选依据（${result.candidate_decisions.length}）</summary>${result.candidate_decisions.map(item => `<p><code>${esc(item.candidate_id)}</code> · ${esc(item.status)} · ${esc(item.reasons.join('、') || '全部约束满足')}</p>`).join('')}</details>`;
+      section.append(decisions);
+    }    const form = $('reviewForm');
     form.closest('.detail-section').before(section);
     if (result.resolution_status === 'UNRESOLVED') {
       [...form.decision.options].filter(o => ['一致', '不一致'].includes(o.value)).forEach(o => o.remove());
@@ -264,4 +273,61 @@ for (const [id, mode] of [['exportFull', 'structured'], ['exportBatch', 'structu
 }
 $('exportPendingJson').onclick = () => {
   if (task) location.href = `/api/tasks/${task.id}/export?mode=${isExtractionTask() ? 'pending' : 'full'}&format=json`;
+};
+const renderWithMetadata = render;
+render = function () {
+  renderWithMetadata();
+  $('noteTreeDownload').href = `/api/tasks/${task.id}/note-tree`;
+  $('taskComparison').hidden = !task.parent_task_id;
+  if (task.parent_task_id) $('taskComparison').href = `/api/tasks/${task.id}/comparison`;
+  const version = task.generated_version || '未知';
+  const history = task.historical ? ' · 历史结果，建议重新核对' : '';
+  const parent = task.parent_task_id ? `<button type="button" id="parentTaskLink" class="secondary">查看来源任务</button>` : '';
+  $('taskVersion').innerHTML = `结果生成版本 ${esc(version)} · 当前版本 ${esc(task.current_version || '未知')} · 生成时间 ${esc(task.created || '未知')}${history} ${parent}`;
+  if (task.parent_task_id) $('parentTaskLink').onclick = async () => {
+    try { await openTask(task.parent_task_id); }
+    catch (error) { alert('历史任务已清理'); }
+  };
+};
+
+const detailWithNumber = detail;
+detail = function (key) {
+  detailWithNumber(key);
+  const records = isExtractionTask() ? extractionRows() : task.files.flatMap(file => file.results || []);
+  const displayNumber = checkNumbers(records).get(key);
+  if (displayNumber) $('detailCategory').textContent = `编号 ${displayNumber} · ${$('detailCategory').textContent}`;
+};
+
+const cleanupBackdrop = $('cleanupBackdrop');
+const cleanupList = $('cleanupList');
+const cleanupReport = $('cleanupReport');
+const cleanupEligible = item => item.status !== 'processing' && item.status !== 'queued' && item.files.every(file => !['processing', 'queued'].includes(file.status));
+async function showCleanup(message = '') {
+  const entries = (await api('/api/tasks')).filter(cleanupEligible);
+  cleanupReport.textContent = message;
+  $('cleanupAll').checked = false;
+  cleanupList.innerHTML = entries.map(item => `<label class="cleanup-item"><input type="checkbox" value="${item.id}"><span><strong>${esc(item.files.map(file => file.name).join('、'))}</strong><small>${esc(item.created)} · ${item.closed ? '已关闭' : '已完成'} · ${item.has_reviews ? '含人工复核' : '无人工复核'}</small></span></label>`).join('') || '<p class="muted">没有可清理的历史任务</p>';
+  $('confirmCleanup').disabled = !entries.length;
+  cleanupBackdrop.hidden = false;
+}
+$('cleanupTasks').onclick = () => showCleanup().catch(error => alert(error.message));
+$('closeCleanup').onclick = () => { cleanupBackdrop.hidden = true; };
+cleanupBackdrop.onclick = event => { if (event.target === cleanupBackdrop) cleanupBackdrop.hidden = true; };
+$('cleanupAll').onchange = event => cleanupList.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = event.target.checked; });
+$('confirmCleanup').onclick = async () => {
+  const ids = [...cleanupList.querySelectorAll('input:checked')].map(input => input.value);
+  if (!ids.length) { cleanupReport.textContent = '请先选择任务'; return; }
+  if (!confirm(`确定删除 ${ids.length} 个历史任务及其中的人工复核记录？此操作无法恢复。`)) return;
+  try {
+    const report = await api('/api/tasks/cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    cleanupReport.textContent = `已删除 ${report.deleted.length}，跳过 ${report.skipped.length}，失败 ${report.failed.length}`;
+    if (report.deleted.includes(current)) {
+      if (timer) clearTimeout(timer);
+      current = null; task = null;
+      $('work').hidden = true; $('empty').hidden = false;
+    }
+    await loadTasks();
+    if (!report.skipped.length && !report.failed.length) cleanupBackdrop.hidden = true;
+    else await showCleanup(cleanupReport.textContent);
+  } catch (error) { cleanupReport.textContent = error.message; }
 };

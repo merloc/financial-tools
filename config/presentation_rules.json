@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "rules_version": "2026.11.25",
+  "rules": [
+    {
+      "id": "expense_occurrence_to_profit_effect",
+      "version": "1",
+      "statement": ["利润表", "收入表"],
+      "main_label_pattern": "(?:.*(?:费用|费|成本|损失|稅金|税金).*)",
+      "note_title_pattern": "(?:.*(?:费用|费|成本|损失|稅金|税金).*)",
+      "source_role": "expense_occurrence",
+      "target_role": "profit_effect",
+      "source_multiplier": "-1",
+      "evidence": "利润表以损益影响列示费用；附注明细以费用发生额列示。仅适用于明确匹配的费用或损失行。"
+    },
+    {
+      "id": "cash_outflow_occurrence_to_cash_effect",
+      "version": "1",
+      "statement": ["现金流量表"],
+      "main_label_pattern": "^支付.*现金$",
+      "note_title_pattern": "^支付.*现金$",
+      "source_role": "cash_outflow_occurrence",
+      "target_role": "cash_effect",
+      "source_multiplier": "-1",
+      "evidence": "现金流量表净流量将支付列为流出；附注明细以支付发生额列示。"
+    }
+  ]
+}

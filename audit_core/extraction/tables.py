@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from .amounts import amount_tokens, parse_amount
-from .models import SourceCell
+from .models import SourceCell, Table, TableCell, TableColumn
 
 
 def reconstruct_rows(candidate, page):
@@ -53,3 +53,38 @@ def _unique_bbox(words, text):
     matches = [word.get("bbox") for word in words
                if word.get("bbox") and text.strip() and text.strip() in word.get("text", "")]
     return list(matches[0]) if len(matches) == 1 else None
+
+def table_from_rows(head, rows):
+    """Adapt parsed note rows into inspectable Table, TableColumn and TableCell objects."""
+    import hashlib
+
+    parent, child = head["ref"]
+    path = [str(parent)] + ([str(child)] if child is not None else [])
+    table_id = hashlib.sha256(
+        f"{head['scope']}:{'/'.join(path)}:{head['page_number']}:{head['start']}:{head['title']}".encode("utf-8")
+    ).hexdigest()[:16]
+    table = Table(table_id, path, head["page_number"], head["title"],
+                  source_method=head["page"].get("method", ""),
+                  quality="readable" if head["page"].get("confidence", 0) >= 0.8 else "review_required")
+    column_index = {}
+    for row_number, row in enumerate(rows):
+        for value_index, year in enumerate(row.get("years", [])):
+            if value_index >= len(row.get("values", [])):
+                continue
+            physical = row.get("columns", [value_index])
+            physical = physical[value_index] if value_index < len(physical) else value_index
+            key = (str(year), str(row.get("period_types", [None] * len(row["years"]))[value_index]),
+                   str(physical), row.get("role", ""))
+            if key not in column_index:
+                index = len(table.columns)
+                column_index[key] = index
+                table.columns.append(TableColumn(index, list(row.get("header", [])),
+                                                 {"year": str(year), "type": key[1]}, head["scope"],
+                                                 row.get("role", "unknown"),
+                                                 header_page=row.get("header_page", head["page_number"])))
+            bbox = row.get("bboxes", [None] * len(row["years"]))
+            table.cells.append(TableCell(row_number, column_index[key], row["tokens"][value_index],
+                                         row.get("label", ""), row["values"][value_index], row.get("page"),
+                                         bbox[value_index] if value_index < len(bbox) else None,
+                                         row.get("method", ""), row.get("confidence", 0)))
+    return table

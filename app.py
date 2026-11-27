@@ -29,6 +29,12 @@ from report_adapters import MOVEMENT_ENGINE, analyze as analyze_adapted
 from note_reconciliation import analyze as analyze_notes
 from report_profiles import analyzer_for_company, detect_company, money_defaults_for_company, profile_for_company
 from audit_core.note_resolution import load_rules as load_note_rules
+from audit_core.task_diff import compare_tasks
+from audit_core.presentation_rules import load_presentation_rules
+from audit_core.facts import AmountFact, CandidateDecision
+from audit_core.extraction.models import Table
+from audit_core.extraction.note_tree import NoteNode
+from audit_core.reconciliation import build_acquisition_result, build_reconciliation_result
 from local_server import LocalHTTPServer
 from audit_core import TerminologyStore
 from audit_core.extraction import ExtractionPipeline
@@ -96,6 +102,69 @@ def set_task_closed(task_id, closed):
     task["updated"] = now()
     save_task(task)
     return task
+
+
+def task_metadata(task):
+    return {"generated_version": task.get("generated_version") or "未知",
+            "current_version": APP_VERSION, "created": task.get("created"),
+            "historical": bool(task.get("generated_version") and task["generated_version"] != APP_VERSION),
+            "parent_task_id": task.get("parent_task_id")}
+
+
+def delete_tasks(task_ids):
+    """Delete only completed task JSON files; never touch uploaded sources."""
+    if not isinstance(task_ids, list) or len(task_ids) > 10000 or any(not isinstance(i, str) for i in task_ids):
+        raise ValueError("任务编号列表无效")
+    report = {"deleted": [], "skipped": [], "failed": []}
+    with LOCK:
+        for task_id in dict.fromkeys(task_ids):
+            if not re.fullmatch(r"[0-9a-f]{32}", task_id):
+                report["failed"].append({"id": task_id, "reason": "无效任务编号"})
+                continue
+            path = TASKS / (task_id + ".json")
+            try:
+                if not path.is_file():
+                    report["skipped"].append({"id": task_id, "reason": "任务不存在"})
+                    continue
+                task = read_json(path)
+                if task.get("status") in ("queued", "processing") or any(
+                        source.get("status") in ("queued", "processing") for source in task.get("files", [])):
+                    report["skipped"].append({"id": task_id, "reason": "任务仍在处理"})
+                    continue
+                path.unlink()
+                report["deleted"].append(task_id)
+            except OSError as exc:
+                report["failed"].append({"id": task_id, "reason": str(exc)})
+    return report
+
+
+def domain_objects(source):
+    """Hydrate explicit domain objects persisted with a task."""
+    facts = [AmountFact.from_dict(item) for item in source.get("amount_facts", source.get("facts", []))]
+    decisions = []
+    for item in source.get("candidate_decisions", []):
+        if "fact_id" in item:
+            decisions.append(CandidateDecision.from_dict(item))
+        else:
+            decisions.append(CandidateDecision(
+                str(item.get("candidate_id") or item.get("fact_id") or ""),
+                dict(item.get("constraints") or {}), tuple(item.get("reasons") or ()),
+                bool(item.get("selected") or item.get("status") == "complete")))
+    nodes = [NoteNode.from_dict(item) for item in source.get("note_tree", [])]
+    tables = [Table.from_dict(item) for item in source.get("note_tables", [])]
+    return facts, decisions, nodes, tables
+
+
+def attach_reconciliation_result(source, checks, *, acquisition=False):
+    facts, decisions, nodes, tables = domain_objects(source)
+    if acquisition:
+        result = build_acquisition_result(source, facts=facts, candidate_decisions=decisions,
+                                          note_nodes=nodes, tables=tables, generated_version=APP_VERSION)
+    else:
+        result = build_reconciliation_result(source, checks, facts=facts, candidate_decisions=decisions,
+                                             note_nodes=nodes, tables=tables, generated_version=APP_VERSION)
+    source["reconciliation_result"] = result.to_dict()
+    return result
 
 
 def number(value):
@@ -337,8 +406,10 @@ def process(task_id, terminology=None):
     extraction_mode = task.get("stage", "reconciliation") == "extraction"
     extraction_pipeline = ExtractionPipeline(terminology) if extraction_mode else None
     note_rules = None if extraction_mode else load_note_rules(ROOT / "config", DATA / "config" / "note_aliases.json")
+    presentation_rules = None if extraction_mode else load_presentation_rules(ROOT / "config" / "presentation_rules.json")
     if note_rules:
         task["note_rules"] = note_rules[1]
+        task["presentation_rules"] = presentation_rules[1]
     for source in task["files"]:
         if source["status"] != "queued":
             continue
@@ -351,6 +422,7 @@ def process(task_id, terminology=None):
             source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
             pages = extract(input_path)
             source["diagnostics"]["input"] = file_diagnostics(input_path, pages)
+            source["sha256"] = source["diagnostics"]["input"].get("sha256")
             meta = metadata(source["name"], pages)
             source.update(meta)
             if extraction_mode:
@@ -365,6 +437,8 @@ def process(task_id, terminology=None):
                 source["navigation"] = extracted["navigation"]
                 source["pipeline_version"] = extracted["pipeline_version"]
                 source["stats"] = extracted["stats"]
+                source["amount_facts"] = [fact.to_dict() for fact in extracted.get("facts", [])]
+                source["candidate_decisions"] = []
                 source["results"] = []
                 source["diagnostics"]["recognized_statements"] = [
                     {key: item.get(key) for key in ("name", "pages", "periods", "scopes", "currency", "unit", "confidence")}
@@ -380,6 +454,7 @@ def process(task_id, terminology=None):
                     "ocr": extracted["navigation"].get("ocr", {}),
                 }
                 source["diagnostics"]["input"] = file_diagnostics(input_path, extracted["pages"])
+                attach_reconciliation_result(source, [], acquisition=True)
                 task["updated"] = now()
                 save_task(task)
                 continue
@@ -394,14 +469,16 @@ def process(task_id, terminology=None):
                 source["pending_items"] = generic["pending_items"]
                 source["relations"] = generic["relations"]
                 source["navigation"] = generic["navigation"]
-                _, note_results = analyze_notes(pages, source, meta, terminology, note_rules)
+                _, note_results = analyze_notes(pages, source, meta, terminology, note_rules, presentation_rules)
+                source["amount_facts"] = ([fact.to_dict() for fact in generic.get("facts", [])]
+                                          + source.get("amount_facts", []))
                 source["results"] = [generic_relation_result(item, generic, source) for item in generic["relations"]] + note_results
                 source["status"] = "done" if any(item["status"] in ("consistent", "inconsistent") for item in generic["relations"]) else "unsupported"
                 source["error"] = "公司专属附注规则未配置；通用关系仅在提取证据齐全时执行。"
             else:
                 source["status"] = "done"
                 source["catalog"], source["results"] = engine(pages, source, meta, terminology)
-                note_catalog, note_results = analyze_notes(pages, source, meta, terminology, note_rules)
+                note_catalog, note_results = analyze_notes(pages, source, meta, terminology, note_rules, presentation_rules)
                 source["catalog"].extend(note_catalog)
                 source["results"].extend(note_results)
                 if not source["results"]:
@@ -424,10 +501,12 @@ def process(task_id, terminology=None):
                 if result["id"] in previous:
                     result["review"] = previous[result["id"]]
                     result["status"] = previous[result["id"]]["decision"]
+            attach_reconciliation_result(source, source["results"])
         except Exception as exc:
             source["status"] = "failed"
             source["error"] = str(exc)[:500]
             source["diagnostics"]["error"] = source["error"]
+            attach_reconciliation_result(source, [])
             if "page_extraction" not in source["diagnostics"].get("input", {}):
                 try:
                     source["diagnostics"]["input"] = file_diagnostics(FILES / source["stored"])
@@ -793,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {"path": TERMINOLOGY.path, "schema_version": TERMINOLOGY.schema_version, "vocabulary_version": TERMINOLOGY.vocabulary_version, "sha256": TERMINOLOGY.digest, "warning": TERMINOLOGY.warning, "term_count": len(TERMINOLOGY.entries)})
             if parts == ["api", "tasks"]:
                 tasks = [read_json(p) for p in TASKS.glob("*.json")]
-                return self.respond(200, [{k: t[k] for k in ("id", "created", "updated", "status", "files")} | {"closed": bool(t.get("closed")), "warnings": t.get("warnings", []), "terminology_version": t.get("terminology_version"), "files": [{k: f.get(k) for k in ("id", "name", "status", "company", "year", "error")} for f in t["files"]]} for t in sorted(tasks, key=lambda t: t["created"], reverse=True)])
+                return self.respond(200, [{k: t[k] for k in ("id", "created", "updated", "status", "files")} | {"closed": bool(t.get("closed")), "warnings": t.get("warnings", []), "terminology_version": t.get("terminology_version"), "has_reviews": any(r.get("review") for f in t["files"] for r in [*f.get("results", []), *f.get("extractions", []), *f.get("pending_items", [])]), "files": [{k: f.get(k) for k in ("id", "name", "status", "company", "year", "error")} for f in t["files"]], **task_metadata(t)} for t in sorted(tasks, key=lambda t: t["created"], reverse=True)])
             if len(parts) >= 3 and parts[:2] == ["api", "tasks"]:
                 task = get_task(parts[2])
                 if len(parts) == 3 or parts[3] == "export":
@@ -804,6 +883,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 3:
                     task.setdefault("terminology_version", None)
                     task.setdefault("terminology_digest", None)
+                    task.update(task_metadata(task))
                     return self.respond(200, task)
                 if parts[3] == "extractions":
                     return self.respond(200, extraction_records(task))
@@ -812,6 +892,26 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[3] == "diagnostics":
                     body = diagnostic_log(task).encode("utf-8")
                     return self.respond(200, body, "text/plain; charset=utf-8", "annual_report_diagnostics.txt")
+                if parts[3] == "note-tree":
+                    return self.respond(200, {"task_id": task["id"], "generated_version": task.get("generated_version"),
+                                              "sources": [{"source_id": source["id"], "source_name": source["name"],
+                                                           "sha256": source.get("sha256"),
+                                                           "regions": source.get("note_regions", []),
+                                                           "nodes": source.get("note_tree", []),
+                                                           "tables": source.get("note_tables", [])}
+                                                          for source in task["files"]]},
+                                        "application/json; charset=utf-8", "annual_note_tree.json")
+                if parts[3] == "comparison":
+                    parent = task.get("parent_task_id")
+                    if not parent:
+                        raise ValueError("任务没有来源任务")
+                    try:
+                        earlier = get_task(parent)
+                    except FileNotFoundError:
+                        return self.respond(200, {"old_task_id": parent, "new_task_id": task["id"],
+                                                  "status": "parent_deleted"})
+                    return self.respond(200, compare_tasks(earlier, task),
+                                        "application/json; charset=utf-8", "annual_task_comparison.json")
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]
                     if task.get("stage", "reconciliation") == "reconciliation" and query.get("format") == ["json"]:
@@ -849,6 +949,13 @@ class Handler(BaseHTTPRequestHandler):
             if length > MAX_UPLOAD:
                 return self.respond(413, {"error": "单次上传上限 100 MB"})
             body = self.rfile.read(length)
+            if parts == ["api", "tasks", "cleanup"]:
+                request = json.loads(body or b"{}")
+                ids = request.get("ids")
+                if request.get("all"):
+                    with LOCK:
+                        ids = [path.stem for path in TASKS.glob("*.json")]
+                return self.respond(200, delete_tasks(ids))
             if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] in ("close", "reopen"):
                 task = set_task_closed(parts[2], parts[3] == "close")
                 return self.respond(200, {"id": task["id"], "closed": task["closed"]})
@@ -858,7 +965,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请等原任务处理完成后再运行附注核对")
                 files = [
                     {"id": source["id"], "name": source["name"], "stored": source["stored"],
-                     "status": "queued", "results": []}
+                     "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256")}
                     for source in original["files"]
                 ]
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
@@ -866,6 +973,7 @@ class Handler(BaseHTTPRequestHandler):
                 task = {
                     "id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
                     "status": "processing", "stage": "reconciliation", "files": files,
+                    "generated_version": APP_VERSION, "parent_task_id": original["id"],
                     "terminology_version": terminology.schema_version,
                     "vocabulary_version": terminology.vocabulary_version,
                     "terminology_digest": terminology.digest, "terminology_path": terminology.path,
@@ -879,11 +987,12 @@ class Handler(BaseHTTPRequestHandler):
                 if original["status"] == "processing":
                     raise ValueError("请等原任务处理完成后再重新提取")
                 files = [{"id": source["id"], "name": source["name"], "stored": source["stored"],
-                          "status": "queued", "results": []} for source in original["files"]]
+                          "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256")} for source in original["files"]]
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
                 timestamp = now()
                 task = {"id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
                         "status": "processing", "stage": "extraction", "files": files,
+                        "generated_version": APP_VERSION, "parent_task_id": original["id"],
                         "terminology_version": terminology.schema_version,
                         "vocabulary_version": terminology.vocabulary_version,
                         "terminology_digest": terminology.digest, "terminology_path": terminology.path,
@@ -909,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请选择 PDF、DOCX 或 DOC 文件")
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
                 stage = upload_task_stage(query)
-                task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": ExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
+                task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "generated_version": APP_VERSION, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": ExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
                 save_task(task)
                 threading.Thread(target=process, args=(task["id"], terminology), daemon=True).start()
                 return self.respond(201, {"id": task["id"]})

@@ -15,6 +15,7 @@ from .models import ExtractionRecord
 from .methods import OCR_METHODS
 from .tables import reconstruct_rows
 from .semantics import match_terms
+from audit_core.facts import facts_from_records
 from .structure import detect_sections, row_candidates
 
 
@@ -203,6 +204,7 @@ class ExtractionPipeline:
             else:
                 candidate.issues.append("structure_uncertain")
                 candidate.status = "field_pending"
+        amount_facts = facts_from_records([*records, *pending], source, entity=meta.get("company", ""))
         relations = evaluate_relations(records, pending, catalog)
         relation_statuses = Counter(item.get("status", "unknown") for item in relations)
         relation_stats = {
@@ -237,7 +239,7 @@ class ExtractionPipeline:
                  "navigation": navigation_stats, "relations": relation_stats}
         return {"pages": pages, "catalog": catalog, "candidate_regions": regions,
                 "quality_report": quality, "extractions": records, "pending_items": pending,
-                "relations": relations, "navigation": navigation,
+                "relations": relations, "navigation": navigation, "facts": amount_facts,
                 "pipeline_version": self.version, "stats": stats}
 
 

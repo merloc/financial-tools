@@ -5,6 +5,8 @@ import json
 import re
 from decimal import Decimal
 from pathlib import Path
+from .presentation_rules import UNIT_FACTORS
+from .units import units_convertible
 
 
 DIAGNOSTICS = {
@@ -14,6 +16,7 @@ DIAGNOSTICS = {
     "TABLE_NOT_RECOGNIZED": ("附注表格尚未恢复", "打开候选页核对表格或正文披露"),
     "CONTINUATION_UNBOUND": ("附注续页表头待确认", "核对上一页标题和本页列位置"),
     "SCOPE_CONFLICT": ("附注口径与主表不一致", "核对合并与公司披露"),
+    "SCOPE_UNBOUND": ("引用附注的口径尚未绑定", "核对主表列组与附注标题的对应关系"),
     "PERIOD_NOT_BOUND": ("附注期间待确认", "核对年度、期初期末及重述说明"),
     "COLUMN_NOT_BOUND": ("附注金额列待确认", "核对目标列及列头"),
     "CONCEPT_NOT_MATCHED": ("表格行与主表科目未建立对应", "核对行名、合计层级或补充术语"),
@@ -101,17 +104,35 @@ def candidate_record(head, row, index, basis, source_type, money, rejection=None
 
 def resolve_period(candidates, period, period_type, money, restated=None):
     """Return a structural decision. The primary statement value is never an input."""
-    year = re.search(r"20\d{2}", period)
-    if not year or re.search(r"年初|期初", period):
+    target_year = re.search(r"20\d{2}", period)
+    if not target_year or re.search(r"年初|期初", period):
         return "PERIOD_NOT_BOUND", None
-    relevant = [item for item in candidates if item["period"] == year[0]]
+    relevant = [item for item in candidates if item["period"] == target_year[0]]
     if not relevant:
         return "PERIOD_NOT_BOUND", None
-    bound = [item for item in relevant if item["period_type"] in (None, period_type)
+    target_period = re.search(r"(\d{1,2})月(\d{1,2})[日號]", period)
+    target_basis = "flow"
+    if period == target_year[0] and period_type == "flow":
+        target_basis = "flow"
+    elif "年度" not in period:
+        if target_period and target_period.groups() == ("1", "1"):
+            return "PERIOD_NOT_BOUND", None
+        if target_period and target_period.groups() != ("12", "31"):
+            return "PERIOD_NOT_BOUND", None
+        if target_period:
+            target_basis = "balance"
+        elif period_type == "balance":
+            target_basis = "balance"
+        else:
+            return "PERIOD_NOT_BOUND", None
+    if target_basis != period_type:
+        return "PERIOD_NOT_BOUND", None
+    bound = [item for item in relevant if item["period_type"] == period_type
              and (item["restated"] is None or restated is None or restated == item["restated"])]
     if not bound:
         return "PERIOD_NOT_BOUND", None
-    comparable = [item for item in bound if (item["currency"], item["unit"]) == money]
+    comparable = [item for item in bound if item["currency"] == money[0]
+                  and units_convertible(item["unit"], money[1])]
     if not comparable:
         return "UNIT_OR_CURRENCY_CONFLICT", None
     if len(comparable) != 1:
@@ -122,15 +143,41 @@ def resolve_period(candidates, period, period_type, money, restated=None):
     return CONFIRMED, selected
 
 
-def compare_amounts(main_value, note_value, confidence, tolerance=Decimal(1)):
-    difference = main_value - note_value
-    opposite = main_value * note_value < 0
-    if opposite and abs(main_value + note_value) <= tolerance:
-        return "SIGN_CONVENTION_DIFFERENCE", "待人工复核", None
+def compare_amounts(main_value, note_value, confidence, tolerance=None, *, main_unit="元", note_unit="元",
+                    main_raw=None, note_raw=None, presentation_rule=None):
+    main_factor, note_factor = UNIT_FACTORS[main_unit], UNIT_FACTORS[note_unit]
+    multiplier = Decimal(presentation_rule["source_multiplier"]) if presentation_rule else Decimal(1)
+    converted_note = note_value * note_factor / main_factor * multiplier
+    difference = main_value - converted_note
+    def precision(raw, value):
+        token = str(raw if raw is not None else value).strip().strip("()").replace(",", "")
+        if " + " in token or " − " in token or " - " in token:
+            components = re.findall(r"\d+(?:\.\d+)?", token)
+            if components:
+                return sum((Decimal(10) ** -len(part.partition(".")[2]) if "." in part else Decimal(1)
+                            for part in components), Decimal(0))
+        return Decimal(10) ** -len(token.partition(".")[2]) if "." in token else Decimal(1)
+    if tolerance is None:
+        tolerance = (precision(main_raw, main_value) +
+                     precision(note_raw, note_value) * note_factor / main_factor) / 2
+    trace = {"main_raw": str(main_raw if main_raw is not None else main_value),
+             "note_raw": str(note_raw if note_raw is not None else note_value),
+             "raw_difference": str(main_value - note_value),
+             "unit_factor": str(note_factor / main_factor),
+             "normalized_main": str(main_value), "normalized_note": str(converted_note),
+             "normalized_difference": str(difference), "tolerance": str(tolerance),
+             "tolerance_basis": "half disclosed unit from each direct value",
+             "presentation_rule": presentation_rule["id"] if presentation_rule else None,
+             "presentation_evidence": presentation_rule["evidence"] if presentation_rule else None,
+             "source_multiplier": str(multiplier)}
+    opposite = main_value * converted_note < 0
     if confidence < 0.8:
-        return "LOW_CONFIDENCE", "待人工复核", None
+        return "LOW_CONFIDENCE", "待人工复核", None, trace
+    if opposite and abs(main_value + converted_note) <= tolerance:
+        return "SIGN_CONVENTION_DIFFERENCE", "待人工复核", None, trace
     if opposite:
-        return "SIGN_AND_VALUE_DIFFERENCE", "待人工复核", difference
+        return "SIGN_AND_VALUE_DIFFERENCE", "待人工复核", difference, trace
     if abs(difference) <= tolerance:
-        return "MATCHED", "一致", difference
-    return "DIFFERENT", "不一致", difference
+        return ("MATCHED_AFTER_PRESENTATION_MAPPING" if presentation_rule and multiplier != 1 else "MATCHED",
+                "一致", difference, trace)
+    return "DIFFERENT", "不一致", difference, trace

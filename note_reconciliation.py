@@ -11,9 +11,15 @@ from pathlib import Path
 
 import analysis_engine
 import report_adapters
-from report_profiles import money_defaults_for_company, note_profile_for_company, profile_for_company
 from audit_core.note_resolution import (CONFIRMED, DIAGNOSTICS, VERSION, candidate_record,
                                         compare_amounts, resolve_period, load_rules)
+from audit_core.reference_binding import bind_references
+from audit_core.extraction.note_tree import build_note_tree
+from audit_core.extraction.regions import select_note_pages
+from audit_core.presentation_rules import load_presentation_rules, select_presentation_rule
+from audit_core.candidate_search import candidate_decisions
+from audit_core.extraction.tables import table_from_rows
+from audit_core.facts import facts_from_table
 
 UNSIGNED_AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 NUMBER = re.compile(rf"(?:[−-]?{UNSIGNED_AMOUNT}|\({UNSIGNED_AMOUNT}\)|[－–—―-])")
@@ -83,9 +89,9 @@ def _read_numbers(lines, start, width, allow_na=False):
 
 
 def _statement_columns(section, profile):
+    if section.get("columns"):
+        return section["columns"]
     if profile == "新华保险":
-        if len(section["years"]) != 2:
-            return []
         return [{"scope": scope, "period": year} for scope in section["scopes"] for year in section["years"]]
     return section.get("columns", [])
 
@@ -150,12 +156,26 @@ def _line_positions(page, lines):
     return {raw + i: positioned[pos + i][1] for raw, pos, size in blocks for i in range(size)}
 
 
-def _note_heads(pages):
+def _note_heads(pages, fallback_scope="未知"):
     heads = []
-    scope = "合并"
+    scope = fallback_scope or "未知"
+    scope_basis = "inferred:single_statement_scope" if fallback_scope else "unbound"
+    company_boundary = next((page["page"] for page in pages
+                             if any(NOTES_SCOPE.fullmatch(compact(line)) and
+                                    NOTES_SCOPE.fullmatch(compact(line)).group(2) in ("公司", "母公司", "本公司")
+                                    for line in (page.get("raw") or page.get("text", "")).splitlines())), None)
+    consolidated_cover = next((page["page"] for page in pages
+                               if any(re.fullmatch(r"(?:合并|合併)(?:财务报表|財務報表)(?:附注|附註)(?:及.*)?",
+                                                   compact(line))
+                                      for line in (page.get("raw") or page.get("text", "")).splitlines()[:18])), None)
     parent_id = None
     namespace = ""
     for page in pages:
+        if scope == "未知" and (consolidated_cover is not None and page["page"] >= consolidated_cover or
+                                 company_boundary is not None and page["page"] < company_boundary):
+            scope = "合并"
+            scope_basis = (f"heading:page:{consolidated_cover}" if consolidated_cover is not None
+                           and page["page"] >= consolidated_cover else f"inferred:company_section:page:{company_boundary}")
         raw = (page.get("raw") or page.get("text", "")).splitlines()
         offsets = [i for i, line in enumerate(raw) if line.strip()]
         lines = [raw[i].strip() for i in offsets]
@@ -169,6 +189,7 @@ def _note_heads(pages):
                 previous = compact(lines[index - 1]) if index else ""
                 marker = scope_heading.group(1) or previous
                 scope = "合并" if scope_heading.group(2) in ("合并", "合併") else "公司"
+                scope_basis = f"heading:page:{page['page']}:line:{index + 1}"
                 namespace = "items"
                 parent_id = int(marker) if scope == "公司" and re.fullmatch(r"\d{1,2}", marker) else None
                 if page_heads:
@@ -221,7 +242,8 @@ def _note_heads(pages):
                 parent_id = note_id
             if page_heads:
                 page_heads[-1]["end"] = min(page_heads[-1]["end"], index)
-            page_heads.append({"ref": ref, "scope": scope, "title": title, "continuation": continuation,
+            page_heads.append({"ref": ref, "scope": scope, "scope_basis": scope_basis,
+                               "namespace": namespace or "unclassified", "title": title, "continuation": continuation,
                                "page": page, "page_number": page["page"], "start": end,
                                "end": len(lines), "lines": lines, "positions": positions,
                                "heading_bbox": positions.get(index)})
@@ -426,7 +448,8 @@ def _balance_rows(head):
                 if totals:
                     pos, parsed = totals[-1]
                     if len(totals) == 1 or "辞退福利" in lines[totals[-2][0]:pos]:
-                        yield {**_row(head, pos, lines[pos], [year_end], parsed, (3,), "取总计行年末余额列"),
+                        yield {**_row(head, pos, lines[pos], [year_end], parsed, (3,), "取总计行年末余额列",
+                                      period_types=("balance",)),
                                "match_label": head["title"]}
             if header and header[-1] in {"原值", "原价", "成本"}:
                 for pos in range(first, end - 1):
@@ -449,7 +472,8 @@ def _balance_rows(head):
             stop = next((i for i in range(after_date, end) if december.fullmatch(lines[i])), end)
             for pos in range(after_date + 4, stop):
                 if lines[pos] in SUMMARY_LABELS and (parsed := _read_numbers(lines, pos + 1, 1)):
-                    yield {**_row(head, pos, lines[pos], [date.group(1)], parsed, (0,), "取金额列"),
+                    yield {**_row(head, pos, lines[pos], [date.group(1)], parsed, (0,), "取金额列",
+                                  period_types=("balance",)),
                            "match_label": head["title"]}
 
 
@@ -554,10 +578,13 @@ def _supplementary_rows(pages, equity_pages, heads):
     segment_pages = {head["page_number"] for head in heads
                      if head["scope"] == "合并" and head["title"] == "分部信息"}
     rows = {}
-    segment_header = ["项目", "传统型保险", "分红型保险", "其他业务", "抵销", "合计"]
-    equity_columns = "股本资本公积其他综合收益盈余公积一般风险准备未分配利润小计"
-    equity_headers = {"归属于母公司股东的股东权益" + equity_columns + "少数股东权益股东权益合计",
-                      "归属于母公司股东的股东权益少数股东权益股东权益合计" + equity_columns}
+    def column_index(positions, header_range, label, number_start, width):
+        headers = [positions[i][2] for i in header_range if i in positions and label in lines[i]]
+        values = [(i, positions.get(number_start + i)) for i in range(width)]
+        if len(headers) != 1 or any(box is None for _, box in values):
+            return None
+        matches = [i for i, box in values if abs(box[2] - headers[0]) <= 22]
+        return matches[0] if len(matches) == 1 else None
     equity_numbers = {page["page"] for page in equity_pages}
     for page in pages:
         number = page["page"]
@@ -568,19 +595,24 @@ def _supplementary_rows(pages, equity_pages, heads):
         head["positions"] = _line_positions(page, lines)
         for index, label in enumerate(lines):
             year = re.fullmatch(r"(20\d{2})年度", label)
-            if number in segment_pages and year and (
-                lines[index + 1:index + 7] == segment_header or
-                (index and lines[index - 1] == segment_header[0] and lines[index + 1:index + 6] == segment_header[1:])
-            ):
-                for pos in range(index + 1, len(lines)):
+            if number in segment_pages and year:
+                header_end = next((i for i in range(index + 1, min(index + 12, len(lines)))
+                                   if lines[i] == "合计"), None)
+                header_start = next((i for i in range(index + 1, header_end or index + 1)
+                                     if lines[i] == "项目"), None)
+                if header_start is None or header_end is None or "抵销" not in lines[header_start:header_end]:
+                    continue
+                width = header_end - header_start
+                for pos in range(header_end + 1, len(lines)):
                     account = _label(lines[pos])
                     if account not in {"承保财务损失", "分出再保险财务收益"}:
                         continue
-                    parsed = _read_numbers(lines, pos + 1, 5)
-                    if parsed and abs(sum(parsed[1][:4]) - parsed[1][4]) <= 1:
+                    parsed = _read_numbers(lines, pos + 1, width)
+                    pick = column_index(head["positions"], range(header_start, header_end + 1), "合计", pos + 1, width)
+                    if parsed and pick is not None and pick == width - 1 and abs(sum(parsed[1][:pick]) - parsed[1][pick]) <= 1:
                         current = {**head, "title": "分部信息"}
-                        row = _row(current, pos, lines[pos], [year.group(1)], parsed, (4,), "取含抵销的合计列",
-                                   header=[label, *segment_header], period_types=("flow",))
+                        row = _row(current, pos, lines[pos], [year.group(1)], parsed, (pick,), "取含抵销的合计列",
+                                   header=lines[header_start:header_end + 1], period_types=("flow",))
                         rows.setdefault(account, []).append((current, [], row))
             if number not in equity_numbers:
                 continue
@@ -589,14 +621,20 @@ def _supplementary_rows(pages, equity_pages, heads):
                 continue
             first = next((pos for pos in range(index + 1, len(lines))
                           if lines[pos] == year.group(1) + "年1月1日"), None)
-            if first is None or "".join(lines[index + 1:first]) not in equity_headers:
+            if first is None or "归属于母公司股东的股东权益" not in lines[index + 1:first]:
                 continue
             for pos in range(first + 1, len(lines)):
                 if lines[pos] != year.group(1) + "年12月31日":
                     continue
-                if parsed := _read_numbers(lines, pos + 1, 9):
+                width = _number_count(lines, pos + 1)
+                if width < 3:
+                    continue
+                if parsed := _read_numbers(lines, pos + 1, width):
                     current = {**head, "title": "合并股东权益变动表"}
-                    for account, pick in (("盈余公积", 3), ("未分配利润", 5)):
+                    for account, header_part in (("盈余公积", "盈余公积"), ("未分配利润", "利润")):
+                        pick = column_index(head["positions"], range(index + 1, first), header_part, pos + 1, width)
+                        if pick is None:
+                            continue
                         row = _row(current, pos, f"{lines[pos]} {account}", [year.group(1)], parsed,
                                    (pick,), f"取{account}期末余额列",
                                    header=lines[index:first], period_types=("balance",))
@@ -658,6 +696,7 @@ def _pending_link(source, section, main_row, reference, scope, columns, candidat
         "reconciliation_status": "NOT_RUN", "candidates": list(candidates),
         "candidate_pages": candidate_pages, "note_reference": note_ref,
         "periods": periods,
+        "requested_source": "CITED_NOTE", "actual_source": None,
         "note_headings": [{"page": h["page_number"], "scope": h["scope"], "title": h["title"],
                            "bbox": h.get("heading_bbox")} for h in candidate_heads],
     }
@@ -745,27 +784,36 @@ def _matching_rows(head, rows, main_label, reference, equivalent, named_rows, co
         yield row, basis, rejection
 
 
-def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
+def analyze(pages, source, meta, terminology=None, rule_snapshot=None, presentation_snapshot=None):
     if pages and all(page.get("method") == "unreadable" for page in pages):
         return [], [_document_diagnostic(source, "EXTRACTION_ERROR")]
     company = meta.get("company", "")
-    registered = profile_for_company(company)
-    profile = note_profile_for_company(company)
-    if not registered or not profile:
-        return [], [_document_diagnostic(source, "NOT_SUPPORTED_PROFILE")]
-    if registered.engine == "xinhua_legacy":
+    if "新华保险" in company:
+        profile = "新华保险"
         sections = analysis_engine.discover(pages)
-    else:
+    elif "中国人寿" in company:
+        profile = "中国人寿"
         sections = report_adapters.discover(pages, profile)
+    elif "友邦" in company:
+        profile = "友邦保险"
+        sections = report_adapters.discover(pages, profile)
+    else:
+        return [], [_document_diagnostic(source, "NOT_SUPPORTED_PROFILE")]
 
-    last_statement = max((page["page"] or 0 for section in sections if "附注" not in section["name"]
-                          for page in section["pages"]), default=0)
-    heads = _note_heads([page for page in pages if (page.get("page") or 0) > last_statement])
+    note_pages, note_regions = select_note_pages(pages, sections)
+    section_scopes = list(dict.fromkeys(scope for section in sections for scope in section.get("scopes", []) if scope))
+    fallback_scope = section_scopes[0] if len(section_scopes) == 1 else "未知"
+    heads = _note_heads(note_pages, fallback_scope)
+    source["note_regions"] = note_regions
+    source["note_tree"] = [node.to_dict() for node in build_note_tree(heads)]
     aliases, rules_meta = rule_snapshot or load_rules(Path(__file__).resolve().parent / "config")
+    presentation, presentation_meta = presentation_snapshot or load_presentation_rules(
+        Path(__file__).resolve().parent / "config" / "presentation_rules.json")
+    source["presentation_rules"] = presentation_meta
     equivalent = {_label(label): _label(group[0]) for group in aliases["equivalent_labels"] for label in group}
     named_rows = {**(aliases.get("xinhua_rows_by_note_title", {}) if profile == "新华保险" else {}),
                   **aliases.get("rows_by_note_title", {})}
-    default_money = money_defaults_for_company(company)
+    default_money = ("美元", "百万美元") if profile == "友邦保险" else ("人民币", "百万元")
     supporting = {}
     if profile == "新华保险":
         equity_pages = [page for section in sections if section["name"] == "合并股东权益变动表"
@@ -774,11 +822,15 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
     indexed = {}
     parsed = {}
     preceding_headers = {}
+    source["note_tables"] = []
+    note_table_objects = []
     for head in heads:
         key = (head["scope"], head["ref"], head["title"])
         indexed.setdefault(key[:2], []).append(head)
         previous = preceding_headers.get(key)
         rows, header = _note_tables(head, previous[1] if previous and previous[0] + 1 == head["page_number"] else None)
+        if rows:
+            source["note_tables"].append(table_from_rows(head, rows).to_dict())
         parsed[(head["page_number"], head["start"])] = rows
         if header:
             preceding_headers[key] = (head["page_number"], header)
@@ -788,11 +840,13 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
             continue
         columns = _statement_columns(section, profile)
         for main_row in _main_note_rows(section, columns):
-            for ref_index, reference in enumerate(main_row["refs"]):
-                # In Xinhua statements the first reference points to the consolidated
-                # notes and subsequent references point to company-only notes.
-                target_scopes = list(dict.fromkeys(c["scope"] for c in columns))
-                target_scope = target_scopes[min(ref_index, len(target_scopes) - 1)] if target_scopes else None
+            scope_bindings = bind_references(main_row["refs"], columns, indexed, main_row["label"])
+            for reference in main_row["refs"]:
+                target_scope = scope_bindings[reference]
+                if target_scope is None:
+                    results.append(_pending_link(source, section, main_row, reference, "未知口径", columns, [],
+                                                 code="SCOPE_UNBOUND"))
+                    continue
                 active_columns = [c for c, value in zip(columns, main_row["values"])
                                   if c["scope"] == target_scope and value is not None]
                 if not active_columns:
@@ -851,6 +905,10 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
                                                  columns, reference_heads or opposite,
                                                  [str(c["period"]) for c in active_columns], code=code,
                                                  candidates=observed.values()))
+                    results[-1]["candidate_decisions"] = candidate_decisions(
+                        observed.values(), scope=target_scope, period=active_columns[0]["period"],
+                        period_type="balance" if section["name"] == "资产负债表" else "flow",
+                        currency=main_money[0], unit=main_money[1])
                     continue
 
                 note_prefix = f"附注{reference[0]}{f'({reference[1]})' if reference[1] else ''}"
@@ -874,12 +932,20 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
                     main_value = main_row["values"][column_index]
                     note_value = period_row["values"][value_index]
                     confidence = min(main_row["confidence"], period_row["confidence"])
-                    reconciliation, status, difference = compare_amounts(main_value, note_value, confidence)
+                    presentation_rule = select_presentation_rule(
+                        presentation, section["name"], main_row["label"], period_note["title"])
+                    reconciliation, status, difference, comparison_trace = compare_amounts(
+                        main_value, note_value, confidence, main_unit=main_money[1], note_unit=entry["unit"],
+                        main_raw=main_row["tokens"][column_index], note_raw=entry["raw_amount"],
+                        presentation_rule=presentation_rule)
                     explanations = {
                         "SIGN_CONVENTION_DIFFERENCE": "金额大小一致。主表与附注列示方向相反，请核对符号约定。",
                         "SIGN_AND_VALUE_DIFFERENCE": "主表与附注的符号及绝对金额均不同，请复核列示和差额。",
+                        "MATCHED_AFTER_PRESENTATION_MAPPING": "按有依据的列示方向规则转换后相符，原始金额和规则已保留。",
                     }
                     explanation = explanations.get(reconciliation, "按主表附注编号、科目、口径和期间配对")
+                    if presentation_rule:
+                        explanation += f" 规则 {presentation_rule['id']}：{presentation_rule['evidence']}"
                     if supplementary:
                         explanation = f"改用同口径的{period_note['title']}核对。{explanation}"
                     result_id = f"NOTE-LINK-{reference[0]}-{reference[1] or 0}-{target_scope}-{year}-{main_row['page']}-{_label_key(main_row['label'])}"
@@ -888,7 +954,8 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
                         "id": result_id, "category": "附注主表核对", "scope": f"{target_scope} {year}",
                         "description": f"主表{main_row['label']} ↔ {period_name}", "formula": "主表披露值 - 附注取数",
                         "template_calculated": "", "template_disclosed": "", "template_status": "", "template_note": explanation,
-                        "severity": "中" if status == "不一致" else "—", "calculated": str(note_value),
+                        "severity": "中" if status == "不一致" else "—",
+                        "calculated": comparison_trace["normalized_note"],
                         "arithmetic_difference": str(difference) if difference is not None else None, "status": status,
                         "source_id": source["id"], "source_name": source["name"],
                         "evidence": [{**main_row["evidence"], "value": main_row["tokens"][column_index], "period": period,
@@ -896,9 +963,16 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
                                      {**entry, "table": period_name, "value": entry["raw_amount"]}],
                         "evidence_count": 2, "confidence": confidence, "review": None, "disclosed": str(main_value),
                         "engine": "附注主表核对", "currency": main_money[0], "unit": main_money[1],
+                        "source_unit": entry["unit"],
                         "note_reference": note_prefix, "source_type": entry["source_type"],
+                        "requested_source": "CITED_NOTE", "actual_source": entry["source_type"],
+                        "scope_basis": period_note.get("scope_basis", "legacy_default"),
                         "resolution_status": "RELATED_SOURCE_USED" if supplementary else CONFIRMED,
                         "reconciliation_status": reconciliation, "selected_candidate": entry["id"], "candidates": [entry],
+                        "comparison_trace": comparison_trace,
+                        "candidate_decisions": candidate_decisions(
+                            observed.values(), scope=target_scope, period=period,
+                            period_type=period_type, currency=main_money[0], unit=main_money[1]),
                     })
                     if not supplementary:
                         catalog.append({"name": period_name, "pages": [entry["page"]], "years": [year],
@@ -906,6 +980,9 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
                 for code, periods in pending_periods.items():
                     results.append(_pending_link(source, section, main_row, reference, target_scope, columns,
                                                  reference_heads, periods, code=code, candidates=observed.values()))
+                    results[-1]["candidate_decisions"] = candidate_decisions(
+                        observed.values(), scope=target_scope, period=periods[0], period_type=period_type,
+                        currency=main_money[0], unit=main_money[1])
                 if not selected_rows:
                     continue
                 note, note_rows, note_total = next(iter(selected_rows.values()))
@@ -927,6 +1004,15 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None):
 
     if not results:
         results.append(_document_diagnostic(source, "MAIN_TABLE_NOT_RECOGNIZED"))
+    entity = str(meta.get("company") or "unknown")
+    document_sha256 = str(source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256") or "")
+    source["amount_facts"] = [
+        fact.to_dict() for table in note_table_objects
+        for fact in facts_from_table(table, entity=entity, document_sha256=document_sha256)
+    ]
+    source["candidate_decisions"] = [
+        decision for result in results for decision in result.get("candidate_decisions", [])
+    ]
     for result in results:
         result["note_pipeline_version"] = VERSION
         result["note_rules"] = rules_meta

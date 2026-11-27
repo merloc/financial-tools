@@ -87,14 +87,14 @@ def _ocr_language(hint, languages):
     return "+".join(filter(None, (chinese, "eng" if "eng" in languages else "")))
 
 
-def _ocr_page(page, language=None, hint=""):
+def _ocr_page(page, language=None, hint="", clip=None):
     executable, data_dir, languages = tesseract_runtime()
     if not executable or not data_dir:
         return None, 0.0, OCR_UNAVAILABLE, []
     language = language or _ocr_language(hint, languages)
     if not language:
         return None, 0.0, "ocr-unavailable", []
-    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False, clip=clip)
     try:
         process = subprocess.run(
             [executable, "stdin", "stdout", "--tessdata-dir", data_dir, "-l", language, "tsv"],
@@ -119,10 +119,32 @@ def _ocr_page(page, language=None, hint=""):
         x, y, w, h = map(int, fields[6:10])
         key = tuple(fields[2:5])
         text.setdefault(key, []).append(fields[11])
-        words.append({"text": fields[11], "bbox": [x / 2, y / 2, (x + w) / 2, (y + h) / 2],
+        offset_x, offset_y = (clip.x0, clip.y0) if clip is not None else (0, 0)
+        words.append({"text": fields[11], "bbox": [offset_x + x / 2, offset_y + y / 2,
+                                                         offset_x + (x + w) / 2, offset_y + (y + h) / 2],
                       "block": fields[2], "line": key, "confidence": score})
     confidence = sum(scores) / len(scores) if scores else 0.0
     return "\n".join(" ".join(tokens) for tokens in text.values()), confidence, PDF_OCR, words
+
+
+def image_table_regions(blocks, page_rect):
+    """Locate large image blocks that are not sufficiently covered by text."""
+    area = page_rect.width * page_rect.height
+    text_blocks = [block for block in blocks if block.get("type") == 0]
+    regions = []
+    for block in blocks:
+        if block.get("type") != 1:
+            continue
+        rect = fitz.Rect(block["bbox"])
+        if rect.is_empty or rect.get_area() < area * 0.12:
+            continue
+        overlapping_text = sum(
+            len("".join(span.get("text", "") for line in text.get("lines", []) for span in line.get("spans", [])))
+            for text in text_blocks if fitz.Rect(text["bbox"]).intersects(rect)
+        )
+        if overlapping_text < 20:
+            regions.append(rect)
+    return regions
 
 
 def _visual_tables(page):
@@ -148,6 +170,7 @@ def extract_pdf(path: Path):
             raw = page.get_text("text", sort=False)
             blocks, words = _pdf_blocks(page)
             method, confidence = PDF_TEXT, 0.9
+            ocr_regions = []
             if len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20):
                 ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, hint=text)
                 if ocr_text and len(ocr_text.strip()) >= len(text.strip()):
@@ -155,10 +178,22 @@ def extract_pdf(path: Path):
                     raw, words, blocks = ocr_text, ocr_words, []
                 elif len("".join(text.split())) < 30:
                     method, confidence = "unreadable", 0.0
+            else:
+                for region in image_table_regions(page.get_text("dict").get("blocks", []), page.rect):
+                    ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, clip=region)
+                    ocr_regions.append({"bbox": list(region), "method": ocr_method,
+                                        "confidence": round(ocr_confidence, 3),
+                                        "characters": len(ocr_text or "")})
+                    if ocr_text and ocr_confidence >= 0.8:
+                        text += "\n" + ocr_text
+                        raw += "\n" + ocr_text
+                        words.extend(ocr_words)
+                        method = "pdf-text+region-ocr"
+                        confidence = min(confidence, ocr_confidence)
             pages.append({
                 "page": index + 1, "text": text, "raw": raw,
                 "confidence": round(confidence, 3), "method": method,
-                "blocks": blocks, "words": words,
+                "blocks": blocks, "words": words, "ocr_regions": ocr_regions,
                 "width": page.rect.width, "height": page.rect.height,
                 "visual_tables": _visual_tables(page), "source_version": "pymupdf",
             })
