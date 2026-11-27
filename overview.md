@@ -464,6 +464,8 @@ ExtractionPipeline.run(...)
 | POST | `/api/tasks/{id}/extractions/{record_id}/confirm` | 人工确认或修正提取记录 |
 | POST | `/api/tasks/{id}/results/{result_key}/review` | 保存审核结果人工复核 |
 
+路径参数在按 `/` 拆分后统一执行 URL 解码；审核结果复合键 `source_id:result_id` 经过 `encodeURIComponent` 后仍能准确匹配，不会误报“检查项不存在”。
+
 ### 9.3 配置与语义资源
 
 | 文件 | 作用 |
@@ -738,9 +740,10 @@ audit_core/
 - 单位换算、期间兼容、列示方向映射；
 - 候选筛选不使用目标金额；
 - 新旧任务结果对照、任务清理和附注结构接口；
-- 版本文件无 BOM、同版本服务识别、占用端口回退和 `python app.py` 进程级启动。
+- 版本文件无 BOM、同版本服务识别、占用端口回退和 `python app.py` 进程级启动；
+- 人工复核复合键 URL 编码、提取确认和审核结果保存路由。
 
-最近完整回归结果：`84` 项测试全部通过。
+最近完整回归结果：`85` 项测试全部通过。
 
 常用检查命令：
 

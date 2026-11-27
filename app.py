@@ -21,7 +21,7 @@ from email.policy import default
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version as package_version
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -883,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
-        parts = [p for p in parsed.path.split("/") if p]
+        parts = [unquote(p) for p in parsed.path.split("/") if p]
         query = parse_qs(parsed.query)
         try:
             if parsed.path in ("/", "/index.html"):
@@ -969,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        parts = [p for p in parsed.path.split("/") if p]
+        parts = [unquote(p) for p in parsed.path.split("/") if p]
         query = parse_qs(parsed.query)
         try:
             length = int(self.headers.get("Content-Length", "0"))
