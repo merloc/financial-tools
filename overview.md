@@ -4,6 +4,7 @@
 - 当前版本：1.0.18
 - 范围：当前“勾稽关系”工作区的生产代码。测试、年报样本、样板、产出数据和构建产物不计入功能主体。
 - 参考文档：F:\codex cli\openarm-next-overview\overview.md
+- 通用提取专项方案：通用年报高质量提取方案.md
 
 ## 1. 总体结论
 
@@ -315,7 +316,7 @@ note_reconciliation.analyze(pages, source, meta, terminology, rule_snapshot, pre
 | --- | --- | --- | --- |
 | audit_core/extraction/relations.py | evaluate_relations | 通用资产负债表、利润表、现金流量表关系 | ExtractionPipeline.run |
 | analysis_engine.py | analyze | 新华主表规则和附注入口 | app.engine_for_company |
-| report_adapters.py | analyze | 中国人寿、友邦主表规则 | app.engine_for_company |
+| report_adapters.py | analyze | 按 `config/report_adapter_rules.json` 执行已知发行人主表规则 | app.engine_for_company |
 | note_reconciliation.py | analyze | 主表与附注、附注内部加总 | app.process |
 | audit_core/note_resolution.py | load_rules | 加载并校验附注别名和行映射 | note_reconciliation |
 | audit_core/note_resolution.py | compare_amounts | 金额、单位、容差、符号和列示规则比较 | note_reconciliation |
@@ -361,11 +362,11 @@ ExtractionPipeline.run(...)
 当前仍并存多套规则表达：
 
 1. `audit_core/extraction/relations.py`：少量通用关系；
-2. `analysis_engine.CHECKS`：新华专用规则；
-3. `report_adapters.CHINA_RULES / AIA_RULES`：中国人寿和友邦规则；
-4. `note_reconciliation.py`：主表引用、附注行匹配和附注内部小计；
-5. `config/presentation_rules.json`：费用发生额与损益影响等列示方向映射；
-6. `config/note_aliases.json`：附注标题、行和等价标签映射。
+2. `config/report_adapter_rules.json`：新华保险、中国人寿、友邦保险的独立 discovery、别名和主表规则；
+3. `note_reconciliation.py`：主表引用、附注行匹配和附注内部小计；
+4. `config/presentation_rules.json`：费用发生额与损益影响等列示方向映射；
+5. `config/note_aliases.json`：附注标题、行和等价标签映射；
+6. `config/terminology.default.json`：通用科目、别名和报表适用范围。
 
 已改善之处：
 
@@ -373,11 +374,12 @@ ExtractionPipeline.run(...)
 - 金额事实统一使用 `AmountFact`；
 - 单位换算统一使用 `audit_core/units.py`；
 - 列示方向规则从代码迁到 JSON；
+- 三家已知发行人的结构化主表规则已迁入独立 JSON adapter registry；
 - 来源级输出统一为 `ReconciliationResult`。
 
 仍需改善之处：
 
-- 规则定义仍分散在多个模块；
+- 通用关系规则仍位于 `audit_core/extraction/relations.py`，专用适配规则已集中到 JSON；
 - `analysis_engine` 和 `report_adapters` 仍直接读取旧页面结构；
 - 规则执行结果仍先转换为兼容字典，再由 `ReconciliationResult` 包装；
 - 合理性分析仍未拆成独立模块。
@@ -471,6 +473,8 @@ ExtractionPipeline.run(...)
 | 文件 | 作用 |
 | --- | --- |
 | config/report_profiles.json | 发行人别名、适配器类型、附注配置、默认币种/单位 |
+| config/report_adapter_rules.json | 三个已知发行人的独立 discovery、列策略、别名和主表规则 |
+| report_adapters.py | JSON 适配器加载、校验、主表规则执行和变动筛查 |
 | report_profiles.py | 加载、校验和查询发行人配置 |
 | config/terminology.default.json | 科目标准名、别名、报表和行业适用范围 |
 | audit_core/semantics/terminology.py | 术语加载、校验、别名扩展和匹配 |
@@ -513,8 +517,8 @@ app_ext.js render override
 | 文件 | 主要依赖 | 被谁调用 |
 | --- | --- | --- |
 | app.py | analysis_engine, report_adapters, note_reconciliation, report_profiles, audit_core.facts, audit_core.reconciliation, audit_core.task_diff, audit_core.extraction | launcher, desktop, 浏览器 API |
-| analysis_engine.py | report_adapters.movement_checks, audit_core.extraction.amounts | app, note_reconciliation |
-| report_adapters.py | report_profiles | app, analysis_engine, note_reconciliation |
+| analysis_engine.py | report_adapters.PROFILES, report_adapters.movement_checks, audit_core.extraction.amounts | app, note_reconciliation |
+| report_adapters.py | report_profiles, config/report_adapter_rules.json | app, analysis_engine, note_reconciliation |
 | note_reconciliation.py | analysis_engine, report_adapters, note_resolution, reference_binding, presentation_rules, candidate_search, regions, note_tree, tables, facts | app |
 | report_profiles.py | config/report_profiles.json | app, report_adapters, note_reconciliation |
 | audit_core/facts.py | units | pipeline, note_reconciliation, app, reconciliation engine |
@@ -640,7 +644,7 @@ audit_core/
 - audit_core/reconciliation/models.py
 - audit_core/note_resolution.py
 - analysis_engine.py 的 CHECKS 和 analyze 计算部分
-- report_adapters.py 的 CHINA_RULES、AIA_RULES 和 analyze 计算部分
+- report_adapters.py 的 JSON 规则执行和 analyze 计算部分
 - note_reconciliation.py 的 compare_amounts、resolve_period、candidate_record、内部小计部分
 - app.py generic_relation_result
 
@@ -672,8 +676,8 @@ audit_core/
 | 文件 | 行数量级 | 主要职责 |
 | --- | ---: | --- |
 | app.py | 1134 | HTTP、任务、编排、统一结果桥接、服务启动与端口回退、导出 |
-| analysis_engine.py | 185 | 新华主表适配与规则 |
-| report_adapters.py | 326 | 中国人寿/友邦适配器、规则、变动筛查 |
+| analysis_engine.py | 156 | 新华主表适配；规则与标题来自 JSON |
+| report_adapters.py | 359 | JSON 适配器加载、已知发行人主表规则和变动筛查 |
 | note_reconciliation.py | 1027 | 附注组织、主表与附注核对 |
 | report_profiles.py | 108 | 发行人注册与配置 |
 | desktop.py | 82 | 桌面应用 |
@@ -725,6 +729,7 @@ audit_core/
 | config/terminology.default.json | 默认术语 |
 | config/note_aliases.json | 附注别名和行映射 |
 | config/presentation_rules.json | 列示方向规则 |
+| config/report_adapter_rules.json | 已知发行人独立适配定义和主表规则 |
 
 ## 15. 测试与验证现状
 
@@ -744,7 +749,7 @@ audit_core/
 - 人工复核复合键 URL 编码、提取确认和审核结果保存路由；
 - 一次选择多个文件时逐个创建独立任务，不再合并为同一批次任务。
 
-最近完整回归结果：`86` 项测试全部通过。
+最近完整回归结果：`89` 项测试全部通过。
 
 常用检查命令：
 

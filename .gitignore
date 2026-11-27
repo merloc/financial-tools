@@ -24,3 +24,4 @@ temp-user-vocab/
 *.p12
 *.pfx
 *.log
+!config/*.json

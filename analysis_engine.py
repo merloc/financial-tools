@@ -3,16 +3,12 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from report_adapters import movement_checks
+from report_adapters import PROFILES, movement_checks
 from audit_core.extraction.amounts import detect_currency_unit
 
-TABLE_TITLES = {
-    "合并及公司资产负债表": "资产负债表",
-    "合并及公司利润表": "利润表",
-    "合并及公司现金流量表": "现金流量表",
-    "合并股东权益变动表": "合并股东权益变动表",
-    "公司股东权益变动表": "公司股东权益变动表",
-}
+XINHUA_PROFILE = PROFILES["新华保险"]
+TABLE_TITLES = dict(XINHUA_PROFILE["discovery"]["titles"])
+NOTES_TITLE = str(XINHUA_PROFILE["discovery"].get("note_title") or "财务报表附注")
 VALUE = re.compile(r"(?:\(?-?\d[\d,]*(?:\.\d+)?\)?|[－–—―-]|/)")
 
 
@@ -39,7 +35,7 @@ def discover(pages):
     notes = None
     for page in pages:
         lines = [clean(line) for line in (page.get("raw") or page.get("text", "")).splitlines() if clean(line)]
-        title = next((line for line in lines[:22] if line in TABLE_TITLES or line == "财务报表附注"), None)
+        title = next((line for line in lines[:22] if line in TABLE_TITLES or line == NOTES_TITLE), None)
         if title:
             current = None
             if title in TABLE_TITLES:
@@ -51,7 +47,7 @@ def discover(pages):
                                "scopes": ["合并", "公司"] if "合并及公司" in title else ["合并" if title.startswith("合并") else "公司"],
                                "currency": currency, "unit": unit}
                     sections.append(current)
-            elif title == "财务报表附注" and notes is None:
+            elif title == NOTES_TITLE and notes is None:
                 notes = {"name": "财务报表附注", "title": title, "pages": [], "years": [], "scopes": []}
                 sections.append(notes)
         if current:
@@ -112,32 +108,7 @@ def row_at(section, label):
     return matches[0] if matches else None
 
 
-CHECKS = {
-    "资产负债表": [
-        ("BS01", "资产总计 = 负债合计 + 股东权益合计", "资产总计", ["负债合计", "股东权益合计"]),
-        ("BS02", "资产总计 = 负债及股东权益总计", "资产总计", ["负债及股东权益总计"]),
-        ("BS03", "股东权益合计 = 母公司股东权益 + 少数股东权益", "股东权益合计", ["归属于母公司股东的股东权益合计", "少数股东权益"]),
-        ("BS04", "资产总计 = 各资产项目之和", "资产总计", ["货币资金", "衍生金融资产", "买入返售金融资产", "其他应收款", "定期存款", "交易性金融资产", "债权投资", "其他债权投资", "其他权益工具投资", "分出再保险合同资产", "长期股权投资", "存出资本保证金", "投资性房地产", "固定资产", "在建工程", "使用权资产", "无形资产", "递延所得税资产", "其他资产"]),
-        ("BS05", "负债合计 = 各负债项目之和", "负债合计", ["交易性金融负债", "衍生金融负债", "卖出回购金融资产款", "预收保费", "应付手续费及佣金", "应付职工薪酬", "应交税费", "其他应付款", "保险合同负债", "应付债券", "租赁负债", "递延收益", "递延所得税负债", "其他负债"]),
-        ("BS06", "所有者权益合计 = 权益构成项目之和", "股东权益合计", ["实收资本（或股本）", "资本公积", "其他综合收益", "盈余公积", "一般风险准备", "未分配利润", "其他权益工具", "少数股东权益"]),
-    ],
-    "利润表": [
-        ("PL01", "营业利润 = 营业收入 + 营业支出", "三、营业利润", ["一、营业收入", "二、营业支出"]),
-        ("PL02", "利润总额 = 营业利润 + 营业外收入 - 营业外支出", "四、利润总额", ["三、营业利润", "加：营业外收入", "减：营业外支出"]),
-        ("PL03", "净利润 = 利润总额 - 所得税费用", "五、净利润", ["四、利润总额", "减：所得税费用"]),
-        ("PL04", "综合收益总额 = 净利润 + 其他综合收益", "七、综合收益总额", ["五、净利润", "六、其他综合收益的税后净额"]),
-        ("PL05", "净利润 = 归母净利润 + 少数股东损益", "五、净利润", ["归属于母公司股东的净利润", "少数股东损益"]),
-        ("PL06", "净利润 = 持续经营净利润 + 终止经营净利润", "五、净利润", ["持续经营净利润", "终止经营净利润"]),
-        ("PL07", "其他综合收益税后净额 = 可重分类 + 不可重分类项目", "六、其他综合收益的税后净额", ["以后将重分类进损益的其他综合收益", "以后不能重分类进损益的其他综合收益"]),
-    ],
-    "现金流量表": [
-        ("CF01", "经营活动净额 = 经营流入小计 + 经营流出小计", "经营活动产生的现金流量净额", ["经营活动现金流入小计", "经营活动现金流出小计"]),
-        ("CF02", "投资活动净额 = 投资流入小计 + 投资流出小计", "投资活动产生的现金流量净额", ["投资活动现金流入小计", "投资活动现金流出小计"]),
-        ("CF03", "筹资活动净额 = 筹资流入小计 + 筹资流出小计", "筹资活动产生的现金流量净额", ["筹资活动现金流入小计", "筹资活动现金流出小计"]),
-        ("CF04", "现金净增加额 = 三类活动净额 + 汇率影响", "五、现金及现金等价物净增加额", ["经营活动产生的现金流量净额", "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额", "四、汇率变动对现金及现金等价物的影响额"]),
-        ("CF05", "年末现金 = 年初现金 + 现金净增加额", "六、年末现金及现金等价物余额", ["加：年初现金及现金等价物余额", "五、现金及现金等价物净增加额"]),
-    ],
-}
+CHECKS = XINHUA_PROFILE["rules"]
 
 
 def analyze(pages, source, meta, terminology=None):
@@ -152,7 +123,7 @@ def analyze(pages, source, meta, terminology=None):
         labels = {label for _, _, target, inputs in checks for label in [target, *inputs]}
         rows = {}
         for label in labels:
-            variants = ("实收资本（或股本）", "实收资本", "股本") if label == "实收资本（或股本）" else (label,)
+            variants = XINHUA_PROFILE["aliases"].get(label, (label,))
             if terminology:
                 variants += terminology.aliases_for(label, section["name"], meta.get("industry"))
             rows[label] = row_at(section, variants)

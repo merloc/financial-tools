@@ -5,8 +5,11 @@ evaluation path is shared, and never uses template amounts as evidence.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from report_profiles import money_defaults_for_company, profile_for_company
 
@@ -39,81 +42,111 @@ def rule(code, description, target, *inputs):
     return (code, description, target, inputs)
 
 
-CHINA_RULES = {
-    "资产负债表": [
-        rule("BS01", "资产总计 = 负债合计 + 股东权益合计", "资产总计", "负债合计", "股东权益合计"),
-        rule("BS02", "资产总计 = 负债及股东权益总计", "资产总计", "负债及股东权益总计"),
-        rule("BS03", "股东权益合计 = 归母权益 + 少数股东权益", "股东权益合计", "归属于母公司股东的股东权益合计", "少数股东权益"),
-        rule("BS06", "所有者权益合计 = 权益构成项目之和", "股东权益合计", "实收资本（或股本）", "资本公积", "其他综合收益", "盈余公积", "一般风险准备", "未分配利润", "其他权益工具", "少数股东权益"),
-    ],
-    "利润表": [
-        rule("PL01", "营业利润 = 营业收入 + 营业支出", "三、营业利润", "一、营业收入", "二、营业支出"),
-        rule("PL02", "利润总额 = 营业利润 + 营业外收入 - 营业外支出", "四、利润总额", "三、营业利润", "加：营业外收入", "减：营业外支出"),
-        rule("PL03", "净利润 = 利润总额 - 所得税费用", "五、净利润", "四、利润总额", "减：所得税费用"),
-        rule("PL04", "综合收益总额 = 净利润 + 其他综合收益", "八、综合收益总额", "五、净利润", "七、其他综合收益的税后净额"),
-        rule("PL05", "净利润 = 归母净利润 + 少数股东损益", "五、净利润", "归属于母公司股东的净利润", "少数股东损益"),
-        rule("PL06", "净利润 = 持续经营净利润 + 终止经营净利润", "五、净利润", "持续经营净利润", "终止经营净利润"),
-        rule("PL07", "其他综合收益税后净额 = 可重分类 + 不可重分类项目", "七、其他综合收益的税后净额", "以后将重分类进损益的其他综合收益", "以后不能重分类进损益的其他综合收益"),
-    ],
-    "现金流量表": [
-        rule("CF01", "经营活动净额 = 经营流入小计 + 经营流出小计", "经营活动产生的现金流量净额", "经营活动现金流入小计", "经营活动现金流出小计"),
-        rule("CF02", "投资活动净额 = 投资流入小计 + 投资流出小计", "投资活动产生的现金流量净额", "投资活动现金流入小计", "投资活动现金流出小计"),
-        rule("CF03", "筹资活动净额 = 筹资流入小计 + 筹资流出小计", "筹资活动产生的现金流量净额", "筹资活动现金流入小计", "筹资活动现金流出小计"),
-        rule("CF04", "现金净变动 = 三类活动净额 + 汇率影响", "现金净变动", "经营活动产生的现金流量净额", "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额", "汇率影响"),
-        rule("CF05", "期末现金 = 期初现金 + 现金净变动", "期末现金", "期初现金", "现金净变动"),
-    ],
-}
+ADAPTER_RULES_PATH = Path(os.environ.get(
+    "ANNUAL_CHECK_ADAPTER_RULES",
+    Path(__file__).resolve().parent / "config" / "report_adapter_rules.json",
+))
 
-CHINA_ALIASES = {
-    "现金净变动": ("五、现金及现金等价物净增加额", "五、现金及现金等价物净增加/（减少）额", "五、现金及现金等价物净增加/（ⲹ少）额"),
-    "实收资本（或股本）": ("实收资本（或股本）", "实收资本", "股本"),
-    "期初现金": ("加：期初现金及现金等价物余额",),
-    "期末现金": ("六、期末现金及现金等价物余额",),
-    "汇率影响": ("四、汇率变动对现金及现金等价物的影响",),
-}
 
-AIA_RULES = {
-    "资产负债表": [
-        rule("BS01", "总资产 = 总负债 + 总权益", "總資產", "總負債", "總權益"),
-        rule("BS02", "总资产 = 总负债及权益", "總資產", "總負債及權益"),
-        rule("BS03", "总权益 = 股东权益 + 非控股权益", "總權益", "友邦保險控股有限公司股東", "非控股權益"),
-    ],
-    "收入表": [
-        rule("IS01", "保险服务业绩 = 保险收益 + 服务开支 + 再保险开支", "保險服務業績", "保險收益", "保險服務開支", "所持再保險合約的開支淨額"),
-        rule("IS02", "投资回报 = 利息收益 + 其他投资回报 - 减值", "投資回報", "並非按公平值計入損益的金融資產", "按公平值計入損益的金融資產", "其他投資回報", "金融資產的減值虧損淨額"),
-        rule("IS03", "投资业绩净额 = 投资回报及保险财务项目之和", "投資業績淨額", "投資回報", "保險合約的財務開支淨額", "所持再保險合約的財務收入淨額", "投資合約負債的變動", "合併投資基金第三方權益的變動"),
-        rule("IS04", "税前溢利 = 联营公司溢利前溢利 + 联营公司溢利", "稅前溢利", "分佔聯營公司及合資公司溢利前溢利", "分佔聯營公司及合資公司溢利"),
-        rule("IS05", "纯利 = 税前溢利 + 税项开支", "純利", "稅前溢利", "稅項開支"),
-        rule("IS06", "纯利 = 股东应占纯利 + 非控股权益应占纯利", "純利", "友邦保險控股有限公司股東", "非控股權益"),
-    ],
-    "全面收入表": [
-        rule("CI01", "全面收入 = 纯利 + 其他全面收入", "全面收入總額", "純利", "其他全面收入/（開支）總額"),
-        rule("CI02", "全面收入 = 股东应占 + 非控股权益应占", "全面收入總額", "友邦保險控股有限公司股東", "非控股權益"),
-    ],
-    "现金流量表": [
-        rule("CF01", "现金净变动 = 经营 + 投资 + 融资现金流", "現金及現金等價物增加/（減少）淨額", "經營活動提供的現金淨額", "投資活動使用的現金淨額", "融資活動使用的現金淨額"),
-        rule("CF02", "年末现金 = 年初现金 + 净变动 + 汇率影响", "財政年末的現金及現金等價物", "財政年初的現金及現金等價物", "現金及現金等價物增加/（減少）淨額", "匯率變動對現金及現金等價物的影響"),
-        rule("CF03", "现金流量表现金 = 财务状况表现金 + 银行透支", "合併現金流量表的現金及現金等價物", "合併財務狀況表的現金及現金等價物", "銀行透支"),
-    ],
-}
+def _normalize_rule(rule, statement):
+    if not isinstance(rule, dict) or set(rule) != {"id", "description", "target", "inputs"}:
+        raise ValueError(f"{statement} rule schema invalid: {rule!r}")
+    rule_id = str(rule["id"] or "").strip()
+    description = str(rule["description"] or "").strip()
+    target = str(rule["target"] or "").strip()
+    inputs = rule["inputs"]
+    if not rule_id or not description or not target or not isinstance(inputs, list):
+        raise ValueError(f"{statement} rule missing fields: {rule!r}")
+    if not inputs or any(not isinstance(item, str) or not item.strip() for item in inputs):
+        raise ValueError(f"{statement} rule inputs invalid: {rule!r}")
+    return rule_id, description, target, tuple(item.strip() for item in inputs)
 
-PROFILES = {
-    "中国人寿": {"rules": CHINA_RULES, "aliases": CHINA_ALIASES},
-    "友邦保险": {"rules": AIA_RULES, "aliases": {}},
-}
 
+def load_adapter_profiles(path=None):
+    """Load known issuer adapters from an independent JSON registry."""
+    source = Path(path or ADAPTER_RULES_PATH)
+    data = json.loads(source.read_text(encoding="utf-8-sig"))
+    if data.get("schema_version") != 1 or not isinstance(data.get("profiles"), list):
+        raise ValueError("adapter rules schema invalid")
+    profiles = {}
+    for raw in data["profiles"]:
+        if not isinstance(raw, dict):
+            raise ValueError("adapter profile must be an object")
+        key = str(raw.get("key") or "").strip()
+        if not key or key in profiles:
+            raise ValueError(f"invalid or duplicate adapter profile: {key}")
+        discovery = raw.get("discovery")
+        if not isinstance(discovery, dict) or discovery.get("mode") not in ("regex", "exact", "xinhua_legacy"):
+            raise ValueError(f"{key} discovery schema invalid")
+        if discovery["mode"] == "regex" and not discovery.get("pattern"):
+            raise ValueError(f"{key} regex discovery missing pattern")
+        if discovery["mode"] == "exact" and not isinstance(discovery.get("headings"), dict):
+            raise ValueError(f"{key} exact discovery missing headings")
+        if discovery["mode"] == "xinhua_legacy" and not isinstance(discovery.get("titles"), dict):
+            raise ValueError(f"{key} legacy discovery missing titles")
+        column_policy = str(raw.get("column_policy") or "")
+        if not column_policy:
+            raise ValueError(f"{key} column_policy missing")
+        aliases = raw.get("aliases")
+        if not isinstance(aliases, dict):
+            raise ValueError(f"{key} aliases must be an object")
+        normalized_aliases = {}
+        for label, values in aliases.items():
+            if not isinstance(values, list) or not values or any(
+                    not isinstance(value, str) or not value.strip() for value in values):
+                raise ValueError(f"{key} alias invalid: {label}")
+            normalized_aliases[str(label)] = tuple(value.strip() for value in values)
+        rules = raw.get("rules")
+        if not isinstance(rules, dict) or not rules:
+            raise ValueError(f"{key} rules must be a non-empty object")
+        normalized_rules = {}
+        seen_ids = set()
+        for statement, checks in rules.items():
+            if not statement or not isinstance(checks, list) or not checks:
+                raise ValueError(f"{key} statement rules invalid: {statement}")
+            normalized = []
+            for check in checks:
+                item = _normalize_rule(check, statement)
+                if item[0] in seen_ids:
+                    raise ValueError(f"{key} duplicate rule id: {item[0]}")
+                seen_ids.add(item[0])
+                normalized.append(item)
+            normalized_rules[str(statement)] = tuple(normalized)
+        profiles[key] = {
+            "discovery": dict(discovery),
+            "column_policy": column_policy,
+            "aliases": normalized_aliases,
+            "rules": normalized_rules,
+        }
+    return profiles
+
+
+PROFILES = load_adapter_profiles()
+CHINA_RULES = PROFILES["中国人寿"]["rules"]
+CHINA_ALIASES = PROFILES["中国人寿"]["aliases"]
+AIA_RULES = PROFILES["友邦保险"]["rules"]
 
 def heading(page, profile):
+    config = PROFILES.get(profile)
+    if not config:
+        return None
+    spec = config["discovery"]
     lines = [normalized(line) for line in (page.get("raw") or page.get("text", "")).splitlines() if normalized(line)]
-    for index, line in enumerate(lines[:12]):
-        if profile == "中国人寿":
-            match = re.fullmatch(r"20\d{2}(?:年12月31日|年度)(合并|公司)(资产负债表|利润表|现金流量表|股东权益变动表)", line)
+    max_line = int(spec.get("max_line", 12))
+    for index, line in enumerate(lines[:max_line + 1]):
+        if spec["mode"] == "regex":
+            match = re.fullmatch(spec["pattern"], line)
             if match:
-                return match.group(2), match.group(1), line
+                return match.group(int(spec["name_group"])), match.group(int(spec["scope_group"])), line
         else:
-            aia = {"合併收入表": "收入表", "合併全面收入表": "全面收入表", "合併財務狀況表": "资产负债表", "合併權益變動表": "权益变动表", "合併現金流量表": "现金流量表", "合併財務報表附註及重大會計政策資料": "财务报表附注"}
-            if line in aia and index <= 2 and (line == "合併財務報表附註及重大會計政策資料" or "百萬美元" in lines[index + 1:index + 3]):
-                return aia[line], "合并", line
+            name = spec["headings"].get(line)
+            if name is None:
+                continue
+            required = spec.get("require_measure")
+            context = lines[index + 1:index + 1 + int(spec.get("context_lines", 2))]
+            if required and line not in spec.get("exempt_context_headings", []) and required not in context:
+                continue
+            return name, str(spec.get("scope") or "合并"), line
     return None
 
 
@@ -125,16 +158,17 @@ def columns_for(section):
     title_pos = next((i for i, line in enumerate(lines) if line.startswith(normalized(section["title"]))), 0)
     header = lines[title_pos + 1:title_pos + 35]
     years = re.findall(r"(20\d{2})年", "\n".join(header))
-    if section["profile"] == "友邦保险":
+    policy = PROFILES[section["profile"]]["column_policy"]
+    if policy == "aia":
         years = list(dict.fromkeys(years))[:2]
     elif section["name"] != "资产负债表":
         years = list(dict.fromkeys(years))
     if len(years) > 4:
         years = years[:4]
-    if section["profile"] == "中国人寿" and section["name"] == "资产负债表" and len(years) == 4 and years[-1] == years[-2]:
+    if policy == "china_life" and section["name"] == "资产负债表" and len(years) == 4 and years[-1] == years[-2]:
         years[-1] += "年初"
     columns = [{"scope": section["scope"], "period": year} for year in years]
-    if section["profile"] == "中国人寿" and len(columns) > 1 and any(
+    if policy == "china_life" and len(columns) > 1 and any(
         "已重述" in line for line in header
     ):
         # The current period is separate from the marked comparative periods.

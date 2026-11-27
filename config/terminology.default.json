@@ -1,0 +1,875 @@
+{
+  "schema_version": 1,
+  "vocabulary_version": "2026.2",
+  "description": "上市公司年报科目与报表术语；可复制到用户配置后自行扩展",
+  "statements": {
+    "资产负债表": {
+      "aliases": [
+        "财务状况表",
+        "財務狀況表"
+      ]
+    },
+    "利润表": {
+      "aliases": [
+        "损益表",
+        "損益表"
+      ]
+    },
+    "收入表": {
+      "aliases": [
+        "合併收入表"
+      ]
+    },
+    "全面收入表": {
+      "aliases": [
+        "合併全面收入表"
+      ]
+    },
+    "现金流量表": {
+      "aliases": [
+        "現金流量表"
+      ]
+    },
+    "股东权益变动表": {
+      "aliases": [
+        "股東權益變動表",
+        "权益变动表",
+        "權益變動表"
+      ]
+    },
+    "附注": {
+      "aliases": [
+        "财务报表附注",
+        "財務報表附註"
+      ]
+    }
+  },
+  "terms": [
+    {
+      "id": "bs-assets-total",
+      "standard_name": "资产总计",
+      "category": "total",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "总资产",
+        "资产总额",
+        "總資產"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-liabilities-total",
+      "standard_name": "负债合计",
+      "category": "total",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "负债总计",
+        "负债总额",
+        "總負債"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-equity-total",
+      "standard_name": "股东权益合计",
+      "category": "total",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "所有者权益合计",
+        "权益合计",
+        "總權益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-liabilities-equity",
+      "standard_name": "负债及股东权益总计",
+      "category": "total",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "负债和股东权益总计",
+        "负债和所有者权益总计",
+        "總負債及權益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-cash",
+      "standard_name": "货币资金",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "现金及现金等价物",
+        "现金和现金等价物"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-revenue",
+      "standard_name": "一、营业收入",
+      "category": "subtotal",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "营业总收入",
+        "营业收入",
+        "收入合计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-operating-profit",
+      "standard_name": "三、营业利润",
+      "category": "subtotal",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "营业利润",
+        "经营溢利"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-net-profit",
+      "standard_name": "五、净利润",
+      "category": "subtotal",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "净利润",
+        "本年净利润",
+        "纯利"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-cash-net-change",
+      "standard_name": "五、现金及现金等价物净增加额",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "现金及现金等价物净增加（减少）额",
+        "现金及现金等价物增加/（减少）净额",
+        "现金净增加额",
+        "五、现金及现金等价物净（减少）增加额",
+        "现金及现金等价物净（减少）增加额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-ending-cash",
+      "standard_name": "六、年末现金及现金等价物余额",
+      "category": "total",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "期末现金及现金等价物余额",
+        "年末现金及现金等价物余额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-term-deposits",
+      "standard_name": "定期存款",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "定期存款及存款证",
+        "定期存款及存款憑證"
+      ],
+      "industries": [
+        "保险",
+        "银行"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-trading-financial-assets",
+      "standard_name": "交易性金融资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "交易性金融资产",
+        "以公允价值计量且其变动计入当期损益的金融资产",
+        "以公平值计量且其变动计入损益的金融资产"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-debt-investments",
+      "standard_name": "债权投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "债权投资",
+        "债務證券投資"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-other-debt-investments",
+      "standard_name": "其他债权投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他债权投资",
+        "其他債權投資"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-other-equity-investments",
+      "standard_name": "其他权益工具投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他权益工具投资",
+        "其他權益工具投資"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-investment-property",
+      "standard_name": "投资性房地产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "投资性房地产",
+        "投資物業"
+      ],
+      "industries": [
+        "保险",
+        "房地产"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-fixed-assets",
+      "standard_name": "固定资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "固定资产",
+        "物業及設備"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-construction-in-progress",
+      "standard_name": "在建工程",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "在建工程",
+        "在建工程項目"
+      ],
+      "industries": [
+        "制造",
+        "房地产"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-use-of-right-assets",
+      "standard_name": "使用权资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "使用权资产",
+        "使用權資產"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-intangible-assets",
+      "standard_name": "无形资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "无形资产",
+        "無形資產"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-deferred-tax-assets",
+      "standard_name": "递延所得税资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "递延所得税资产",
+        "遞延稅項資產"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-other-assets",
+      "standard_name": "其他资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他资产",
+        "其他資產"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-insurance-contract-liabilities",
+      "standard_name": "保险合同负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "保险合同负债",
+        "保險合約負債"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-bonds-payable",
+      "standard_name": "应付债券",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应付债券",
+        "應付債券"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-insurance-revenue",
+      "standard_name": "保险服务收入",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "保险服务收入",
+        "保險收益",
+        "保险业务收入"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-insurance-service-expense",
+      "standard_name": "保险服务费用",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "保险服务费用",
+        "保險服務開支",
+        "保险业务支出"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-investment-income",
+      "standard_name": "投资收益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "投资收益",
+        "投資收益",
+        "投資收入"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-operating-expenses",
+      "standard_name": "营业支出",
+      "category": "expense",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "二、营业支出",
+        "营业总成本",
+        "營業支出"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-total-profit",
+      "standard_name": "利润总额",
+      "category": "subtotal",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "四、利润总额",
+        "税前利润",
+        "稅前溢利"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-income-tax",
+      "standard_name": "所得税费用",
+      "category": "expense",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "所得税费用",
+        "所得税开支",
+        "稅項開支",
+        "减：所得税费用",
+        "减:所得税费用"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-comprehensive-income",
+      "standard_name": "综合收益总额",
+      "category": "total",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "综合收益总额",
+        "全面收入總額"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-operating-net-cash",
+      "standard_name": "经营活动产生的现金流量净额",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "经营活动产生的现金流量净额",
+        "经营活动所用现金净额",
+        "經營活動提供的現金淨額"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-investing-net-cash",
+      "standard_name": "投资活动产生的现金流量净额",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "投资活动产生的现金流量净额",
+        "投资活动所用现金净额",
+        "投資活動使用的現金淨額"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-financing-net-cash",
+      "standard_name": "筹资活动产生的现金流量净额",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "筹资活动产生的现金流量净额",
+        "融资活动产生的现金流量净额",
+        "融資活動使用的現金淨額"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-paid-in-capital",
+      "standard_name": "实收资本（或股本）",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "实收资本",
+        "股本",
+        "股本及资本公积",
+        "股本及股本溢价"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-capital-reserve",
+      "standard_name": "资本公积",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "资本公积",
+        "資本儲備"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-retained-earnings",
+      "standard_name": "未分配利润",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "未分配利润",
+        "保留溢利"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-total-equity-parent",
+      "standard_name": "归属于母公司股东权益合计",
+      "category": "total",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "归属于母公司股东的股东权益合计",
+        "归属于母公司所有者权益合计"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-non-controlling-interest",
+      "standard_name": "少数股东权益",
+      "category": "equity",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "少数股东权益",
+        "非控股权益",
+        "非控股權益"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-beginning-cash",
+      "standard_name": "加：年初现金及现金等价物余额",
+      "category": "total",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "年初现金及现金等价物余额",
+        "加:年初现金及现金等价物余额",
+        "期初现金及现金等价物余额"
+      ],
+      "industries": [
+        "通用"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-unearned-liability",
+      "standard_name": "未到期责任负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "未到期责任负债",
+        "未到期責任負債"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-incurred-claims-liability",
+      "standard_name": "已发生赔款负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "已发生赔款负债",
+        "已發生賠款負債"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-contractual-service-margin",
+      "standard_name": "合同服务边际",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "合同服务边际",
+        "合同服務邊際"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-reinsurance-contract-asset",
+      "standard_name": "分出再保险合同资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "分出再保险合同资产",
+        "分出再保險合同資產",
+        "分出再保險合約資產"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-reinsurance-contract-liability",
+      "standard_name": "分出再保险合同负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "分出再保险合同负债",
+        "分出再保險合同負債",
+        "分出再保險合約負債"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-insurance-service-result",
+      "standard_name": "保险服务业绩",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "保险服务业绩",
+        "保險服務業績"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-credit-impairment-loss",
+      "standard_name": "信用减值损失",
+      "category": "expense",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "信用减值损失",
+        "信用減值損失"
+      ],
+      "industries": [
+        "保险",
+        "银行"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    }
+  ]
+}
