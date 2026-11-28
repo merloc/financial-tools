@@ -117,11 +117,13 @@ function renderReconciliation() {
   renderTaskCatalog(elements.catalog, task);
   const selectedCategory = elements.category.value;
   const selectedSource = elements.source.value;
+  const selectedStatus = elements.status.value;
   elements.category.innerHTML = '<option value="">全部类别</option>' + [...new Set(all.map(item => item.category))].map(value => `<option>${esc(value)}</option>`).join('');
   elements.category.value = selectedCategory;
   elements.source.innerHTML = '<option value="">全部文件</option>' + task.sources.map(source => `<option value="${source.id}">${esc(source.name)}</option>`).join('');
   elements.source.value = selectedSource;
   setButtonsForReconciliation();
+  elements.status.value = selectedStatus;
   renderResultTable(elements, task, state.activeSection, queryParams(), openResultDetail);
   renderMetadata();
   if (rerunButton) {

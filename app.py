@@ -284,11 +284,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not parent:
                         raise ValueError("任务没有来源任务")
                     try:
-                        earlier = get_task(parent)
+                        earlier = project_legacy_task(
+                            get_task(parent), generated_version=APP_VERSION
+                        )
                     except FileNotFoundError:
                         return self.respond(200, {"old_task_id": parent, "new_task_id": task["id"],
                                                   "status": "parent_deleted"})
-                    return self.respond(200, compare_tasks(earlier, task),
+                    current = project_legacy_task(task, generated_version=APP_VERSION)
+                    return self.respond(200, compare_tasks(earlier, current),
                                         "application/json; charset=utf-8", "annual_task_comparison.json")
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]

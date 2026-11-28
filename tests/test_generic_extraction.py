@@ -133,14 +133,15 @@ class GenericExtractionTests(unittest.TestCase):
         self.assertEqual("1", result.facts[0].evidence["note_reference"])
 
     def test_application_persists_generic_output_without_page_text(self):
-        from app import attach_generic_extraction
+        from application.processing_service import attach_generic_extraction
         page = DocumentPage(page_number=1, raw="项目 2024年 2023年\n资产总计 100 90", width=600, height=300)
         result = GenericExtractionPipeline(StubTerminology()).run(pages=[page])
         source = {"diagnostics": {}}
         attach_generic_extraction(source, result)
         self.assertNotIn("pages", source["generic_extraction"])
         self.assertIn("generic_tables", source)
-        self.assertIn("generic_amount_facts", source)
+        self.assertNotIn("generic_amount_facts", source)
+        self.assertNotIn("generic_pending_items", source)
         self.assertEqual(result.diagnostics["pipeline_version"],
                          source["diagnostics"]["generic_extraction"]["pipeline_version"])
 

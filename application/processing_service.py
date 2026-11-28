@@ -48,9 +48,7 @@ def persist_envelope(
     """
     source["result_envelope"] = envelope.to_dict()
     source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
-    source["amount_facts"] = list(envelope.facts)
-    source["candidate_decisions"] = list(envelope.candidate_decisions)
-    source["facts"] = list(envelope.facts)
+    # Facts and candidate decisions are stored once, inside the envelope.
     # Remove projections left by phase-2A/legacy tasks. They are not part of
     # the 2B production storage contract and cannot become business inputs.
     for key in ("catalog", "results", "reconciliation_result"):
@@ -165,8 +163,8 @@ def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
     source["generic_tables"] = payload["tables"]
     source["generic_statement_sections"] = payload["sections"]
     source["generic_amount_cells"] = payload["amount_cells"]
-    source["generic_amount_facts"] = payload["facts"]
-    source["generic_pending_items"] = payload["pending_items"]
+    # Facts and pending amounts live once in the canonical envelope/FactCollection.
+    # Generic geometry metadata remains as extraction evidence for the explicit view.
     source["generic_extraction"] = {
         "pipeline_version": payload.get("pipeline_version"),
         "diagnostics": payload.get("diagnostics", {}),
@@ -187,43 +185,10 @@ def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
     }
 
 
-def _generic_extraction_record(cell: Any, table: Any, source: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": f"{cell.table_id}-{cell.row}-{cell.column}",
-        "source_id": source.get("id", ""),
-        "source_name": source.get("name", ""),
-        "raw_subject": cell.label,
-        "standard_concept": cell.concept_name or cell.concept_id,
-        "raw_amount": cell.raw_amount,
-        "normalized_value": str(cell.value) if cell.value is not None else None,
-        "statement": table.statement_type if table else "未识别表格",
-        "period": str((cell.period or {}).get("year") or ""),
-        "scope": cell.scope,
-        "currency": cell.currency,
-        "unit": cell.unit,
-        "page": cell.page,
-        "location": f"generic-table:{cell.table_id}:row:{cell.row}:column:{cell.column}",
-        "method": cell.method,
-        "confidence": cell.confidence,
-        "status": "confirmed" if cell.status == "bound" else "review_required",
-        "match_basis": "通用表格语义绑定",
-        "conversion": None,
-        "evidence": {
-            "text": f"{cell.label} {cell.raw_amount}".strip(),
-            "line": f"{cell.label} {cell.raw_amount}".strip(),
-            "confidence": cell.confidence,
-            "bbox": cell.bbox,
-        },
-        "pending_reasons": list(cell.reasons),
-        "review": None,
-    }
-
-
-def project_extraction_metadata(source: dict[str, Any], result: Any, *, include_records: bool = False) -> None:
+def project_extraction_metadata(source: dict[str, Any], result: Any) -> None:
     """Project generic geometry and extraction records for the advanced view."""
     tables = list(result.tables)
     sections = list(result.sections)
-    table_by_id = {table.id: table for table in tables}
     source["candidate_regions"] = [{
         "id": table.id,
         "page": table.page,
@@ -262,36 +227,8 @@ def project_extraction_metadata(source: dict[str, Any], result: Any, *, include_
     source["pipeline_version"] = result.diagnostics.get(
         "pipeline_version", GenericExtractionPipeline.version
     )
-    if include_records:
-        source["extractions"] = [
-            _generic_extraction_record(cell, table_by_id.get(cell.table_id), source)
-            for cell in result.amount_cells
-            if cell.status == "bound"
-        ]
-        source["pending_items"] = [
-            {
-                "id": f"{item.table_id}-{item.row}-{item.column}",
-                "source_id": source.get("id", ""),
-                "source_name": source.get("name", ""),
-                "raw_subject": item.label,
-                "standard_concept": "",
-                "raw_amount": item.raw_amount,
-                "normalized_value": None,
-                "statement": str(item.evidence.get("statement_type") or ""),
-                "period": str((item.evidence.get("period") or {}).get("year") or ""),
-                "scope": str(item.evidence.get("scope") or "unknown"),
-                "currency": "",
-                "unit": "",
-                "status": "review_required",
-                "match_basis": "通用表格语义绑定",
-                "concept_candidates": [],
-                "pending_reasons": list(item.reasons),
-            }
-            for item in result.pending_items
-        ]
-    else:
-        source["extractions"] = []
-        source["pending_items"] = []
+    source["extractions"] = []
+    source["pending_items"] = []
 
 
 class ProcessingService:
@@ -380,7 +317,7 @@ class ProcessingService:
                 source.update(meta)
                 generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
                 attach_generic_extraction(source, generic)
-                project_extraction_metadata(source, generic, include_records=extraction_mode)
+                project_extraction_metadata(source, generic)
                 note_facts: list[Any] = []
                 note_fact_diagnostics: dict[str, Any] = {}
                 if not extraction_mode:
@@ -482,8 +419,14 @@ class ProcessingService:
                 "records": sum(len(source.get("extractions", [])) for source in task["files"]),
                 "pending": sum(len(source.get("pending_items", [])) for source in task["files"]),
                 "generic_tables": sum(len(source.get("generic_tables", [])) for source in task["files"]),
-                "generic_amount_facts": sum(len(source.get("generic_amount_facts", [])) for source in task["files"]),
-                "generic_pending_items": sum(len(source.get("generic_pending_items", [])) for source in task["files"]),
+                "generic_amount_facts": sum(
+                    len(source.get("result_envelope", {}).get("facts", []))
+                    for source in task["files"]
+                ),
+                "generic_pending_items": sum(
+                    (source.get("generic_extraction") or {}).get("counts", {}).get("pending_items", 0)
+                    for source in task["files"]
+                ),
                 "files": len(task["files"]),
                 "navigation": {
                     "toc_pages": [

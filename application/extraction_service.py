@@ -88,7 +88,11 @@ class ExtractionService:
                     location=f"generic-table:{cell.get('table_id')}:row:{cell.get('row')}:column:{cell.get('column')}",
                     method=str(cell.get("method") or ""),
                     confidence=float(cell.get("confidence") or 0),
-                    status="extracted" if cell.get("status") == "bound" else "review_required",
+                    status=(
+                        str(review.get("decision") or "")
+                        if isinstance(review, dict) and review.get("decision")
+                        else ("extracted" if cell.get("status") == "bound" else "review_required")
+                    ),
                     matchBasis="通用表格语义绑定",
                     conceptCandidates=[],
                     pendingReasons=list(cell.get("reasons") or []),

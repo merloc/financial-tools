@@ -45,8 +45,8 @@ class ReviewService:
         """Persist canonical envelope and remove legacy result projections."""
         source["result_envelope"] = envelope.to_dict()
         source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
-        source["amount_facts"] = list(envelope.facts)
-        source["candidate_decisions"] = list(envelope.candidate_decisions)
+        for key in ("amount_facts", "candidate_decisions", "facts"):
+            source.pop(key, None)
         for key in ("catalog", "results", "reconciliation_result"):
             source.pop(key, None)
 
