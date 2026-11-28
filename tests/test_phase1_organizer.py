@@ -1,4 +1,5 @@
 import ast
+import io
 import json
 import tempfile
 import unittest
@@ -7,11 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from application.query_service import QueryService
 from audit_core.contracts.results import ProcessingContext, ResultProducer
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer, FactBook
 from audit_core.organizer.notes import evaluate_notes
 from audit_core.organizer.relations import evaluate_relations, load_relation_rules
+from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -268,6 +271,11 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             self.assertEqual([], source["extractions"])
             self.assertGreater(len(source["result_envelope"]["checks"]), 0)
             self.assertEqual(len(source["results"]), len(source["result_envelope"]["checks"]))
+            view = QueryService(current_version=app.APP_VERSION).task_view(persisted)
+            self.assertEqual(len(source["result_envelope"]["checks"]), len(view.results))
+            book = load_workbook(io.BytesIO(app.export(persisted, "full", {})))
+            self.assertIn("数字核对", book.sheetnames)
+            self.assertIn("合理性分析", book.sheetnames)
 
 
 if __name__ == "__main__":
