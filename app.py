@@ -38,6 +38,14 @@ from audit_core.extraction.models import Table
 from audit_core.extraction.note_tree import NoteNode
 from audit_core.reconciliation import build_acquisition_result, build_reconciliation_result
 from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelope
+from application.processing_service import (
+    ProcessingService,
+    attach_generic_extraction,
+    file_diagnostics,
+    metadata,
+    project_extraction_metadata,
+    runtime_diagnostics,
+)
 from application.query_service import QueryService
 from application.review_service import ReviewService
 from application.task_service import (
@@ -277,66 +285,6 @@ def extract(path):
     return extract_document(Path(path))
 
 
-def runtime_diagnostics():
-    packages = {}
-    for name in ("PyMuPDF", "python-docx", "openpyxl"):
-        try:
-            packages[name] = package_version(name)
-        except PackageNotFoundError:
-            packages[name] = "unknown"
-    tesseract, tessdata_dir, available_languages = tesseract_runtime()
-    languages = []
-    tesseract_version = "not installed"
-    if tesseract:
-        try:
-            probe = subprocess.run([tesseract, "--list-langs", "--tessdata-dir", tessdata_dir], capture_output=True, timeout=8)
-            output = (probe.stdout + probe.stderr).decode("utf-8", errors="replace")
-            languages = [line.strip() for line in output.splitlines() if line.strip() and not line.lower().startswith("list of available")]
-            version_probe = subprocess.run([tesseract, "--version"], capture_output=True, timeout=8)
-            tesseract_version = (version_probe.stdout + version_probe.stderr).decode("utf-8", errors="replace").splitlines()[0]
-        except (OSError, subprocess.TimeoutExpired, IndexError):
-            tesseract_version = "installed, probe failed"
-    languages = languages or sorted(available_languages)
-    return {
-        "application_version": APP_VERSION,
-        "python_version": platform.python_version(),
-        "operating_system": platform.system() + " " + platform.release(),
-        "architecture": platform.machine(),
-        "packaged": bool(getattr(sys, "frozen", False)),
-        "libraries": packages,
-        "tesseract": {"installed": bool(tesseract), "version": tesseract_version, "data_dir": tessdata_dir,
-                      "languages": languages, "chi_sim_available": "chi_sim" in languages,
-                      "chi_tra_available": "chi_tra" in languages,
-                      "chi_sim_eng_available": {"chi_sim", "eng"}.issubset(languages),
-                      "chi_tra_eng_available": {"chi_tra", "eng"}.issubset(languages),
-                      "provisioning": provisioning_status()},
-    }
-
-
-def file_diagnostics(path, pages=None):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    info = {"extension": path.suffix.lower(), "size_bytes": path.stat().st_size, "sha256": digest.hexdigest()}
-    if pages is not None:
-        info["page_count"] = len(pages)
-        info["page_extraction"] = [
-            {
-                "page": page.get("page"),
-                "method": page.get("method"),
-                "confidence": page.get("confidence"),
-                "text_characters": len(page.get("text", "")),
-                "raw_text_characters": len(page.get("raw", "")),
-                "cjk_characters": len(re.findall(r"[\u3400-\u9fff]", page.get("text", ""))),
-                "replacement_characters": page.get("text", "").count("\ufffd"),
-            }
-            for page in pages
-        ]
-        info["extraction_methods"] = dict(Counter(page.get("method", "unknown") for page in pages))
-    return info
-
-
 def diagnostic_log(task):
     files = []
     for source in task.get("files", []):
@@ -406,19 +354,6 @@ def evidence_index(pages):
     return index
 
 
-def metadata(filename, pages):
-    identification_text = filename + "\n" + "\n".join((page.get("text") or page.get("raw") or "") for page in pages[:8])
-    year = re.search(r"20\d{2}", filename) or re.search(r"20\d{2}", identification_text)
-    company = detect_company(filename, identification_text)
-    currency, unit = money_defaults_for_company(company)
-    return {
-        "company": company, "year": year.group() if year else "", "pages": len(pages),
-        "ocr_pages": sum(p["method"] in OCR_METHODS for p in pages),
-        "unreadable_pages": sum(p["method"] == "unreadable" for p in pages),
-        "profile_currency": currency, "profile_unit": unit,
-    }
-
-
 def engine_for_company(company):
     return analyzer_for_company(company)
 
@@ -442,128 +377,21 @@ def evaluate(rule, index, source, meta):
 
 
 def process(task_id, terminology=None):
-    task = get_task(task_id)
-    terminology = terminology or TERMINOLOGY
-    task["diagnostic_runtime"] = runtime_diagnostics()
-    extraction_mode = task.get("stage", "reconciliation") == "extraction"
-    generic_pipeline = GenericExtractionPipeline(terminology)
-    note_rules = None if extraction_mode else load_note_rules(
-        ROOT / "config", DATA / "config" / "note_aliases.json")
-    presentation_rules = None if extraction_mode else load_presentation_rules(
-        ROOT / "config" / "presentation_rules.json")
-    if note_rules:
-        task["note_rules"] = note_rules[1]
-        task["presentation_rules"] = presentation_rules[1]
-    for source in task["files"]:
-        if source["status"] != "queued":
-            continue
-        source["status"] = "processing"
-        task["updated"] = now()
-        save_task(task)
-        source["diagnostics"] = {"input": {"extension": Path(source["stored"]).suffix.lower()}}
-        source["task_id"] = task["id"]
-        previous_reviews = ReviewService().legacy_reviews(source)
-        try:
-            input_path = FILES / source["stored"]
-            source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
-            pages = extract(input_path)
-            source["diagnostics"]["input"] = file_diagnostics(input_path, pages)
-            source["sha256"] = source["diagnostics"]["input"].get("sha256")
-            meta = metadata(source["name"], pages)
-            source.update(meta)
-            generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
-            attach_generic_extraction(source, generic)
-            project_generic_extraction_compat(source, generic, include_records=extraction_mode)
-            note_facts = []
-            note_fact_diagnostics = {}
-            if not extraction_mode:
-                note_facts, note_fact_diagnostics = produce_note_facts(
-                    pages=pages, source=source, meta=meta, terminology=terminology,
-                    main_facts=generic.facts,
-                    note_rules=note_rules, presentation_rules=presentation_rules,
-                )
-                source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
-            collection = FactCollection(
-                facts=[*generic.facts, *note_facts],
-                pending=list(generic.pending_items),
-                diagnostics={
-                    **dict(generic.diagnostics),
-                    "note_fact_producer": note_fact_diagnostics,
-                },
-            )
-            producer = DataOrganizerProducer(terminology)
-            envelope = producer.produce(ProcessingContext(
-                task_id=task["id"],
-                source=source,
-                stage="extraction" if extraction_mode else "reconciliation",
-                fact_collection=collection,
-                diagnostics=dict(generic.diagnostics),
-                metadata={"application_version": APP_VERSION},
-                previous_reviews=previous_reviews,
-            ))
-            apply_envelope(source, envelope, acquisition=extraction_mode,
-                           generated_version=APP_VERSION)
-            source["status"] = "done"
-            if not extraction_mode and not envelope.checks:
-                source["analysis_warning"] = (
-                    "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
-                    "未生成自动结论。"
-                )
-            source["diagnostics"]["recognized_statements"] = [
-                {key: item.get(key) for key in ("name", "pages", "years", "periods", "scopes",
-                                                "currency", "unit", "facts_count", "auto")}
-                for item in envelope.catalog
-            ]
-            source["diagnostics"]["quality_report"] = source.get("quality_report", {})
-            source["diagnostics"]["navigation"] = {
-                "status": source["navigation"].get("status"),
-                "toc_pages": [],
-                "targets": [{key: target.get(key) for key in ("name", "pdf_start_page", "pdf_end_page", "status", "mapping_method")}
-                            for target in source["navigation"].get("targets", [])],
-                "ocr": {},
-                "note_coverage": envelope.coverage.get("note_coverage", {}),
-            }
-            source["diagnostics"]["organizer"] = envelope.diagnostics.get("organizer", {})
-        except Exception as exc:
-            source["status"] = "failed"
-            source["error"] = str(exc)[:500]
-            source["diagnostics"]["error"] = source["error"]
-            failed_envelope = UnifiedResultEnvelope(
-                source={"id": source.get("id", ""), "name": source.get("name", ""),
-                        "status": "failed", "error": source["error"]},
-                diagnostics=dict(source.get("diagnostics") or {}),
-                reviews=list(previous_reviews),
-                metadata={"producer": "data_organizer", "stage": "failed"},
-            )
-            apply_envelope(source, failed_envelope, acquisition=extraction_mode,
-                           generated_version=APP_VERSION)
-            if "page_extraction" not in source["diagnostics"].get("input", {}):
-                try:
-                    source["diagnostics"]["input"] = file_diagnostics(FILES / source["stored"])
-                except OSError:
-                    pass
-        task["updated"] = now()
-        save_task(task)
-    task["status"] = "complete" if all(f["status"] == "done" for f in task["files"]) else "partial"
-    if extraction_mode:
-        task["extraction_stats"] = {
-            "records": sum(len(f.get("extractions", [])) for f in task["files"]),
-            "pending": sum(len(f.get("pending_items", [])) for f in task["files"]),
-            "generic_tables": sum(len(f.get("generic_tables", [])) for f in task["files"]),
-            "generic_amount_facts": sum(len(f.get("generic_amount_facts", [])) for f in task["files"]),
-            "generic_pending_items": sum(len(f.get("generic_pending_items", [])) for f in task["files"]),
-            "files": len(task["files"]),
-            "navigation": {
-                "toc_pages": [page for f in task["files"] for page in f.get("navigation", {}).get("toc_pages", [])],
-                "targets_located": sum(target.get("status") != "not_found"
-                                       for f in task["files"] for target in f.get("navigation", {}).get("targets", [])),
-                "target_ocr_pages": sum(len(f.get("navigation", {}).get("ocr", {}).get("attempted_pages", []))
-                                        for f in task["files"]),
-            },
-        }
-    task["warnings"] = [terminology.warning] if terminology.warning else []
-    task["updated"] = now()
-    save_task(task)
+    """Thin application wrapper; orchestration lives in ProcessingService."""
+    service = ProcessingService(
+        task_service=_task_service(),
+        files_dir=FILES,
+        root=ROOT,
+        data_dir=DATA,
+        application_version=APP_VERSION,
+        terminology=terminology or TERMINOLOGY,
+        extract_fn=extract,
+        file_diagnostics_fn=file_diagnostics,
+        metadata_fn=metadata,
+        runtime_diagnostics_fn=runtime_diagnostics,
+        now_fn=now,
+    )
+    return service.process(task_id)
 
 
 def analysis_section(result):
@@ -581,143 +409,6 @@ def source_money_defaults(source, category=""):
             profile_currency, profile_unit = money_defaults_for_company(source.get("company", ""))
             return currency or profile_currency, unit or profile_unit
     return money_defaults_for_company(source.get("company", ""))
-
-
-def attach_generic_extraction(source, result):
-    """Persist generic output once; keep a small manifest instead of a full copy."""
-    payload = result.to_dict()
-    payload.pop("pages", None)
-    source["generic_tables"] = payload["tables"]
-    source["generic_statement_sections"] = payload["sections"]
-    source["generic_amount_cells"] = payload["amount_cells"]
-    source["generic_amount_facts"] = payload["facts"]
-    source["generic_pending_items"] = payload["pending_items"]
-    source["generic_extraction"] = {
-        "pipeline_version": payload.get("pipeline_version"),
-        "diagnostics": payload.get("diagnostics", {}),
-        "counts": {
-            "tables": len(payload["tables"]),
-            "sections": len(payload["sections"]),
-            "amount_cells": len(payload["amount_cells"]),
-            "facts": len(payload["facts"]),
-            "pending_items": len(payload["pending_items"]),
-        },
-    }
-    source["diagnostics"]["generic_extraction"] = {
-        key: result.diagnostics.get(key)
-        for key in ("pipeline_version", "grammar", "tables", "sections", "amount_cells",
-                    "bound_cells", "pending_cells", "facts", "bound_rate", "boundary")
-    }
-
-
-def _generic_extraction_record(cell, table, source):
-    return {
-        "id": f"{cell.table_id}-{cell.row}-{cell.column}",
-        "source_id": source.get("id", ""),
-        "source_name": source.get("name", ""),
-        "raw_subject": cell.label,
-        "standard_concept": cell.concept_name or cell.concept_id,
-        "raw_amount": cell.raw_amount,
-        "normalized_value": str(cell.value) if cell.value is not None else None,
-        "statement": table.statement_type if table else "未识别表格",
-        "period": str((cell.period or {}).get("year") or ""),
-        "scope": cell.scope,
-        "currency": cell.currency,
-        "unit": cell.unit,
-        "page": cell.page,
-        "location": f"generic-table:{cell.table_id}:row:{cell.row}:column:{cell.column}",
-        "method": cell.method,
-        "confidence": cell.confidence,
-        "status": "confirmed" if cell.status == "bound" else "review_required",
-        "match_basis": "通用表格语义绑定",
-        "conversion": None,
-        "evidence": {
-            "text": f"{cell.label} {cell.raw_amount}".strip(),
-            "line": f"{cell.label} {cell.raw_amount}".strip(),
-            "confidence": cell.confidence,
-            "bbox": cell.bbox,
-        },
-        "pending_reasons": list(cell.reasons),
-        "review": None,
-    }
-
-
-def project_generic_extraction_compat(source, result, *, include_records=False):
-    """Project generic extraction metadata for the phase-2B legacy GUI.
-
-    Full record/pending lists are only materialized for explicit extraction
-    tasks.  Reconciliation tasks keep their generic fields as the canonical
-    fact store so the same facts are not serialized a second time.
-    """
-    tables = list(result.tables)
-    sections = list(result.sections)
-    table_by_id = {table.id: table for table in tables}
-    source["candidate_regions"] = [{
-        "id": table.id,
-        "page": table.page,
-        "location": f"PDF 第 {table.page} 页" if table.page else table.id,
-        "display_name": table.title or table.statement_type,
-        "status": table.status,
-        "signals": list(table.reasons),
-        "issues": [] if table.rows else ["table_rows_not_recovered"],
-        "recovery": {"method": table.source_method, "accepted": bool(table.rows)},
-        "table_rows": [],
-    } for table in tables]
-    source["navigation"] = {
-        "status": "sections_recovered" if sections else "not_available",
-        "reason": "通用提取器按表题和表头恢复报表分区，不使用发行人目录适配器",
-        "toc_pages": [],
-        "targets": [{
-            "name": section.statement_type,
-            "entry_title": section.title,
-            "pdf_start_page": min((page for page in section.pages if page is not None), default=None),
-            "pdf_end_page": max((page for page in section.pages if page is not None), default=None),
-            "pages": list(section.pages),
-            "status": section.status,
-            "mapping_method": "generic_table_section",
-        } for section in sections],
-        "note_coverage": source.get("diagnostics", {}).get("generic_extraction", {}),
-    }
-    source["quality_report"] = dict(result.diagnostics.get("grid") or {})
-    source["stats"] = {
-        "tables": len(tables),
-        "sections": len(sections),
-        "amount_cells": len(result.amount_cells),
-        "facts": len(result.facts),
-        "pending": len(result.pending_items),
-        "methods": dict(Counter(cell.method or "unknown" for cell in result.amount_cells)),
-    }
-    source["pipeline_version"] = result.diagnostics.get("pipeline_version", GenericExtractionPipeline.version)
-    if include_records:
-        source["extractions"] = [
-            _generic_extraction_record(cell, table_by_id.get(cell.table_id), source)
-            for cell in result.amount_cells if cell.status == "bound"
-        ]
-        source["pending_items"] = [
-            {
-                **item.to_dict(),
-                "id": f"{item.table_id}-{item.row}-{item.column}",
-                "source_id": source.get("id", ""),
-                "source_name": source.get("name", ""),
-                "raw_subject": item.label,
-                "standard_concept": "",
-                "normalized_value": None,
-                "statement": table_by_id.get(item.table_id).statement_type
-                if table_by_id.get(item.table_id) else "未识别表格",
-                "period": str((item.evidence.get("period") or {}).get("year") or ""),
-                "scope": str(item.evidence.get("scope") or "unknown"),
-                "currency": "",
-                "unit": "",
-                "status": "review_required",
-                "match_basis": "通用表格语义绑定",
-                "concept_candidates": [],
-                "pending_reasons": list(item.reasons),
-            }
-            for item in result.pending_items
-        ]
-    else:
-        source["extractions"] = []
-        source["pending_items"] = []
 
 
 def generic_relation_result(relation, extracted, source):
