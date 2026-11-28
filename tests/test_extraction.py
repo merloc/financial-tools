@@ -56,17 +56,18 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual([("合并", "2024"), ("合并", "2023"), ("母公司", "2024"), ("母公司", "2023")], [(c["scope"], c["period"]) for c in sections[0].columns])
 
     def test_json_vocabulary_can_add_alias_without_python_change(self):
-        data = json.loads((ROOT / "config" / "terminology.default.json").read_text(encoding="utf-8"))
-        data["vocabulary_version"] = "test"
-        data["terms"].append({
-            "id": "test-cash", "standard_name": "测试现金", "category": "asset", "statements": ["资产负债表"],
-            "aliases": ["内部现金"], "industries": ["通用"], "value_type": "amount", "enabled": True,
-        })
         with tempfile.TemporaryDirectory() as folder:
-            default = Path(folder) / "default.json"
-            user = Path(folder) / "user.json"
-            default.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            store = TerminologyStore.load(default, user)
+            overlay = Path(folder) / "terminology.overrides.json"
+            overlay.write_text(json.dumps({
+                "document_type": "terminology_overlay",
+                "schema_version": 1,
+                "terms": [{
+                    "id": "test-cash", "standard_name": "测试现金", "category": "asset",
+                    "statements": ["资产负债表"], "aliases": ["内部现金"],
+                    "industries": [], "value_type": "amount", "enabled": True,
+                }],
+            }, ensure_ascii=False), encoding="utf-8")
+            store = TerminologyStore.load(ROOT / "config" / "terminology.default.json", overlay)
             self.assertEqual("测试现金", store.match("内部现金", "资产负债表")[0]["standard_name"])
 
     def test_visual_candidate_survives_missing_amount_and_single_period(self):

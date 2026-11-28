@@ -64,7 +64,8 @@ try:
 except OSError:
     APP_VERSION = "development"
 DATA = (Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "AnnualCheckWorkbench") if getattr(sys, "frozen", False) else ROOT / "产出" / "annual_check_data"
-TERMINOLOGY = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
+TERMINOLOGY_OVERLAY = DATA / "config" / "terminology.overrides.json"
+TERMINOLOGY = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
 FILES = DATA / "files"
 TASKS = DATA / "tasks"
 TEMPLATE = ROOT / "样板" / "新华保险_2025年度_勾稽底稿.xlsx"
@@ -1033,7 +1034,16 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "health"]:
                 return self.respond(200, {"application": "annual-check-workbench", "status": "ready", "version": APP_VERSION, "packaged": bool(getattr(sys, "frozen", False))})
             if parts == ["api", "terminology"]:
-                return self.respond(200, {"path": TERMINOLOGY.path, "schema_version": TERMINOLOGY.schema_version, "vocabulary_version": TERMINOLOGY.vocabulary_version, "sha256": TERMINOLOGY.digest, "warning": TERMINOLOGY.warning, "term_count": len(TERMINOLOGY.entries)})
+                return self.respond(200, {
+                    "path": TERMINOLOGY.path,
+                    "base_path": TERMINOLOGY.base_path,
+                    "overlay_path": TERMINOLOGY.overlay_path,
+                    "schema_version": TERMINOLOGY.schema_version,
+                    "vocabulary_version": TERMINOLOGY.vocabulary_version,
+                    "sha256": TERMINOLOGY.digest,
+                    "warning": TERMINOLOGY.warning,
+                    "term_count": len(TERMINOLOGY.entries),
+                })
             if parts == ["api", "tasks"]:
                 tasks = task_list_summaries()
                 return self.respond(200, [
@@ -1150,7 +1160,7 @@ class Handler(BaseHTTPRequestHandler):
                      "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]}
                     for source in original["files"]
                 ]
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
+                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
                 timestamp = now()
                 task = {
                     "id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
@@ -1171,7 +1181,7 @@ class Handler(BaseHTTPRequestHandler):
                 files = [{"id": source["id"], "name": source["name"], "stored": source["stored"],
                           "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256"),
                           "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]} for source in original["files"]]
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
+                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
                 timestamp = now()
                 task = {"id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
                         "status": "processing", "stage": "extraction", "files": files,
@@ -1199,7 +1209,7 @@ class Handler(BaseHTTPRequestHandler):
                     files.append({"id": file_id, "name": name, "stored": stored, "status": "queued", "results": []})
                 if not files:
                     raise ValueError("请选择 PDF、DOCX 或 DOC 文件")
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
+                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
                 stage = upload_task_stage(query)
                 task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "generated_version": APP_VERSION, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": GenericExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
                 save_task(task)

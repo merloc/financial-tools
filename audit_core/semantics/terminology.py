@@ -1,20 +1,26 @@
-"""Validated, user-editable terminology with a bundled fallback."""
+"""Validated terminology knowledge base with an explicit user overlay.
+
+The bundled JSON file is the canonical terminology knowledge base.  An optional
+user overlay may add aliases, disable a bundled term, or declare a new term,
+but it never replaces the bundled snapshot and is never rewritten by loading.
+"""
 from __future__ import annotations
 
 import hashlib
 import json
-import shutil
+import re
+from copy import deepcopy
 from pathlib import Path
 
 SCHEMA_VERSION = 1
 SUPPORTED_SCHEMA_VERSIONS = {1, 2}
-UPGRADABLE_VOCABULARY_VERSIONS = {"2026.2", "2026.3"}
-STATEMENTS = {"资产负债表", "利润表", "收入表", "全面收入表", "现金流量表", "股东权益变动表", "合并股东权益变动表", "公司股东权益变动表", "附注"}
+OVERLAY_DOCUMENT_TYPE = "terminology_overlay"
 REQUIRED = {"id", "standard_name", "category", "statements", "aliases", "industries", "value_type", "enabled"}
 
 
 class TerminologyStore:
-    def __init__(self, entries, version, digest, warning=None, vocabulary_version="unknown", path=None):
+    def __init__(self, entries, version, digest, warning=None, vocabulary_version="unknown", path=None,
+                 base_path=None, overlay_path=None):
         self.entries = entries
         self.version = version
         self.schema_version = version
@@ -22,46 +28,105 @@ class TerminologyStore:
         self.digest = digest
         self.warning = warning
         self.path = str(path) if path else ""
+        self.base_path = str(base_path) if base_path else ""
+        self.overlay_path = str(overlay_path) if overlay_path else ""
 
     @classmethod
-    def load(cls, default_path: Path, user_path: Path):
-        user_path.parent.mkdir(parents=True, exist_ok=True)
-        if not user_path.exists():
-            shutil.copyfile(default_path, user_path)
-        try:
-            raw = user_path.read_bytes()
-            data = json.loads(raw.decode("utf-8"))
-            if str(data.get("vocabulary_version", "")) in UPGRADABLE_VOCABULARY_VERSIONS:
-                default_data = json.loads(default_path.read_text(encoding="utf-8"))
-                existing_ids = {term.get("id") for term in data.get("terms") or [] if isinstance(term, dict)}
-                added = [dict(term) for term in default_data.get("terms") or []
-                         if isinstance(term, dict) and term.get("id") not in existing_ids]
-                default_by_id = {term["id"]: term for term in default_data.get("terms") or []
-                                 if isinstance(term, dict) and term.get("id")}
-                aliases_added = False
-                for term in data.get("terms") or []:
-                    if not isinstance(term, dict):
-                        continue
-                    defaults = default_by_id.get(term.get("id"))
-                    if not defaults:
-                        continue
-                    aliases = list(term.get("aliases") or [])
-                    for alias in defaults.get("aliases") or []:
-                        if alias not in aliases:
-                            aliases.append(alias)
-                            aliases_added = True
-                    term["aliases"] = aliases
-                if added or aliases_added:
-                    data["terms"] = [*(data.get("terms") or []), *added]
-                    data["vocabulary_version"] = str(default_data.get("vocabulary_version") or "unknown")
-                    user_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                    raw = user_path.read_bytes()
-            entries = cls.validate(data)
-            return cls(entries, data["schema_version"], hashlib.sha256(raw).hexdigest(), None, str(data.get("vocabulary_version", "unknown")), user_path)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
-            raw = default_path.read_bytes()
-            data = json.loads(raw.decode("utf-8"))
-            return cls(cls.validate(data), data["schema_version"], hashlib.sha256(raw).hexdigest(), f"术语配置无效，已使用内置默认词库；用户文件保留在 {user_path}。原因：{exc}", str(data.get("vocabulary_version", "unknown")), default_path)
+    def load(cls, default_path: Path, overlay_path: Path):
+        """Load the bundled base and an optional explicit overlay.
+
+        No file is created, copied or modified while loading.  A legacy full
+        terminology snapshot is ignored with a warning rather than merged into
+        the current knowledge base.
+        """
+        default_path = Path(default_path)
+        overlay_path = Path(overlay_path)
+        base_data = json.loads(default_path.read_text(encoding="utf-8"))
+        base_entries = cls.validate(deepcopy(base_data))
+        warning = None
+        effective_overlay = None
+        if overlay_path.exists():
+            try:
+                overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
+                entries = cls.apply_overlay(base_data, base_entries, overlay)
+                effective_overlay = overlay
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
+                entries = base_entries
+                warning = (
+                    "术语覆盖层无效，已使用内置知识库；用户文件保留在 "
+                    f"{overlay_path}。原因：{exc}"
+                )
+        else:
+            entries = base_entries
+        digest_payload = {
+            "base": base_data,
+            "overlay": effective_overlay,
+        }
+        digest = hashlib.sha256(
+            json.dumps(digest_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        effective_path = overlay_path if effective_overlay is not None else default_path
+        return cls(
+            entries,
+            int(base_data["schema_version"]),
+            digest,
+            warning,
+            str(base_data.get("vocabulary_version", "unknown")),
+            effective_path,
+            base_path=default_path,
+            overlay_path=overlay_path if effective_overlay is not None else None,
+        )
+
+    @classmethod
+    def apply_overlay(cls, base_data, base_entries, overlay):
+        if not isinstance(overlay, dict) or overlay.get("document_type") != OVERLAY_DOCUMENT_TYPE:
+            raise ValueError("术语覆盖层 document_type 必须为 terminology_overlay；旧版完整快照不会自动合并")
+        if type(overlay.get("schema_version")) is not int or overlay.get("schema_version") != 1:
+            raise ValueError("术语覆盖层 schema_version 必须为 1")
+        aliases = overlay.get("aliases", {})
+        disabled = overlay.get("disabled", [])
+        new_terms = overlay.get("terms", [])
+        if not isinstance(aliases, dict):
+            raise ValueError("术语覆盖层 aliases 必须为对象")
+        if not isinstance(disabled, list) or not all(isinstance(item, str) and item.strip() for item in disabled):
+            raise ValueError("术语覆盖层 disabled 必须为非空字符串数组")
+        if not isinstance(new_terms, list) or not all(isinstance(item, dict) for item in new_terms):
+            raise ValueError("术语覆盖层 terms 必须为对象数组")
+
+        entries = deepcopy(base_entries)
+        by_id = {entry["id"]: entry for entry in entries}
+        unknown_disabled = [term_id for term_id in disabled if term_id not in by_id]
+        if unknown_disabled:
+            raise ValueError(f"术语覆盖层 disabled 含未知术语：{', '.join(unknown_disabled)}")
+        for term_id in disabled:
+            entries = [entry for entry in entries if entry["id"] != term_id]
+            by_id.pop(term_id, None)
+
+        for term_id, additions in aliases.items():
+            if term_id not in by_id:
+                raise ValueError(f"术语覆盖层 aliases 引用未知术语：{term_id}")
+            if not isinstance(additions, list) or not all(isinstance(item, str) and item.strip() for item in additions):
+                raise ValueError(f"术语 {term_id} 的覆盖别名必须为非空字符串数组")
+            existing = by_id[term_id].setdefault("aliases", [])
+            for alias in additions:
+                if alias not in existing:
+                    existing.append(alias)
+
+        existing_ids = {entry["id"] for entry in entries}
+        for term in new_terms:
+            term_id = term.get("id")
+            if not term_id or term_id in existing_ids:
+                raise ValueError("术语覆盖层新增术语 ID 为空或与内置术语重复")
+            entries.append(deepcopy(term))
+            existing_ids.add(term_id)
+
+        combined = {
+            "schema_version": base_data["schema_version"],
+            "vocabulary_version": base_data.get("vocabulary_version", "unknown"),
+            "statements": base_data.get("statements", {}),
+            "terms": entries,
+        }
+        return cls.validate(combined)
 
     @staticmethod
     def validate(data):
@@ -70,8 +135,11 @@ class TerminologyStore:
         statements = data.get("statements", {})
         if not isinstance(statements, dict):
             raise ValueError("statements 必须为对象")
+        statement_names = set(statements)
+        if not statement_names:
+            raise ValueError("statements 必须至少声明一个报表类别")
         for name, config in statements.items():
-            if name not in STATEMENTS or not isinstance(config, dict):
+            if not isinstance(name, str) or not name.strip() or not isinstance(config, dict):
                 raise ValueError(f"statements 中的报表类别或配置无效：{name}")
             aliases = config.get("aliases", [])
             if not isinstance(aliases, list) or not all(isinstance(value, str) and value.strip() for value in aliases):
@@ -95,7 +163,7 @@ class TerminologyStore:
                 raise ValueError(f"术语 {term['id']} 的 category 或 value_type 无效")
             if not isinstance(term["aliases"], list) or not all(isinstance(x, str) and x.strip() for x in term["aliases"]):
                 raise ValueError(f"术语 {term['id']} 的 aliases 必须为非空字符串数组")
-            if not isinstance(term["statements"], list) or any(x not in STATEMENTS for x in term["statements"]):
+            if not isinstance(term["statements"], list) or any(x not in statement_names for x in term["statements"]):
                 raise ValueError(f"术语 {term['id']} 含未知报表类别")
             if not isinstance(term["industries"], list) or not isinstance(term["enabled"], bool):
                 raise ValueError(f"术语 {term['id']} 的行业或启用状态无效")
@@ -112,7 +180,6 @@ class TerminologyStore:
                 raise ValueError(f"术语 {term['id']} 的 parent_id 无效")
             if not isinstance(term["note_patterns"], list) or not all(isinstance(x, str) for x in term["note_patterns"]):
                 raise ValueError(f"术语 {term['id']} 的 note_patterns 必须为字符串数组")
-            import re
             for pattern in term["note_patterns"]:
                 if len(pattern) > 160:
                     raise ValueError(f"术语 {term['id']} 的附注匹配模式过长")
@@ -145,8 +212,6 @@ class TerminologyStore:
 
     def match(self, label, statement=None, industry=None):
         """Return exact, alias and configured-variant matches with explanations."""
-        import re
-
         def normalize(value):
             value = re.sub(r"\s+", "", str(value or ""))
             value = value.replace("（", "(").replace("）", ")").replace("：", ":")
@@ -159,7 +224,7 @@ class TerminologyStore:
                 continue
             if statement and term["statements"] and statement not in term["statements"]:
                 continue
-            if industry and term["industries"] and industry not in term["industries"] and "通用" not in term["industries"]:
+            if industry and term["industries"] and industry not in term["industries"]:
                 continue
             names = [(term["standard_name"], "exact"), *((name, "alias") for name in term["aliases"]), *((name, "variant") for name in term.get("variants", []))]
             for name, basis in names:
@@ -175,4 +240,3 @@ class TerminologyStore:
                 break
         candidates.sort(key=lambda item: (-item["match_score"], -item["priority"], item["standard_name"]))
         return candidates
-

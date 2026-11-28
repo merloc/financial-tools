@@ -16,11 +16,11 @@ Windows 可直接双击 `启动工具.bat`：它会检查 Python 依赖、启动
 
 样本回归测试：`python -m unittest discover -s tests -v`。除既有三家公司主表回归外，测试还核对新华保险 2025 年附注 8 与 56(1) 的跨页引用金额和内部小计，并核对中国人寿附注 1、友邦附注 22。主表其他规则的检查数量取决于成功识别的报表、期间与科目；没有生成结果的规则不代表通过。Excel 的“自动规则”列出实际运行的关系，“新华范表参考”只用于查看原始 161 项范表。
 
-通用分析基础现已拆入 `audit_core/`，现有分析器仍作为兼容入口。术语初始库位于 `config/terminology.default.json`；首次启动会复制到源码模式的 `产出/annual_check_data/config/terminology.json`，打包模式的 `%LOCALAPPDATA%\AnnualCheckWorkbench\config\terminology.json`。用户文件只在缺失时创建，不会在软件升级时覆盖。可编辑 `terms` 中的标准名、别名、适用报表和行业、值类型及启用状态；JSON 不支持公式。无效或不兼容配置会保留原文件并回退默认词库，任务页面与 Excel 会显示警告。每个任务记录 schema 版本和配置 SHA-256。该词库目前参与现有已适配报表的别名扩展，不代表新行业格式已经验证支持。
+通用分析基础现已拆入 `audit_core/`。术语知识库位于 `config/terminology.default.json`，作为只读的内置基准；代码只负责加载、校验和匹配术语，不保存术语内容。用户可增加 `terminology.overrides.json` 覆盖层，显式添加别名、禁用内置术语或新增术语；源码模式路径为 `产出/annual_check_data/config/terminology.overrides.json`，打包模式为 `%LOCALAPPDATA%\AnnualCheckWorkbench\config\terminology.overrides.json`。覆盖层格式见 `config/terminology.overrides.example.json`，加载过程不会创建或改写任何文件，也不会把旧版完整快照自动合并到新知识库。无效覆盖层会保留原文件并回退内置知识库，任务页面与 Excel 会显示警告。每个任务记录 schema 版本和知识库 SHA-256。
 
 第一阶段提取完成后，点击“运行附注核对”；旧的勾稽任务点击“重新核对”。两者都会生成独立任务。附注候选和未确认原因可在详情、核对 JSON、Excel 的“解析诊断”和“候选金额”中查看。
 
-附注规则由 `config/note_aliases.json` 提供。将其放到与用户 `terminology.json` 同一目录后，可调整等价标签、附注内的行映射和小节条件；用户文件采用整份替换，修改后重新核对才会生效。无效配置会回退到内置规则，新任务记录实际使用的规则版本与 SHA-256。
+附注规则由 `config/note_aliases.json` 提供。将其放到与用户 `terminology.overrides.json` 同一目录后，可调整等价标签、附注内的行映射和小节条件；用户文件采用整份替换，修改后重新核对才会生效。无效配置会回退到内置规则，新任务记录实际使用的规则版本与 SHA-256。
 
 任务完成后可点击“诊断日志”下载本地排查文本。日志包含应用和依赖版本、Tesseract 语言包、文件 SHA-256、逐页提取方式/字符统计、识别报表目录、实际生成的检查编号及结论汇总，不包含年报全文或原文段落。比较不同设备的分析数量时，请同时提供两边的诊断日志；若报告文件哈希不同，先确认两边分析的是同一文件。
 

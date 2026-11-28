@@ -16,42 +16,67 @@ DEFAULT = Path(__file__).resolve().parents[1] / "config" / "terminology.default.
 
 
 class TerminologyTests(unittest.TestCase):
-    def test_first_run_seeds_user_config_and_respects_custom_edits(self):
+    def test_default_knowledge_is_read_only_and_overlay_adds_aliases(self):
         with tempfile.TemporaryDirectory() as folder:
-            user_path = Path(folder) / "config" / "terminology.json"
-            first = TerminologyStore.load(DEFAULT, user_path)
+            overlay_path = Path(folder) / "config" / "terminology.overrides.json"
+            first = TerminologyStore.load(DEFAULT, overlay_path)
             self.assertEqual(1, first.version)
-            data = json.loads(user_path.read_text(encoding="utf-8"))
-            data["terms"][0]["aliases"].append("用户别名")
-            user_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            second = TerminologyStore.load(DEFAULT, user_path)
+            self.assertFalse(overlay_path.exists())
+            overlay_path.parent.mkdir(parents=True)
+            overlay_path.write_text(json.dumps({
+                "document_type": "terminology_overlay",
+                "schema_version": 1,
+                "aliases": {"bs-assets-total": ["用户别名"]},
+            }, ensure_ascii=False), encoding="utf-8")
+            second = TerminologyStore.load(DEFAULT, overlay_path)
             self.assertIn("用户别名", second.aliases_for("资产总计", "资产负债表"))
             self.assertIsNone(second.warning)
+            self.assertEqual(str(overlay_path), second.overlay_path)
 
-    def test_previous_vocabulary_is_upgraded_without_removing_user_edits(self):
+    def test_legacy_full_snapshot_is_ignored_without_automatic_merge(self):
         with tempfile.TemporaryDirectory() as folder:
-            user_path = Path(folder) / "config" / "terminology.json"
+            overlay_path = Path(folder) / "config" / "terminology.json"
             old = json.loads(DEFAULT.read_text(encoding="utf-8"))
-            removed = old["terms"][-1]["id"]
-            old["terms"] = old["terms"][:-1]
-            old["terms"][0]["aliases"].append("用户保留别名")
+            old["terms"][0]["aliases"].append("旧文件别名")
             old["vocabulary_version"] = "2026.2"
-            user_path.parent.mkdir(parents=True)
-            user_path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
-            store = TerminologyStore.load(DEFAULT, user_path)
-            self.assertEqual("2026.4", store.vocabulary_version)
-            self.assertIn("用户保留别名", store.aliases_for("资产总计", "资产负债表"))
-            self.assertIn(removed, {term["id"] for term in store.entries})
+            overlay_path.parent.mkdir(parents=True)
+            before = json.dumps(old, ensure_ascii=False)
+            overlay_path.write_text(before, encoding="utf-8")
+            store = TerminologyStore.load(DEFAULT, overlay_path)
+            self.assertTrue(store.warning)
+            self.assertIn("terminology_overlay", store.warning)
+            self.assertNotIn("旧文件别名", store.aliases_for("资产总计", "资产负债表"))
+            self.assertEqual(before, overlay_path.read_text(encoding="utf-8"))
+            self.assertEqual(str(DEFAULT), store.base_path)
 
-    def test_invalid_or_incompatible_config_falls_back_without_overwriting(self):
+    def test_invalid_overlay_falls_back_without_overwriting(self):
         with tempfile.TemporaryDirectory() as folder:
-            user_path = Path(folder) / "terminology.json"
-            broken = '{"schema_version":99,"terms":[]}'
-            user_path.write_text(broken, encoding="utf-8")
-            store = TerminologyStore.load(DEFAULT, user_path)
+            overlay_path = Path(folder) / "terminology.overrides.json"
+            broken = '{"document_type":"terminology_overlay","schema_version":99}'
+            overlay_path.write_text(broken, encoding="utf-8")
+            store = TerminologyStore.load(DEFAULT, overlay_path)
             self.assertTrue(store.warning)
             self.assertTrue(store.aliases_for("资产总计", "资产负债表"))
-            self.assertEqual(broken, user_path.read_text(encoding="utf-8"))
+            self.assertEqual(broken, overlay_path.read_text(encoding="utf-8"))
+            self.assertFalse(store.overlay_path)
+
+    def test_overlay_can_disable_and_declare_new_knowledge_terms(self):
+        with tempfile.TemporaryDirectory() as folder:
+            overlay_path = Path(folder) / "terminology.overrides.json"
+            overlay_path.write_text(json.dumps({
+                "document_type": "terminology_overlay",
+                "schema_version": 1,
+                "disabled": ["bs-cash"],
+                "terms": [{
+                    "id": "custom-cash-pool", "standard_name": "资金池", "category": "asset",
+                    "statements": ["资产负债表"], "aliases": ["集中资金"],
+                    "industries": [], "value_type": "amount", "enabled": True,
+                }],
+            }, ensure_ascii=False), encoding="utf-8")
+            store = TerminologyStore.load(DEFAULT, overlay_path)
+            self.assertIsNone(store.warning)
+            self.assertEqual([], store.match("货币资金", "资产负债表"))
+            self.assertEqual("custom-cash-pool", store.match("集中资金", "资产负债表")[0]["id"])
 
     def test_disabled_and_deleted_terms_are_not_used(self):
         data = json.loads(DEFAULT.read_text(encoding="utf-8"))
