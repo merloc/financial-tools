@@ -1,9 +1,12 @@
 import ast
 import json
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
+import app
 from audit_core.contracts.results import ProcessingContext, ResultProducer
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer, FactBook
@@ -11,6 +14,46 @@ from audit_core.organizer.notes import evaluate_notes
 from audit_core.organizer.relations import evaluate_relations, load_relation_rules
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Phase1Terminology:
+    warning = ""
+
+    def match(self, label, statement=None, industry=None):
+        names = {
+            "资产总计": ("bs-assets-total", "资产总计"),
+            "负债合计": ("bs-liabilities-total", "负债合计"),
+            "股东权益合计": ("bs-equity-total", "股东权益合计"),
+            "负债及股东权益总计": ("bs-liabilities-equity", "负债及股东权益总计"),
+        }
+        if label not in names:
+            return []
+        concept, standard = names[label]
+        return [{"id": concept, "standard_name": standard, "match_score": 1.0}]
+
+
+def _word(text, x0, y0, width=100, height=14):
+    return {"text": text, "bbox": [x0, y0, x0 + width, y0 + height], "confidence": 0.95}
+
+
+def synthetic_pages():
+    words = [
+        _word("合并资产负债表", 250, 40, 240, 22),
+        _word("单位：人民币百万元", 380, 75, 220, 14),
+        _word("项目", 70, 110, 70, 14),
+        _word("2024年", 480, 110, 70, 14),
+        _word("2023年", 630, 110, 70, 14),
+        _word("合并", 200, 140, 70, 14),
+        _word("资产总计", 70, 190, 150, 14), _word("2,000", 480, 190, 70, 14), _word("1,900", 630, 190, 70, 14),
+        _word("负债合计", 70, 230, 150, 14), _word("1,000", 480, 230, 70, 14), _word("950", 630, 230, 70, 14),
+        _word("股东权益合计", 70, 270, 180, 14), _word("1,000", 480, 270, 70, 14), _word("950", 630, 270, 70, 14),
+        _word("负债及股东权益总计", 70, 310, 220, 14), _word("2,000", 480, 310, 70, 14), _word("1,900", 630, 310, 70, 14),
+    ]
+    return [{
+        "page": 1, "raw": "合并资产负债表", "text": "合并资产负债表",
+        "width": 1000, "height": 700, "method": "pdf-text", "confidence": 0.95,
+        "words": words, "visual_tables": [{"horizontal": 6, "vertical": 3}],
+    }]
 
 
 def fact(concept, value, *, statement="资产负债表", period_year="2024", scope="合并",
@@ -169,6 +212,48 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     imported.add(node.module)
         self.assertFalse(forbidden & imported, forbidden & imported)
+
+    def test_app_process_switches_to_generic_extraction_and_data_organizer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files_dir = root / "files"
+            tasks_dir = root / "tasks"
+            files_dir.mkdir()
+            (files_dir / "source.pdf").write_bytes(b"fake")
+            task_id = "e" * 32
+            task = {
+                "id": task_id, "created": "2026-11-28", "updated": "2026-11-28",
+                "status": "processing", "stage": "reconciliation",
+                "files": [{"id": "source", "name": "sample.pdf", "stored": "source.pdf",
+                           "status": "queued", "results": []}],
+                "generated_version": app.APP_VERSION,
+            }
+            def old_engine(*args, **kwargs):
+                raise AssertionError("legacy analyzer must not run in phase 1")
+
+            with patch.object(app, "FILES", files_dir), \
+                 patch.object(app, "TASKS", tasks_dir), \
+                 patch.object(app, "extract", return_value=synthetic_pages()), \
+                 patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
+                 patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
+                 patch.object(app, "runtime_diagnostics", return_value={}), \
+                 patch.object(app, "analyze_adapted", side_effect=old_engine), \
+                 patch.object(app, "analyze_notes", side_effect=old_engine), \
+                 patch.object(app, "engine_for_company", side_effect=old_engine), \
+                 patch.object(app.ExtractionPipeline, "run", side_effect=old_engine), \
+                 patch.object(app, "attach_reconciliation_result", side_effect=old_engine):
+                app.save_task(task)
+                app.process(task_id, Phase1Terminology())
+
+            persisted = json.loads((tasks_dir / f"{task_id}.json").read_text(encoding="utf-8"))
+            source = persisted["files"][0]
+            self.assertEqual("done", source["status"])
+            self.assertEqual("data_organizer", source["result_envelope"]["metadata"]["producer"])
+            self.assertEqual("data_organizer", source["result_envelope"]["diagnostics"]["organizer"]["producer"])
+            self.assertGreaterEqual(len(source["result_envelope"]["facts"]), 4)
+            self.assertEqual([], source["extractions"])
+            self.assertGreater(len(source["result_envelope"]["checks"]), 0)
+            self.assertEqual(len(source["results"]), len(source["result_envelope"]["checks"]))
 
 
 if __name__ == "__main__":

@@ -33,15 +33,17 @@ from report_profiles import analyzer_for_company, detect_company, money_defaults
 from audit_core.note_resolution import load_rules as load_note_rules
 from audit_core.task_diff import compare_tasks
 from audit_core.presentation_rules import load_presentation_rules
-from audit_core.facts import AmountFact, CandidateDecision
+from audit_core.facts import AmountFact, CandidateDecision, FactCollection
 from audit_core.extraction.models import Table
 from audit_core.extraction.note_tree import NoteNode
 from audit_core.reconciliation import build_acquisition_result, build_reconciliation_result
-from audit_core.contracts.results import ProcessingContext
+from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelope
 from application.query_service import QueryService
 from application.review_service import ReviewService
 from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR, task_summary, view_snapshot
 from migration.legacy_result_adapter import LegacyIssuerResultProducer
+from migration.legacy_source_projection import apply_envelope
+from audit_core.organizer import DataOrganizerProducer
 from presentation.excel_export import export_workbook
 from presentation.json_export import export_task_view
 from local_server import LocalHTTPServer, save_port
@@ -557,13 +559,7 @@ def process(task_id, terminology=None):
     terminology = terminology or TERMINOLOGY
     task["diagnostic_runtime"] = runtime_diagnostics()
     extraction_mode = task.get("stage", "reconciliation") == "extraction"
-    extraction_pipeline = ExtractionPipeline(terminology) if extraction_mode else None
     generic_pipeline = GenericExtractionPipeline(terminology)
-    note_rules = None if extraction_mode else load_note_rules(ROOT / "config", DATA / "config" / "note_aliases.json")
-    presentation_rules = None if extraction_mode else load_presentation_rules(ROOT / "config" / "presentation_rules.json")
-    if note_rules:
-        task["note_rules"] = note_rules[1]
-        task["presentation_rules"] = presentation_rules[1]
     for source in task["files"]:
         if source["status"] != "queued":
             continue
@@ -581,92 +577,56 @@ def process(task_id, terminology=None):
             source["sha256"] = source["diagnostics"]["input"].get("sha256")
             meta = metadata(source["name"], pages)
             source.update(meta)
-            try:
-                generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
-                attach_generic_extraction(source, generic)
-            except Exception as generic_exc:
-                # Generic extraction is an additive, isolated capability.  A
-                # defect in it must not disable the validated legacy path.
-                source["diagnostics"]["generic_extraction"] = {
-                    "status": "failed", "error": str(generic_exc)[:300],
-                }
-            if extraction_mode:
-                extracted = extraction_pipeline.run(input_path, source, meta, pages=pages)
-                source["status"] = "done"
-                source["catalog"] = extracted["catalog"]
-                source["candidate_regions"] = extracted["candidate_regions"]
-                source["quality_report"] = extracted["quality_report"]
-                source["extractions"] = extracted["extractions"]
-                source["pending_items"] = extracted["pending_items"]
-                source["relations"] = extracted["relations"]
-                source["navigation"] = extracted["navigation"]
-                source["pipeline_version"] = extracted["pipeline_version"]
-                source["stats"] = extracted["stats"]
-                source["amount_facts"] = [fact.to_dict() for fact in extracted.get("facts", [])]
-                source["candidate_decisions"] = []
-                source["results"] = []
-                source["diagnostics"]["recognized_statements"] = [
-                    {key: item.get(key) for key in ("name", "pages", "periods", "scopes", "currency", "unit", "confidence")}
-                    for item in source["catalog"]
-                ]
-                source["diagnostics"]["extraction_stats"] = extracted["stats"]
-                source["diagnostics"]["quality_report"] = extracted["quality_report"]
-                source["diagnostics"]["navigation"] = {
-                    "status": extracted["navigation"].get("status"),
-                    "toc_pages": extracted["navigation"].get("toc_pages", []),
-                    "targets": [{key: target.get(key) for key in ("name", "pdf_start_page", "pdf_end_page", "status", "mapping_method")}
-                                for target in extracted["navigation"].get("targets", [])],
-                    "ocr": extracted["navigation"].get("ocr", {}),
-                }
-                source["diagnostics"]["input"] = file_diagnostics(input_path, extracted["pages"])
-                attach_reconciliation_result(source, [], acquisition=True, previous_reviews=previous_reviews)
-                task["updated"] = now()
-                save_task(task)
-                continue
-            engine = engine_for_company(meta["company"])
-            if engine is None:
-                generic = ExtractionPipeline(terminology).run(input_path, source, meta, pages=pages)
-                source["catalog"] = generic["catalog"]
-                source["candidate_regions"] = generic["candidate_regions"]
-                source["quality_report"] = generic["quality_report"]
-                source["extractions"] = generic["extractions"]
-                source["pending_items"] = generic["pending_items"]
-                source["relations"] = generic["relations"]
-                source["navigation"] = generic["navigation"]
-                _, note_results = analyze_notes(pages, source, meta, terminology, note_rules, presentation_rules)
-                source["amount_facts"] = ([fact.to_dict() for fact in generic.get("facts", [])]
-                                          + source.get("amount_facts", []))
-                source["results"] = [generic_relation_result(item, generic, source) for item in generic["relations"]] + note_results
-                source["status"] = "done" if any(item["status"] in ("consistent", "inconsistent") for item in generic["relations"]) else "unsupported"
-                source["error"] = "公司专属附注规则未配置；通用关系仅在提取证据齐全时执行。"
-            else:
-                source["status"] = "done"
-                source["catalog"], source["results"] = engine(pages, source, meta, terminology)
-                note_catalog, note_results = analyze_notes(pages, source, meta, terminology, note_rules, presentation_rules)
-                source["catalog"].extend(note_catalog)
-                source["results"].extend(note_results)
-                if not source["results"]:
-                    source["analysis_warning"] = "文件可读取，但没有足够证据将报表科目、期间和口径配对到已验证规则；未生成自动结论。"
+            generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
+            attach_generic_extraction(source, generic)
+            project_generic_extraction_compat(source, generic, include_records=extraction_mode)
+            collection = FactCollection.from_generic_result(generic)
+            producer = DataOrganizerProducer(terminology)
+            envelope = producer.produce(ProcessingContext(
+                task_id=task["id"],
+                source=source,
+                stage="extraction" if extraction_mode else "reconciliation",
+                fact_collection=collection,
+                diagnostics=dict(generic.diagnostics),
+                metadata={"application_version": APP_VERSION},
+                previous_reviews=previous_reviews,
+            ))
+            apply_envelope(source, envelope, acquisition=extraction_mode,
+                           generated_version=APP_VERSION)
+            source["status"] = "done"
+            if not extraction_mode and not envelope.checks:
+                source["analysis_warning"] = (
+                    "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
+                    "未生成自动结论。"
+                )
             source["diagnostics"]["recognized_statements"] = [
-                {key: item.get(key) for key in ("name", "pages", "years", "scopes", "currency", "unit", "auto")}
-                for item in source.get("catalog", [])
+                {key: item.get(key) for key in ("name", "pages", "years", "periods", "scopes",
+                                                "currency", "unit", "facts_count", "auto")}
+                for item in envelope.catalog
             ]
             source["diagnostics"]["quality_report"] = source.get("quality_report", {})
-            if source.get("navigation"):
-                source["diagnostics"]["navigation"] = {
-                    "status": source["navigation"].get("status"),
-                    "toc_pages": source["navigation"].get("toc_pages", []),
-                    "targets": [{key: target.get(key) for key in ("name", "pdf_start_page", "pdf_end_page", "status", "mapping_method")}
-                                for target in source["navigation"].get("targets", [])],
-                    "ocr": source["navigation"].get("ocr", {}),
-                    "note_coverage": source["navigation"].get("note_coverage", {}),
-                }
-            attach_reconciliation_result(source, source["results"], previous_reviews=previous_reviews)
+            source["diagnostics"]["navigation"] = {
+                "status": source["navigation"].get("status"),
+                "toc_pages": [],
+                "targets": [{key: target.get(key) for key in ("name", "pdf_start_page", "pdf_end_page", "status", "mapping_method")}
+                            for target in source["navigation"].get("targets", [])],
+                "ocr": {},
+                "note_coverage": envelope.coverage.get("note_coverage", {}),
+            }
+            source["diagnostics"]["organizer"] = envelope.diagnostics.get("organizer", {})
         except Exception as exc:
             source["status"] = "failed"
             source["error"] = str(exc)[:500]
             source["diagnostics"]["error"] = source["error"]
-            attach_reconciliation_result(source, [], previous_reviews=previous_reviews)
+            failed_envelope = UnifiedResultEnvelope(
+                source={"id": source.get("id", ""), "name": source.get("name", ""),
+                        "status": "failed", "error": source["error"]},
+                diagnostics=dict(source.get("diagnostics") or {}),
+                reviews=list(previous_reviews),
+                metadata={"producer": "data_organizer", "stage": "failed"},
+            )
+            apply_envelope(source, failed_envelope, acquisition=extraction_mode,
+                           generated_version=APP_VERSION)
             if "page_extraction" not in source["diagnostics"].get("input", {}):
                 try:
                     source["diagnostics"]["input"] = file_diagnostics(FILES / source["stored"])
@@ -692,8 +652,6 @@ def process(task_id, terminology=None):
             },
         }
     task["warnings"] = [terminology.warning] if terminology.warning else []
-    if note_rules and note_rules[1]["warning"]:
-        task["warnings"].append(note_rules[1]["warning"])
     task["updated"] = now()
     save_task(task)
 
@@ -740,6 +698,116 @@ def attach_generic_extraction(source, result):
         for key in ("pipeline_version", "grammar", "tables", "sections", "amount_cells",
                     "bound_cells", "pending_cells", "facts", "bound_rate", "boundary")
     }
+
+
+def _generic_extraction_record(cell, table, source):
+    return {
+        "id": f"{cell.table_id}-{cell.row}-{cell.column}",
+        "source_id": source.get("id", ""),
+        "source_name": source.get("name", ""),
+        "raw_subject": cell.label,
+        "standard_concept": cell.concept_name or cell.concept_id,
+        "raw_amount": cell.raw_amount,
+        "normalized_value": str(cell.value) if cell.value is not None else None,
+        "statement": table.statement_type if table else "未识别表格",
+        "period": str((cell.period or {}).get("year") or ""),
+        "scope": cell.scope,
+        "currency": cell.currency,
+        "unit": cell.unit,
+        "page": cell.page,
+        "location": f"generic-table:{cell.table_id}:row:{cell.row}:column:{cell.column}",
+        "method": cell.method,
+        "confidence": cell.confidence,
+        "status": "confirmed" if cell.status == "bound" else "review_required",
+        "match_basis": "通用表格语义绑定",
+        "conversion": None,
+        "evidence": {
+            "text": f"{cell.label} {cell.raw_amount}".strip(),
+            "line": f"{cell.label} {cell.raw_amount}".strip(),
+            "confidence": cell.confidence,
+            "bbox": cell.bbox,
+        },
+        "pending_reasons": list(cell.reasons),
+        "review": None,
+    }
+
+
+def project_generic_extraction_compat(source, result, *, include_records=False):
+    """Project generic extraction metadata for the phase-2B legacy GUI.
+
+    Full record/pending lists are only materialized for explicit extraction
+    tasks.  Reconciliation tasks keep their generic fields as the canonical
+    fact store so the same facts are not serialized a second time.
+    """
+    tables = list(result.tables)
+    sections = list(result.sections)
+    table_by_id = {table.id: table for table in tables}
+    source["candidate_regions"] = [{
+        "id": table.id,
+        "page": table.page,
+        "location": f"PDF 第 {table.page} 页" if table.page else table.id,
+        "display_name": table.title or table.statement_type,
+        "status": table.status,
+        "signals": list(table.reasons),
+        "issues": [] if table.rows else ["table_rows_not_recovered"],
+        "recovery": {"method": table.source_method, "accepted": bool(table.rows)},
+        "table_rows": [],
+    } for table in tables]
+    source["navigation"] = {
+        "status": "sections_recovered" if sections else "not_available",
+        "reason": "通用提取器按表题和表头恢复报表分区，不使用发行人目录适配器",
+        "toc_pages": [],
+        "targets": [{
+            "name": section.statement_type,
+            "entry_title": section.title,
+            "pdf_start_page": min((page for page in section.pages if page is not None), default=None),
+            "pdf_end_page": max((page for page in section.pages if page is not None), default=None),
+            "pages": list(section.pages),
+            "status": section.status,
+            "mapping_method": "generic_table_section",
+        } for section in sections],
+        "note_coverage": source.get("diagnostics", {}).get("generic_extraction", {}),
+    }
+    source["quality_report"] = dict(result.diagnostics.get("grid") or {})
+    source["stats"] = {
+        "tables": len(tables),
+        "sections": len(sections),
+        "amount_cells": len(result.amount_cells),
+        "facts": len(result.facts),
+        "pending": len(result.pending_items),
+        "methods": dict(Counter(cell.method or "unknown" for cell in result.amount_cells)),
+    }
+    source["pipeline_version"] = result.diagnostics.get("pipeline_version", GenericExtractionPipeline.version)
+    if include_records:
+        source["extractions"] = [
+            _generic_extraction_record(cell, table_by_id.get(cell.table_id), source)
+            for cell in result.amount_cells if cell.status == "bound"
+        ]
+        source["pending_items"] = [
+            {
+                **item.to_dict(),
+                "id": f"{item.table_id}-{item.row}-{item.column}",
+                "source_id": source.get("id", ""),
+                "source_name": source.get("name", ""),
+                "raw_subject": item.label,
+                "standard_concept": "",
+                "normalized_value": None,
+                "statement": table_by_id.get(item.table_id).statement_type
+                if table_by_id.get(item.table_id) else "未识别表格",
+                "period": str((item.evidence.get("period") or {}).get("year") or ""),
+                "scope": str(item.evidence.get("scope") or "unknown"),
+                "currency": "",
+                "unit": "",
+                "status": "review_required",
+                "match_basis": "通用表格语义绑定",
+                "concept_candidates": [],
+                "pending_reasons": list(item.reasons),
+            }
+            for item in result.pending_items
+        ]
+    else:
+        source["extractions"] = []
+        source["pending_items"] = []
 
 
 def generic_relation_result(relation, extracted, source):
@@ -1111,7 +1179,7 @@ class Handler(BaseHTTPRequestHandler):
                         "terminology_version": terminology.schema_version,
                         "vocabulary_version": terminology.vocabulary_version,
                         "terminology_digest": terminology.digest, "terminology_path": terminology.path,
-                        "pipeline_version": ExtractionPipeline.version,
+                        "pipeline_version": GenericExtractionPipeline.version,
                         "previous_task_id": original["id"],
                         "warnings": [terminology.warning] if terminology.warning else []}
                 save_task(task)
@@ -1133,7 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请选择 PDF、DOCX 或 DOC 文件")
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
                 stage = upload_task_stage(query)
-                task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "generated_version": APP_VERSION, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": ExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
+                task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "generated_version": APP_VERSION, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": GenericExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
                 save_task(task)
                 threading.Thread(target=process, args=(task["id"], terminology), daemon=True).start()
                 return self.respond(201, {"id": task["id"]})
