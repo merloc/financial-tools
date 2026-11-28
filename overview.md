@@ -180,34 +180,55 @@ GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 原文件
   │
   ▼
-[1] 通用主表提取器
-  ├─ PDF/DOCX/DOC 读取
-  ├─ 通用表格几何恢复
-  ├─ 期间/口径/币种/单位绑定
-  ├─ AmountFact / PendingAmount
-  └─ 主表章节与覆盖诊断
+L0/L1 文档与事实生产层
   │
-  ├──────────────────────────────┐
-  ▼                              ▼
-[1B] 附注事实迁移层             [2] DataOrganizer
-  ├─ 旧附注标题/表格定位         ├─ FactCollection
-  ├─ NoteNode / Table            ├─ FactBook
-  ├─ note_detail                 ├─ ProjectCatalog
-  ├─ note_subtotal / note_total   ├─ CandidateDecision
-  ├─ 主表↔附注事实链接           ├─ 覆盖状态
-  └─ 只产出 AmountFact           └─ UnifiedResultEnvelope
-  │                              │
-  └──────────────┬───────────────┘
-                 ▼
-        [3] 数字核对 / [4] 合理性分析
-          ├─ 主表关系
-          ├─ 主表↔附注
-          ├─ 附注内部勾稽
-          └─ 同比变动
-                 │
-                 ▼
-        复核、ViewModel、GUI/API/Excel
+  ├─ [1] 通用主表事实生产器
+  │    ├─ PDF/DOCX/DOC 页面读取
+  │    ├─ 通用表格几何恢复
+  │    ├─ 期间/口径/币种/单位绑定
+  │    ├─ 主表 AmountFact / PendingAmount
+  │    └─ 主表章节与覆盖诊断
+  │         │
+  │         │ 主表事实 ID、注号与语义绑定
+  │         ▼
+  └─ [1B] 附注事实迁移生产器（临时）
+       ├─ note_reconciliation.analyze()：仅附注定位
+       ├─ NoteNode / Table
+       ├─ note_detail / note_subtotal / note_total
+       ├─ 主表↔附注事实链接
+       └─ 附注 AmountFact
+              │
+              ▼
+        FactCollection（主表事实 + 附注事实）
+              │
+              ▼
+L2 组织与核对层
+        [2] DataOrganizer
+          ├─ FactBook（内部索引）
+          ├─ ProjectCatalog / CandidateDecision / Coverage
+          ├─ 主表关系 CheckResult
+          ├─ 主表↔附注 CheckResult
+          ├─ 附注内部勾稽 CheckResult
+          ├─ 同比变动 CheckResult
+          └─ UnifiedResultEnvelope
+              │
+              ▼
+L3 复核层
+        ReviewDecision（关联 envelope 中的稳定 result key）
+              │
+              ▼
+L4 展示与导出层
+        QueryService -> ViewModel -> GUI / API / Excel
 ~~~
+
+层级说明：
+
+- `[1]` 与 `[1B]` 的逻辑角色并列：两者都是 L1 事实生产者，分别产出主表和附注 `AmountFact`，共同进入同一个 `FactCollection`。
+- 执行顺序上先运行 `[1]`，因为 `[1B]` 需要主表的事实 ID、注号和语义绑定来完成附注事实链接；这不代表 `[1B]` 是 DataOrganizer 的上级或下级。
+- `FactBook` 是 DataOrganizer 内部的查询索引，不是对外结果，也不是数字核对器或合理性分析器的直接输入接口。
+- 数字核对、附注核对和合理性分析都是 DataOrganizer 内部的检查生产步骤，产出 `CheckResult` 后写入 `UnifiedResultEnvelope`。
+- 复核、GUI、API 和 Excel 消费 envelope/ViewModel，不直接消费 `AmountFact`。
+
 ## 4. 显式领域契约
 
 ### 4.1 核心类
