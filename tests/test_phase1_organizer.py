@@ -124,6 +124,20 @@ class Phase1FactBookTests(unittest.TestCase):
         self.assertEqual({first.id, second.id}, {item.id for item in selection.candidates})
         self.assertTrue(all(not decision.selected for decision in selection.decisions))
 
+    def test_ambiguous_relation_keeps_candidate_fact_ids_in_evidence(self):
+        facts = [
+            fact("bs-assets-total", 100, table_id="A", fact_id="assets-a"),
+            fact("bs-assets-total", 101, table_id="B", fact_id="assets-b"),
+            fact("bs-liabilities-total", 60), fact("bs-equity-total", 40),
+        ]
+        rules, _ = load_relation_rules()
+        checks, _ = evaluate_relations(FactBook(FactCollection(facts)), rules[:1],
+                                       source_id="src", source_name="sample.pdf")
+        self.assertEqual("无法核对", checks[0].conclusion)
+        self.assertEqual({"assets-a", "assets-b"}, {
+            item["fact_id"] for item in checks[0].evidence if item["role"] == "target_candidate"
+        })
+
     def test_source_constraint_resolves_only_without_value_comparison(self):
         first = fact("cash", 10, table_id="A", fact_id="A")
         second = fact("cash", 999, table_id="B", fact_id="B")

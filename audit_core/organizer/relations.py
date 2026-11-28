@@ -125,11 +125,21 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
     if target_fact is not None:
         evidence.append(_fact_evidence(target_fact, role="target", statement=statement))
         selected_facts.append(target_fact)
+    else:
+        for candidate in target.candidates:
+            evidence.append(_fact_evidence(candidate, role="target_candidate", statement=statement))
+            selected_facts.append(candidate)
     for operand_rule, selection in zip(rule["operands"], operands):
         if selection.fact is not None:
             evidence.append(_fact_evidence(selection.fact, role=f"operand:{operand_rule['concept']}",
                                            statement=statement))
             selected_facts.append(selection.fact)
+        else:
+            for candidate in selection.candidates:
+                evidence.append(_fact_evidence(
+                    candidate, role=f"operand_candidate:{operand_rule['concept']}", statement=statement,
+                ))
+                selected_facts.append(candidate)
     if target_fact is None or any(selection.fact is None for selection in operands):
         calculated = None
         disclosed = target_fact.value if target_fact is not None else None
