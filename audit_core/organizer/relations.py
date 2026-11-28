@@ -62,8 +62,10 @@ def load_relation_rules(path: Path | str | None = None) -> tuple[list[dict[str, 
 
 
 def _decimal(value: Decimal) -> str:
-    normalized = value.normalize()
-    return format(normalized, "f") if normalized != normalized.to_integral() else str(normalized.to_integral())
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def _fact_evidence(fact: AmountFact, *, role: str, statement: str) -> dict[str, Any]:
@@ -147,7 +149,8 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
     candidates = _candidate_dicts(target) + [item for selection in operands
                                              for item in _candidate_dicts(selection)]
     missing_reasons = [f"{operand['concept']}:{selection.reason_code}"
-                       for operand, selection in zip(rule["operands"], operands)]
+                       for operand, selection in zip(rule["operands"], operands)
+                       if selection.reason_code != "CONFIRMED"]
     evidence_facts = [fact.id for fact in selected_facts]
     metadata = {
         "rule_id": rule["id"],
