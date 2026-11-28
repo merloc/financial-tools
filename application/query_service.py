@@ -63,10 +63,12 @@ class QueryService:
     def envelopes_for_task(self, task: dict[str, Any]) -> list[UnifiedResultEnvelope]:
         return [self.envelope_for_source(source) for source in task.get("files", [])]
 
-    def _numbered_items(self, task: dict[str, Any]) -> tuple[list[ResultItemView], dict[str, int]]:
+    def _numbered_items(self, task: dict[str, Any], *,
+                        envelopes: list[UnifiedResultEnvelope] | None = None
+                        ) -> tuple[list[ResultItemView], dict[str, int]]:
         items: list[ResultItemView] = []
         numbers: dict[str, int] = {}
-        for envelope in self.envelopes_for_task(task):
+        for envelope in envelopes if envelopes is not None else self.envelopes_for_task(task):
             for check in envelope.checks:
                 number = len(items) + 1
                 item = ResultItemView.from_check(check, number)
@@ -128,10 +130,11 @@ class QueryService:
         return sorted(items, key=accessor, reverse=(order or "asc").lower() == "desc")
 
     def task_view(self, task: dict[str, Any]) -> TaskView:
-        items, numbers = self._numbered_items(task)
+        envelopes = self.envelopes_for_task(task)
+        items, numbers = self._numbered_items(task, envelopes=envelopes)
         sources: list[SourceView] = []
         coverage: list[CoverageView] = []
-        for envelope in self.envelopes_for_task(task):
+        for envelope in envelopes:
             source = envelope.source
             sources.append(SourceView(
                 id=envelope.source_id,
@@ -172,6 +175,12 @@ class QueryService:
             parentTaskId=task.get("parent_task_id"),
             closed=bool(task.get("closed")),
             warnings=list(task.get("warnings") or []),
+            terminologyVersion=str(task.get("terminology_version") or ""),
+            terminologySchemaVersion=str(task.get("terminology_schema_version") or ""),
+            vocabularyVersion=str(task.get("vocabulary_version") or ""),
+            terminologyDigest=str(task.get("terminology_digest") or ""),
+            terminologyPath=str(task.get("terminology_path") or ""),
+            hasReviews=any(envelope.reviews for envelope in envelopes),
             sources=sources,
             results=items,
             coverage=coverage,
@@ -180,7 +189,8 @@ class QueryService:
 
     def result_list(self, task: dict[str, Any], query: dict[str, Any] | None = None) -> ResultListView:
         query = query or {}
-        all_items, numbers = self._numbered_items(task)
+        envelopes = self.envelopes_for_task(task)
+        all_items, numbers = self._numbered_items(task, envelopes=envelopes)
         section = _query_value(query, "section", "all")
         items = [item for item in all_items if self._matches(item, query)]
         items = self._sort(items, _query_value(query, "sort"), _query_value(query, "order", "asc"))
@@ -205,22 +215,19 @@ class QueryService:
 
     def details(self, task: dict[str, Any]) -> list[DetailView]:
         details: list[DetailView] = []
-        for envelope in self.envelopes_for_task(task):
+        envelopes = self.envelopes_for_task(task)
+        for envelope in envelopes:
             for check in envelope.checks:
                 details.append(DetailView.from_check(check, len(details) + 1))
         return details
 
     def detail(self, task: dict[str, Any], key: str) -> DetailView:
+        number = 0
         for envelope in self.envelopes_for_task(task):
-            try:
-                check = envelope.check(key)
-            except KeyError:
-                continue
-            all_items, numbers = self._numbered_items(task)
-            number = numbers.get(check.key)
-            if number is None:
-                number = len(all_items) + 1
-            return DetailView.from_check(check, number)
+            for check in envelope.checks:
+                number += 1
+                if check.key == key or (not key.startswith(envelope.source_id + ":") and check.legacy_id == key):
+                    return DetailView.from_check(check, number)
         raise KeyError(key)
 
     def coverage(self, task: dict[str, Any]) -> list[CoverageView]:

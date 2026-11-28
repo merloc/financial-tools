@@ -123,6 +123,34 @@ class Phase2AQueryTests(unittest.TestCase):
         self.assertEqual([review.to_dict()], source["review_decisions"])
         self.assertEqual("legacy_result_adapter", source["result_envelope"]["metadata"]["producer"])
 
+    def test_task_storage_writes_summary_and_view_sidecars(self):
+        task = sample_task("d" * 32)
+        source = task["files"][0]
+        source["generic_extraction"] = {
+            "pipeline_version": "test", "diagnostics": {"ok": True},
+            "tables": [{"id": "t"}], "sections": [{"id": "s"}],
+            "amount_cells": [{"id": "c"}], "facts": [{"id": "f"}],
+            "pending_items": [{"id": "p"}],
+        }
+        app.attach_reconciliation_result(source, source["results"])
+        with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
+            app.save_task(task)
+            full = Path(directory) / (task["id"] + ".json")
+            summary = Path(directory) / app.TASK_INDEX_DIR / (task["id"] + ".json")
+            snapshot = Path(directory) / app.VIEW_CACHE_DIR / (task["id"] + ".json")
+            self.assertTrue(summary.is_file())
+            self.assertTrue(snapshot.is_file())
+            self.assertLess(summary.stat().st_size, 4096)
+            self.assertLess(snapshot.stat().st_size, full.stat().st_size)
+            stored = json.loads(full.read_text(encoding="utf-8"))
+            self.assertNotIn("tables", stored["files"][0]["generic_extraction"])
+            self.assertEqual(1, stored["files"][0]["generic_extraction"]["counts"]["tables"])
+            with patch.object(app, "get_task", side_effect=AssertionError("must use sidecar")):
+                loaded = app.get_view_task(task["id"])
+                summaries = app.task_list_summaries()
+            self.assertTrue(loaded["view_snapshot"])
+            self.assertEqual([task["id"]], [item["id"] for item in summaries])
+
     def test_frontend_only_reads_task_view_results(self):
         root = app.ROOT / "web"
         app_js = (root / "app.js").read_text(encoding="utf-8")
@@ -132,6 +160,7 @@ class Phase2AQueryTests(unittest.TestCase):
             self.assertNotIn("file.results", source)
         self.assertIn("/api/tasks/${id}/view", app_js)
         self.assertIn("view.results", app_js)
+        self.assertIn("view.stage === 'extraction' ? await api('/api/tasks/' + id) : {}", app_js)
         self.assertIn("resultItems()", ext_js)
 
 
@@ -148,6 +177,9 @@ class Phase2AApiTests(unittest.TestCase):
                 with urlopen(base + f"/api/tasks/{task['id']}/view") as response:
                     view = json.load(response)
                 self.assertEqual(3, len(view["results"]))
+                with urlopen(base + f"/api/tasks/{task['id']}") as response:
+                    legacy = json.load(response)
+                self.assertEqual(task["id"], legacy["id"])
                 self.assertEqual(3, view["results"][2]["number"])
                 with urlopen(base + f"/api/tasks/{task['id']}/view/results?section=reasonableness") as response:
                     listing = json.load(response)

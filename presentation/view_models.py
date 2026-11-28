@@ -287,6 +287,12 @@ class TaskView:
     parentTaskId: str | None
     closed: bool
     warnings: list[str]
+    terminologyVersion: str
+    terminologySchemaVersion: str
+    vocabularyVersion: str
+    terminologyDigest: str
+    terminologyPath: str
+    hasReviews: bool
     sources: list[SourceView]
     results: list[ResultItemView]
     coverage: list[CoverageView]
@@ -306,6 +312,12 @@ class TaskView:
             "parentTaskId": self.parentTaskId,
             "closed": self.closed,
             "warnings": list(self.warnings),
+            "terminologyVersion": self.terminologyVersion,
+            "terminologySchemaVersion": self.terminologySchemaVersion,
+            "vocabularyVersion": self.vocabularyVersion,
+            "terminologyDigest": self.terminologyDigest,
+            "terminologyPath": self.terminologyPath,
+            "hasReviews": self.hasReviews,
             "sources": [source.to_dict() for source in self.sources],
             "results": [item.to_dict() for item in self.results],
             "coverage": [coverage.to_dict() for coverage in self.coverage],

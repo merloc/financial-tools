@@ -117,6 +117,18 @@
 
 GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 
+### 2.1 任务持久化与读取性能
+
+阶段 2A 后增加了轻量读模型，避免 GUI 每次打开都解析数千万字节的完整任务：
+
+- 完整任务 JSON 使用紧凑序列化，不再使用两空格缩进；
+- `generic_extraction` 只保留 pipeline/diagnostics/counts 清单，表格、单元格、事实和待确认项不再重复保存第二份；
+- `TASKS/.task-index/<task_id>.json` 保存任务列表所需摘要，`GET /api/tasks` 不再逐条解析完整任务；
+- `TASKS/.view-cache/<task_id>.json` 保存 `/view` 所需的最小 envelope 快照，结果、详情、覆盖和复核视图不读取通用提取大字段；
+- 旧任务首次进入列表/视图时自动生成索引与快照；
+- 普通审核任务打开时前端只请求 `/view`，只有高级提取任务才请求完整旧任务 JSON；
+- `QueryService.task_view/result_list/detail` 对同一次请求复用已解析 envelope，避免重复建模。
+
 ## 3. 四分区功能图
 
 ~~~text
@@ -188,6 +200,7 @@ GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 | migration/legacy_result_adapter.py | LegacyResultAdapter / LegacyIssuerResultProducer | adapt, produce | 迁移层 | 旧 catalog/results/reconciliation_result 转为 envelope |
 | application/query_service.py | QueryService | task_view, result_list, detail, coverage, reviews | 应用服务 | 筛选、稳定编号和 ViewModel 生成 |
 | application/review_service.py | ReviewService | save, apply, apply_many, legacy_reviews | 复核层 | ReviewDecision 校验、保存和恢复 |
+| application/view_snapshot.py | task_summary, view_snapshot | 轻量任务索引与 /view 快照 | 应用服务 | 避免列表/视图解析完整大任务 |
 | presentation/view_models.py | TaskView, SourceView, ResultListView, ResultItemView, DetailView, CoverageView, ReviewView | to_dict | 展示层 | GUI/API/Excel 的唯一 DTO |
 | presentation/excel_export.py | export_workbook | ViewModel 转 XLSX | 展示层 | 14 张工作表导出 |
 | presentation/json_export.py | export_task_view | TaskView 转 JSON | 展示层 | 稳定 JSON 导出 |
@@ -542,9 +555,9 @@ ExtractionPipeline.run(...)
 | GET | `/api/health` | 版本和健康状态 |
 | GET | `/api/rules` | 范表检查规则 |
 | GET | `/api/terminology` | 当前术语配置元数据 |
-| GET | `/api/tasks` | 任务列表、历史/复核/版本元数据 |
+| GET | `/api/tasks` | 轻量任务列表；读取 `.task-index` 摘要，历史/复核/版本元数据 |
 | GET | `/api/tasks/{id}` | 旧接口兼容；返回 envelope 派生的迁移投影 |
-| GET | `/api/tasks/{id}/view` | 稳定 TaskView，GUI 的主数据入口 |
+| GET | `/api/tasks/{id}/view` | 稳定 TaskView，GUI 的主数据入口；读取 `.view-cache` 快照 |
 | GET | `/api/tasks/{id}/view/results` | ResultListView，支持 section/status/category/source/q/排序/分页 |
 | GET | `/api/tasks/{id}/view/results/{key}` | DetailView |
 | GET | `/api/tasks/{id}/view/coverage` | CoverageView 列表 |
@@ -627,6 +640,7 @@ app_ext.js render override
 | migration/legacy_result_adapter.py | audit_core.contracts.results | app, application |
 | application/query_service.py | contracts.results, migration, presentation.view_models | app `/view`, app export |
 | application/review_service.py | contracts.results, migration | app review API |
+| application/view_snapshot.py | task/source/envelope 字段白名单 | app.save_task, task list/v API |
 | presentation/view_models.py | contracts.results | query_service, excel_export, json_export |
 | presentation/excel_export.py | view_models, openpyxl | app.export |
 | presentation/json_export.py | view_models, api_serializer | app JSON export |
@@ -864,6 +878,7 @@ audit_core/
 - 一次选择多个文件时逐个创建独立任务，不再合并为同一批次任务；
 - envelope 契约序列化往返、旧结果分类、迁移适配器发行人中立性；
 - `/view` 任务/列表/详情/覆盖/复核接口、稳定编号和筛选；
+- 任务列表索引、View 快照、紧凑 JSON 和旧任务自动索引；
 - ReviewDecision 独立保存、原始结论不变、复核状态恢复；
 - GUI 不读取 `file.results`；
 - Excel 从 ViewModel 生成并保持 14 张工作表；

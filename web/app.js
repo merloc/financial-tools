@@ -20,7 +20,7 @@ function qs() {
   return params;
 }
 function mergedTask(raw, view) {
-  const rawFiles = new Map((raw.files || []).map(file => [file.id, file]));
+  const rawFiles = new Map(((raw && raw.files) || []).map(file => [file.id, file]));
   return {
     ...raw, ...view,
     id: view.taskId,
@@ -66,7 +66,10 @@ async function changeTaskState(id, action) {
 }
 async function openTask(id) {
   current = id;
-  const [raw, view] = await Promise.all([api('/api/tasks/' + id), api(`/api/tasks/${id}/view`)]);
+  const view = await api(`/api/tasks/${id}/view`);
+  // Reconciliation and list/detail rendering use only the stable ViewModel.
+  // Raw task JSON is needed exclusively by the advanced extraction workbench.
+  const raw = view.stage === 'extraction' ? await api('/api/tasks/' + id) : {};
   task = mergedTask(raw, view);
   detailCache.clear();
   $('empty').hidden = true; $('work').hidden = false;

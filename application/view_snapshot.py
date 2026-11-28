@@ -1,0 +1,73 @@
+"""Lightweight persisted read models used by task-list and /view endpoints.
+
+Full task files retain extraction diagnostics and compatibility projections for
+legacy endpoints.  GUI/API list and view traffic should not parse or transfer
+those large payloads, so these read models are written as compact sidecars.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+TASK_INDEX_DIR = ".task-index"
+VIEW_CACHE_DIR = ".view-cache"
+
+_TASK_META_FIELDS = (
+    "id", "created", "updated", "status", "stage", "generated_version",
+    "terminology_version", "terminology_schema_version", "vocabulary_version",
+    "terminology_digest", "terminology_path", "warnings", "note_rules",
+    "presentation_rules", "parent_task_id", "previous_task_id", "closed",
+    "pipeline_version", "extraction_stats", "diagnostic_runtime",
+)
+
+_SOURCE_VIEW_FIELDS = (
+    "id", "name", "stored", "status", "company", "year", "pages", "ocr_pages",
+    "unreadable_pages", "profile_currency", "profile_unit", "error",
+    "analysis_warning", "sha256", "catalog", "diagnostics", "coverage",
+    "result_envelope", "review_decisions", "navigation", "quality_report",
+    "note_regions", "note_tree", "note_tables",
+)
+
+
+def task_summary(task: dict[str, Any]) -> dict[str, Any]:
+    files = task.get("files") or []
+    reviews = any(source.get("review_decisions") for source in files)
+    if not reviews:
+        for source in files:
+            envelope = source.get("result_envelope") or {}
+            if envelope.get("reviews"):
+                reviews = True
+                break
+            if any(item.get("review") for item in (
+                    *(source.get("results") or []),
+                    *(source.get("extractions") or []),
+                    *(source.get("pending_items") or []))):
+                reviews = True
+                break
+    return {
+        "id": task.get("id"),
+        "created": task.get("created"),
+        "updated": task.get("updated"),
+        "status": task.get("status"),
+        "closed": bool(task.get("closed")),
+        "warnings": list(task.get("warnings") or []),
+        "terminology_version": task.get("terminology_version"),
+        "has_reviews": reviews,
+        "files": [{key: source.get(key) for key in ("id", "name", "status", "company", "year", "error")}
+                  for source in files],
+        "generated_version": task.get("generated_version") or "未知",
+        "parent_task_id": task.get("parent_task_id"),
+    }
+
+
+def view_snapshot(task: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the minimal task shape needed to build Task/Result ViewModels."""
+    files = task.get("files") or []
+    if not any(source.get("result_envelope") for source in files):
+        return None
+    payload = {key: task[key] for key in _TASK_META_FIELDS if key in task}
+    payload["files"] = [
+        {key: source[key] for key in _SOURCE_VIEW_FIELDS if key in source}
+        for source in files
+    ]
+    payload["view_snapshot"] = True
+    return payload

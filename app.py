@@ -40,6 +40,7 @@ from audit_core.reconciliation import build_acquisition_result, build_reconcilia
 from audit_core.contracts.results import ProcessingContext
 from application.query_service import QueryService
 from application.review_service import ReviewService
+from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR, task_summary, view_snapshot
 from migration.legacy_result_adapter import LegacyIssuerResultProducer
 from presentation.excel_export import export_workbook
 from presentation.json_export import export_task_view
@@ -110,13 +111,51 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _atomic_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    temp.replace(path)
+
+
+def _task_sidecar(directory, task_id, suffix=".json"):
+    return TASKS / directory / (task_id + suffix)
+
+
+def _compact_task_storage(task):
+    """Upgrade legacy tasks that stored a second full generic-extraction copy."""
+    for source in task.get("files") or []:
+        manifest = source.get("generic_extraction")
+        if not isinstance(manifest, dict) or "tables" not in manifest:
+            continue
+        source["generic_extraction"] = {
+            "pipeline_version": manifest.get("pipeline_version"),
+            "diagnostics": manifest.get("diagnostics", {}),
+            "counts": {
+                "tables": len(manifest.get("tables") or []),
+                "sections": len(manifest.get("sections") or []),
+                "amount_cells": len(manifest.get("amount_cells") or []),
+                "facts": len(manifest.get("facts") or []),
+                "pending_items": len(manifest.get("pending_items") or []),
+            },
+        }
+
+
 def save_task(task):
+    """Persist the full task plus compact list/view read-model sidecars."""
     TASKS.mkdir(parents=True, exist_ok=True)
-    path = TASKS / (task["id"] + ".json")
-    temp = path.with_suffix(".tmp")
+    task_id = str(task["id"])
+    _compact_task_storage(task)
+    path = TASKS / (task_id + ".json")
     with LOCK:
-        temp.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(path)
+        _atomic_json(path, task)
+        _atomic_json(_task_sidecar(TASK_INDEX_DIR, task_id), task_summary(task))
+        snapshot = view_snapshot(task)
+        snapshot_path = _task_sidecar(VIEW_CACHE_DIR, task_id)
+        if snapshot is not None:
+            _atomic_json(snapshot_path, snapshot)
+        elif snapshot_path.exists():
+            snapshot_path.unlink()
 
 
 def get_task(task_id):
@@ -127,6 +166,53 @@ def get_task(task_id):
         raise FileNotFoundError("任务不存在")
     with LOCK:
         return read_json(path)
+
+
+def get_view_task(task_id):
+    """Load the small /view sidecar when fresh, otherwise build it lazily."""
+    if not re.fullmatch(r"[0-9a-f]{32}", task_id):
+        raise ValueError("无效任务编号")
+    task_path = TASKS / (task_id + ".json")
+    cache_path = _task_sidecar(VIEW_CACHE_DIR, task_id)
+    if not task_path.exists():
+        raise FileNotFoundError("任务不存在")
+    try:
+        if cache_path.is_file() and cache_path.stat().st_mtime >= task_path.stat().st_mtime:
+            return read_json(cache_path)
+    except OSError:
+        pass
+    task = get_task(task_id)
+    snapshot = view_snapshot(task)
+    if snapshot is None:
+        return task
+    with LOCK:
+        _atomic_json(cache_path, snapshot)
+    return snapshot
+
+
+def task_list_summaries():
+    """Read compact task summaries; lazily index legacy full task files once."""
+    summaries = []
+    with LOCK:
+        for task_path in TASKS.glob("*.json"):
+            task_id = task_path.stem
+            summary_path = _task_sidecar(TASK_INDEX_DIR, task_id)
+            try:
+                if summary_path.is_file() and summary_path.stat().st_mtime >= task_path.stat().st_mtime:
+                    summary = read_json(summary_path)
+                else:
+                    task = read_json(task_path)
+                    _compact_task_storage(task)
+                    summary = task_summary(task)
+                    _atomic_json(task_path, task)
+                    _atomic_json(summary_path, summary)
+                    snapshot = view_snapshot(task)
+                    if snapshot is not None:
+                        _atomic_json(_task_sidecar(VIEW_CACHE_DIR, task_id), snapshot)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+            summaries.append(summary)
+    return summaries
 
 
 def set_task_closed(task_id, closed):
@@ -167,6 +253,8 @@ def delete_tasks(task_ids):
                     report["skipped"].append({"id": task_id, "reason": "任务仍在处理"})
                     continue
                 path.unlink()
+                for directory in (TASK_INDEX_DIR, VIEW_CACHE_DIR):
+                    _task_sidecar(directory, task_id).unlink(missing_ok=True)
                 report["deleted"].append(task_id)
             except OSError as exc:
                 report["failed"].append({"id": task_id, "reason": str(exc)})
@@ -628,15 +716,25 @@ def source_money_defaults(source, category=""):
 
 
 def attach_generic_extraction(source, result):
-    """Persist auditable generic tables/facts without duplicating page text."""
+    """Persist generic output once; keep a small manifest instead of a full copy."""
     payload = result.to_dict()
     payload.pop("pages", None)
-    source["generic_extraction"] = payload
     source["generic_tables"] = payload["tables"]
     source["generic_statement_sections"] = payload["sections"]
     source["generic_amount_cells"] = payload["amount_cells"]
     source["generic_amount_facts"] = payload["facts"]
     source["generic_pending_items"] = payload["pending_items"]
+    source["generic_extraction"] = {
+        "pipeline_version": payload.get("pipeline_version"),
+        "diagnostics": payload.get("diagnostics", {}),
+        "counts": {
+            "tables": len(payload["tables"]),
+            "sections": len(payload["sections"]),
+            "amount_cells": len(payload["amount_cells"]),
+            "facts": len(payload["facts"]),
+            "pending_items": len(payload["pending_items"]),
+        },
+    }
     source["diagnostics"]["generic_extraction"] = {
         key: result.diagnostics.get(key)
         for key in ("pipeline_version", "grammar", "tables", "sections", "amount_cells",
@@ -869,10 +967,13 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "terminology"]:
                 return self.respond(200, {"path": TERMINOLOGY.path, "schema_version": TERMINOLOGY.schema_version, "vocabulary_version": TERMINOLOGY.vocabulary_version, "sha256": TERMINOLOGY.digest, "warning": TERMINOLOGY.warning, "term_count": len(TERMINOLOGY.entries)})
             if parts == ["api", "tasks"]:
-                tasks = [read_json(p) for p in TASKS.glob("*.json")]
-                return self.respond(200, [{k: t[k] for k in ("id", "created", "updated", "status", "files")} | {"closed": bool(t.get("closed")), "warnings": t.get("warnings", []), "terminology_version": t.get("terminology_version"), "has_reviews": any(r.get("review") for f in t["files"] for r in [*f.get("results", []), *f.get("extractions", []), *f.get("pending_items", [])]), "files": [{k: f.get(k) for k in ("id", "name", "status", "company", "year", "error")} for f in t["files"]], **task_metadata(t)} for t in sorted(tasks, key=lambda t: t["created"], reverse=True)])
+                tasks = task_list_summaries()
+                return self.respond(200, [
+                    {**task, **task_metadata(task)}
+                    for task in sorted(tasks, key=lambda item: item.get("created") or "", reverse=True)
+                ])
             if len(parts) >= 3 and parts[:2] == ["api", "tasks"]:
-                task = get_task(parts[2])
+                task = get_view_task(parts[2]) if len(parts) > 3 and parts[3] == "view" else get_task(parts[2])
                 if len(parts) == 3 or parts[3] == "export":
                     for source in task.get("files", []):
                         for region in source.get("candidate_regions", []):
