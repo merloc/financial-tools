@@ -118,8 +118,12 @@ class Phase2AQueryTests(unittest.TestCase):
         )
         self.assertEqual("一致", check.conclusion)
         self.assertEqual("不一致", check.review.decision)
-        self.assertEqual("不一致", source["results"][0]["status"])
-        self.assertEqual("一致", source["results"][0]["conclusion"])
+        self.assertNotIn("results", source)
+        self.assertNotIn("catalog", source)
+        restored = UnifiedResultEnvelope.from_dict(source["result_envelope"])
+        result = restored.compatibility_results()[0]
+        self.assertEqual("不一致", result["status"])
+        self.assertEqual("一致", result["conclusion"])
         self.assertEqual([review.to_dict()], source["review_decisions"])
         self.assertEqual("legacy_result_adapter", source["result_envelope"]["metadata"]["producer"])
 
@@ -180,6 +184,8 @@ class Phase2AApiTests(unittest.TestCase):
                 with urlopen(base + f"/api/tasks/{task['id']}") as response:
                     legacy = json.load(response)
                 self.assertEqual(task["id"], legacy["id"])
+                self.assertIn("results", legacy["files"][0])
+                self.assertIn("catalog", legacy["files"][0])
                 self.assertEqual(3, view["results"][2]["number"])
                 with urlopen(base + f"/api/tasks/{task['id']}/view/results?section=reasonableness") as response:
                     listing = json.load(response)
@@ -204,6 +210,9 @@ class Phase2AApiTests(unittest.TestCase):
                 self.assertEqual("不一致", item["reviewStatus"])
                 persisted = app.get_task(task["id"])
                 self.assertEqual("不一致", persisted["files"][0]["review_decisions"][0]["decision"])
+                self.assertNotIn("results", persisted["files"][0])
+                self.assertNotIn("catalog", persisted["files"][0])
+                self.assertNotIn("reconciliation_result", persisted["files"][0])
             finally:
                 server.shutdown()
                 server.server_close()

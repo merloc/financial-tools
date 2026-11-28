@@ -56,7 +56,7 @@ from application.task_service import (
 )
 from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR
 from migration.legacy_result_adapter import LegacyIssuerResultProducer
-from migration.legacy_source_projection import apply_envelope
+from migration.legacy_source_projection import apply_envelope, project_legacy_task
 from migration.legacy_note_fact_producer import produce_note_facts
 from audit_core.organizer import DataOrganizerProducer
 from presentation.excel_export import export_workbook
@@ -286,26 +286,29 @@ def extract(path):
 
 
 def diagnostic_log(task):
+    service = QueryService(current_version=APP_VERSION)
     files = []
     for source in task.get("files", []):
-        diagnostic = source.get("diagnostics")
+        diagnostic = source.get("diagnostics") or {}
+        envelope = service.envelope_for_source(source)
+        results = envelope.compatibility_results()
         files.append({
             "file_name": source.get("name"),
             "processing_status": source.get("status"),
             "error": source.get("error"),
             "company": source.get("company"),
             "report_year": source.get("year"),
-            "input": diagnostic.get("input") if diagnostic else None,
-            "page_extraction": diagnostic.get("page_extraction") if diagnostic else None,
-            "recognized_statements": diagnostic.get("recognized_statements", []) if diagnostic else [],
+            "input": diagnostic.get("input"),
+            "page_extraction": diagnostic.get("page_extraction"),
+            "recognized_statements": diagnostic.get("recognized_statements", []),
             "analysis_warning": source.get("analysis_warning"),
-            "result_count": len(source.get("results", [])),
-            "results_by_engine": dict(Counter(result.get("engine", "unspecified") for result in source.get("results", []))),
-            "results_by_category": dict(Counter(result.get("category", "unspecified") for result in source.get("results", []))),
-            "results_by_status": dict(Counter(result.get("status", "unspecified") for result in source.get("results", []))),
+            "result_count": len(results),
+            "results_by_engine": dict(Counter(result.get("engine", "unspecified") for result in results)),
+            "results_by_category": dict(Counter(result.get("category", "unspecified") for result in results)),
+            "results_by_status": dict(Counter(result.get("status", "unspecified") for result in results)),
             "extraction_stats": source.get("stats", {}),
-            "navigation": diagnostic.get("navigation") if diagnostic else source.get("navigation", {}),
-            "quality_report": diagnostic.get("quality_report") if diagnostic else source.get("quality_report", {}),
+            "navigation": diagnostic.get("navigation") or source.get("navigation", {}),
+            "quality_report": diagnostic.get("quality_report") or source.get("quality_report", {}),
             "pending_count": len(source.get("pending_items", [])),
             "pipeline_version": source.get("pipeline_version"),
             "generated_checks": [
@@ -317,9 +320,13 @@ def diagnostic_log(task):
                     "status": result.get("status"),
                     "confidence": result.get("confidence"),
                     "evidence_count": result.get("evidence_count"),
-                    "evidence_pages": sorted({hit.get("page") for hit in result.get("evidence", []) if hit.get("page") is not None}),
+                    "evidence_pages": sorted({
+                        hit.get("page")
+                        for hit in result.get("evidence", [])
+                        if hit.get("page") is not None
+                    }),
                 }
-                for result in source.get("results", [])
+                for result in results
             ],
         })
     details = {
@@ -658,6 +665,11 @@ class Handler(BaseHTTPRequestHandler):
                             if "display_name" not in region:
                                 region["display_name"] = region_name(region)
                 if len(parts) == 3:
+                    task = project_legacy_task(
+                        task,
+                        acquisition=task.get("stage") == "extraction",
+                        generated_version=APP_VERSION,
+                    )
                     task.setdefault("terminology_version", None)
                     task.setdefault("terminology_digest", None)
                     task.update(task_metadata(task))
@@ -754,45 +766,24 @@ class Handler(BaseHTTPRequestHandler):
                 original = get_task(parts[2])
                 if original["status"] == "processing":
                     raise ValueError("请等原任务处理完成后再运行附注核对")
-                files = [
-                    {"id": source["id"], "name": source["name"], "stored": source["stored"],
-                     "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256"),
-                     "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]}
-                    for source in original["files"]
-                ]
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
-                timestamp = now()
-                task = {
-                    "id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
-                    "status": "processing", "stage": "reconciliation", "files": files,
-                    "generated_version": APP_VERSION, "parent_task_id": original["id"],
-                    "terminology_version": terminology.schema_version,
-                    "vocabulary_version": terminology.vocabulary_version,
-                    "terminology_digest": terminology.digest, "terminology_path": terminology.path,
-                    "warnings": [terminology.warning] if terminology.warning else [],
-                }
-                save_task(task)
+                task = _task_service().create_rerun(original, stage="reconciliation")
+                terminology = TerminologyStore.load(
+                    ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
+                )
                 threading.Thread(target=process, args=(task["id"], terminology), daemon=True).start()
                 return self.respond(201, {"id": task["id"]})
             if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "reextract":
                 original = get_task(parts[2])
                 if original["status"] == "processing":
                     raise ValueError("请等原任务处理完成后再重新提取")
-                files = [{"id": source["id"], "name": source["name"], "stored": source["stored"],
-                          "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256"),
-                          "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]} for source in original["files"]]
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
-                timestamp = now()
-                task = {"id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
-                        "status": "processing", "stage": "extraction", "files": files,
-                        "generated_version": APP_VERSION, "parent_task_id": original["id"],
-                        "terminology_version": terminology.schema_version,
-                        "vocabulary_version": terminology.vocabulary_version,
-                        "terminology_digest": terminology.digest, "terminology_path": terminology.path,
-                        "pipeline_version": GenericExtractionPipeline.version,
-                        "previous_task_id": original["id"],
-                        "warnings": [terminology.warning] if terminology.warning else []}
-                save_task(task)
+                task = _task_service().create_rerun(
+                    original,
+                    stage="extraction",
+                    pipeline_version=GenericExtractionPipeline.version,
+                )
+                terminology = TerminologyStore.load(
+                    ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
+                )
                 threading.Thread(target=process, args=(task["id"], terminology), daemon=True).start()
                 return self.respond(201, {"id": task["id"]})
             if parts == ["api", "tasks"]:
@@ -806,13 +797,18 @@ class Handler(BaseHTTPRequestHandler):
                     file_id = uuid.uuid4().hex
                     stored = file_id + Path(name).suffix.lower()
                     (FILES / stored).write_bytes(item.get_payload(decode=True))
-                    files.append({"id": file_id, "name": name, "stored": stored, "status": "queued", "results": []})
+                    files.append({"id": file_id, "name": name, "stored": stored, "status": "queued"})
                 if not files:
                     raise ValueError("请选择 PDF、DOCX 或 DOC 文件")
-                terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY)
-                stage = upload_task_stage(query)
-                task = {"id": uuid.uuid4().hex, "created": now(), "updated": now(), "status": "processing", "stage": stage, "files": files, "generated_version": APP_VERSION, "terminology_version": terminology.schema_version, "terminology_schema_version": terminology.schema_version, "vocabulary_version": terminology.vocabulary_version, "terminology_digest": terminology.digest, "terminology_path": terminology.path, "pipeline_version": GenericExtractionPipeline.version, "warnings": [terminology.warning] if terminology.warning else []}
-                save_task(task)
+                terminology = TerminologyStore.load(
+                    ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
+                )
+                task = _task_service().create(
+                    files,
+                    stage=upload_task_stage(query),
+                    terminology=terminology,
+                    pipeline_version=GenericExtractionPipeline.version,
+                )
                 threading.Thread(target=process, args=(task["id"], terminology), daemon=True).start()
                 return self.respond(201, {"id": task["id"]})
             if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "extractions" and parts[5] == "confirm":

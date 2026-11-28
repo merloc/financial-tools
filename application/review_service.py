@@ -42,11 +42,13 @@ class ReviewService:
 
     @staticmethod
     def _sync_projection(source: dict[str, Any], envelope: UnifiedResultEnvelope) -> None:
-        """Write migration-only projections derived *from* the envelope."""
+        """Persist canonical envelope and remove legacy result projections."""
         source["result_envelope"] = envelope.to_dict()
         source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
-        source["catalog"] = list(envelope.catalog)
-        source["results"] = envelope.compatibility_results()
+        source["amount_facts"] = list(envelope.facts)
+        source["candidate_decisions"] = list(envelope.candidate_decisions)
+        for key in ("catalog", "results", "reconciliation_result"):
+            source.pop(key, None)
 
     def apply(self, source: dict[str, Any], review: ReviewDecision, *,
               mark_evidence: bool = False) -> CheckResult:
