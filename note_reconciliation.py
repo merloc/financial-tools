@@ -830,7 +830,9 @@ def analyze(pages, source, meta, terminology=None, rule_snapshot=None, presentat
         previous = preceding_headers.get(key)
         rows, header = _note_tables(head, previous[1] if previous and previous[0] + 1 == head["page_number"] else None)
         if rows:
-            source["note_tables"].append(table_from_rows(head, rows).to_dict())
+            table = table_from_rows(head, rows)
+            source["note_tables"].append(table.to_dict())
+            note_table_objects.append(table)
         parsed[(head["page_number"], head["start"])] = rows
         if header:
             preceding_headers[key] = (head["page_number"], header)

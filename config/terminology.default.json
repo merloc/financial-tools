@@ -1893,6 +1893,34 @@
       "industries": [],
       "value_type": "amount",
       "enabled": true
+    },
+    {
+      "id": "cf-other-operating-cash-received",
+      "standard_name": "收到其他与经营活动有关的现金",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "收到其他与经营活动有关的现金"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-other-operating-cash-paid",
+      "standard_name": "支付其他与经营活动有关的现金",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "支付其他与经营活动有关的现金"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
     }
   ]
 }

@@ -43,6 +43,7 @@ from application.review_service import ReviewService
 from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR, task_summary, view_snapshot
 from migration.legacy_result_adapter import LegacyIssuerResultProducer
 from migration.legacy_source_projection import apply_envelope
+from migration.legacy_note_fact_producer import produce_note_facts
 from audit_core.organizer import DataOrganizerProducer
 from presentation.excel_export import export_workbook
 from presentation.json_export import export_task_view
@@ -561,6 +562,13 @@ def process(task_id, terminology=None):
     task["diagnostic_runtime"] = runtime_diagnostics()
     extraction_mode = task.get("stage", "reconciliation") == "extraction"
     generic_pipeline = GenericExtractionPipeline(terminology)
+    note_rules = None if extraction_mode else load_note_rules(
+        ROOT / "config", DATA / "config" / "note_aliases.json")
+    presentation_rules = None if extraction_mode else load_presentation_rules(
+        ROOT / "config" / "presentation_rules.json")
+    if note_rules:
+        task["note_rules"] = note_rules[1]
+        task["presentation_rules"] = presentation_rules[1]
     for source in task["files"]:
         if source["status"] != "queued":
             continue
@@ -581,7 +589,23 @@ def process(task_id, terminology=None):
             generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
             attach_generic_extraction(source, generic)
             project_generic_extraction_compat(source, generic, include_records=extraction_mode)
-            collection = FactCollection.from_generic_result(generic)
+            note_facts = []
+            note_fact_diagnostics = {}
+            if not extraction_mode:
+                note_facts, note_fact_diagnostics = produce_note_facts(
+                    pages=pages, source=source, meta=meta, terminology=terminology,
+                    main_facts=generic.facts,
+                    note_rules=note_rules, presentation_rules=presentation_rules,
+                )
+                source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
+            collection = FactCollection(
+                facts=[*generic.facts, *note_facts],
+                pending=list(generic.pending_items),
+                diagnostics={
+                    **dict(generic.diagnostics),
+                    "note_fact_producer": note_fact_diagnostics,
+                },
+            )
             producer = DataOrganizerProducer(terminology)
             envelope = producer.produce(ProcessingContext(
                 task_id=task["id"],

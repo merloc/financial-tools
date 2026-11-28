@@ -82,6 +82,7 @@ class FactBook:
         self._by_concept: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_note_reference: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_key: dict[FactKey, list[AmountFact]] = defaultdict(list)
+        self._by_id: dict[str, AmountFact] = {}
         for fact in self._facts:
             statement = fact_statement(fact)
             key = self.key_for(fact)
@@ -93,6 +94,7 @@ class FactBook:
             if note_reference:
                 self._by_note_reference[note_reference].append(fact)
             self._by_key[key].append(fact)
+            self._by_id[fact.id] = fact
 
     @staticmethod
     def key_for(fact: AmountFact) -> FactKey:
@@ -132,18 +134,23 @@ class FactBook:
     def keys(self) -> tuple[FactKey, ...]:
         return tuple(self._by_key)
 
+    def get(self, fact_id: str) -> AmountFact | None:
+        return self._by_id.get(fact_id)
+
     def candidates(self, key: FactKey) -> tuple[AmountFact, ...]:
         return tuple(self._by_key.get(key, ()))
 
     def unique(self, key: FactKey, *, source_table_id: str | None = None,
                note_reference: str | None = None, page: int | None = None,
-               min_confidence: float | None = None) -> FactSelection:
+               min_confidence: float | None = None,
+               measure_role: str | None = None) -> FactSelection:
         candidates = list(self._by_key.get(key, ()))
         filters = {
             "source_table_id": source_table_id,
             "note_reference": note_reference,
             "page": page,
             "min_confidence": min_confidence,
+            "measure_role": measure_role,
         }
         if source_table_id is not None:
             candidates = [fact for fact in candidates
@@ -155,6 +162,8 @@ class FactBook:
             candidates = [fact for fact in candidates if fact.page == page]
         if min_confidence is not None:
             candidates = [fact for fact in candidates if fact.confidence >= min_confidence]
+        if measure_role is not None:
+            candidates = [fact for fact in candidates if fact.measure_role == measure_role]
         if not candidates:
             return FactSelection(key, None, (), "NOT_FOUND_AMOUNT", ())
         if len(candidates) > 1:
@@ -186,6 +195,9 @@ class FactBook:
         if filters.get("min_confidence") is not None:
             constraints["confidence"] = ("MATCH" if fact.confidence >= float(filters["min_confidence"])
                                           else "CONFLICT")
+        if filters.get("measure_role") is not None:
+            constraints["measure_role"] = ("MATCH" if fact.measure_role == filters["measure_role"]
+                                           else "CONFLICT")
         return constraints
 
     @classmethod

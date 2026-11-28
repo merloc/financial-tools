@@ -13,10 +13,12 @@ from audit_core.contracts.results import ProcessingContext, ResultProducer
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer, FactBook
 from audit_core.organizer.coverage import build_coverage
-from audit_core.organizer.notes import evaluate_notes
+from audit_core.organizer.notes import evaluate_note_internal, evaluate_notes
 from audit_core.organizer.relations import evaluate_relations, load_relation_rules
 from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
+from audit_core.extraction.models import Table, TableCell, TableColumn
+from migration.legacy_note_fact_producer import produce_note_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,7 +65,7 @@ def synthetic_pages():
 
 def fact(concept, value, *, statement="资产负债表", period_year="2024", scope="合并",
          raw_label=None, note_reference="", fact_id=None, page=10,
-         source_type="PRIMARY_STATEMENT", table_id="T"):
+         source_type="PRIMARY_STATEMENT", table_id="T", measure_role="reported_amount"):
     as_of = f"{period_year}-12-31"
     period = Period("flow", start_date=f"{period_year}-01-01", end_date=as_of) if statement in {
         "利润表", "现金流量表", "收入表", "全面收入表"
@@ -79,7 +81,7 @@ def fact(concept, value, *, statement="资产负债表", period_year="2024", sco
         scope=scope,
         concept_id=concept,
         period=period,
-        measure_role="reported_amount",
+        measure_role=measure_role,
         currency="人民币",
         unit="百万元",
         source_type=source_type,
@@ -242,18 +244,43 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
     def test_note_match_and_missing_note_use_only_fact_metadata(self):
         main = fact("bs-cash", 50, note_reference="8", fact_id="main-cash", table_id="MAIN")
         note = fact("bs-cash", 50, statement="附注", note_reference="8",
-                    source_type="CITED_NOTE", fact_id="note-cash", table_id="NOTE")
-        checks, decisions = evaluate_notes(FactBook(FactCollection([main, note])),
-                                           source_id="src", source_name="sample.pdf")
+                    source_type="CITED_NOTE", fact_id="note-cash", table_id="NOTE",
+                    measure_role="note_total")
+        checks, decisions, gaps = evaluate_notes(FactBook(FactCollection([main, note])),
+                                                 source_id="src", source_name="sample.pdf",
+                                                 include_unresolved=True)
         self.assertEqual(1, len(checks))
         self.assertEqual("一致", checks[0].conclusion)
         self.assertEqual({"main-cash", "note-cash"}, set(checks[0].metadata["evidence_fact_ids"]))
         self.assertIn("note-cash", {decision.fact_id for decision in decisions})
+        self.assertEqual([], gaps)
 
-        missing_checks, _ = evaluate_notes(FactBook(FactCollection([main])),
-                                           source_id="src", source_name="sample.pdf")
+        missing_checks, _, _ = evaluate_notes(FactBook(FactCollection([main])),
+                                              source_id="src", source_name="sample.pdf",
+                                              include_unresolved=True)
         self.assertEqual("无法核对", missing_checks[0].conclusion)
         self.assertEqual("NOT_FOUND_AMOUNT", missing_checks[0].resolution_status)
+
+    def test_prebound_note_link_uses_fact_metadata_and_recomputes_presentation_sign(self):
+        main = fact("pl-admin-expenses", -100, statement="利润表", period_year="2025",
+                    raw_label="业务及管理费", note_reference="38", fact_id="main-expense",
+                    table_id="MAIN")
+        note = fact("pl-admin-expenses", 100, statement="附注", period_year="2025",
+                    raw_label="业务及管理费", note_reference="38", fact_id="note-expense",
+                    table_id="NOTE", source_type="CITED_NOTE", measure_role="note_total")
+        note.evidence["note_links"] = [{
+            "result_id": "legacy-link-38",
+            "main_fact_id": main.id,
+            "source_multiplier": "-1",
+            "presentation_rule": "expense_occurrence_to_profit_effect",
+        }]
+        checks, _, gaps = evaluate_notes(FactBook(FactCollection([main, note])),
+                                         source_id="src", source_name="sample.pdf")
+        self.assertEqual(1, len(checks))
+        self.assertEqual([], gaps)
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertEqual({"main-expense", "note-expense"}, set(checks[0].metadata["evidence_fact_ids"]))
+        self.assertEqual("expense_occurrence_to_profit_effect", checks[0].metadata["presentation_rule"])
 
     def test_discovered_notes_are_reported_as_unsupported_when_not_yet_bound(self):
         collection = FactCollection([fact("bs-cash", 50)], diagnostics={"statement_coverage": {"附注": 3}})
@@ -262,6 +289,55 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertEqual(0, coverage["note_check_count"])
         self.assertEqual("附注主表核对", coverage["unsupported"][0]["name"])
         self.assertIn("附注主表核对", coverage["uncovered"])
+
+    def test_note_internal_relation_is_recomputed_from_fact_ids(self):
+        def note_fact(name, value, row, role, components=()):
+            data = fact(name, value, statement="附注", period_year="2025",
+                        raw_label=name, fact_id=f"note-{row}", table_id="NOTE",
+                        source_type="CITED_NOTE", measure_role=role)
+            data.evidence["component_fact_ids"] = list(components)
+            data.evidence["note_reference"] = "9"
+            return data
+        detail_a = note_fact("分部A", 40, 0, "note_detail")
+        detail_b = note_fact("分部B", 60, 1, "note_detail")
+        subtotal_a = note_fact("小计A", 100, 2, "note_subtotal", [detail_a.id, detail_b.id])
+        detail_c = note_fact("分部C", 20, 3, "note_detail")
+        subtotal_b = note_fact("小计B", 20, 4, "note_subtotal", [detail_c.id])
+        total = note_fact("合计", 120, 5, "note_total", [subtotal_a.id, subtotal_b.id])
+        checks, _ = evaluate_note_internal(FactBook(FactCollection(
+            [detail_a, detail_b, subtotal_a, detail_c, subtotal_b, total]
+        )), source_id="src", source_name="sample.pdf")
+        self.assertEqual(1, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertEqual({subtotal_a.id, subtotal_b.id, total.id},
+                         set(checks[0].metadata["evidence_fact_ids"]))
+
+    def test_legacy_note_producer_discards_checks_and_emits_only_facts(self):
+        table = Table(
+            id="NOTE-1", note_path=["1"], page=10, title="货币资金",
+            columns=[
+                TableColumn(index=0, headers=["2025年12月31日"],
+                            period={"year": "2025", "type": "balance"},
+                            scope="合并", role="报告金额", currency="人民币", unit="百万元"),
+            ],
+            cells=[TableCell(row=0, column=0, raw_text="100", label="合计", value=Decimal(100),
+                             page=10, method="pdf-text", confidence=0.9)],
+        )
+        source = {"id": "src", "name": "sample.pdf", "sha256": "hash"}
+        with patch("migration.legacy_note_fact_producer.analyze_notes",
+                   return_value=([], [{"id": "legacy-check"}])) as old_analyze:
+            old_analyze.side_effect = lambda pages, src, meta, terminology, nr, pr: (
+                src.update({"note_tables": [table.to_dict()]}), ([], [{"id": "legacy-check"}])
+            )[1]
+            facts, diagnostics = produce_note_facts(
+                pages=[], source=source, meta={"company": "test", "profile_currency": "人民币",
+                                               "profile_unit": "百万元"},
+                terminology=Phase1Terminology(), note_rules=None, presentation_rules=None,
+            )
+        self.assertEqual(1, len(facts))
+        self.assertEqual("note_detail", facts[0].measure_role)
+        self.assertEqual(1, diagnostics["discarded_legacy_note_check_count"])
+        self.assertIn("checks are regenerated", diagnostics["boundary"])
 
     def test_data_organizer_implements_result_producer_without_reading_pdf(self):
         facts = [fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),

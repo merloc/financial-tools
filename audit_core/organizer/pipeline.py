@@ -17,7 +17,7 @@ from .catalog import build_catalog
 from .coverage import build_coverage
 from .fact_book import FactBook
 from .movement import evaluate_movements
-from .notes import evaluate_notes
+from .notes import evaluate_note_internal, evaluate_notes
 from .relations import evaluate_relations, load_relation_rules
 
 ORGANIZER_VERSION = "data-organizer-phase1"
@@ -90,10 +90,14 @@ class DataOrganizer:
             movement_checks, movement_decisions = evaluate_movements(
                 book, source_id=source_id, source_name=source_name,
                 threshold=self.movement_threshold)
-            note_checks, note_decisions = evaluate_notes(
+            note_checks, note_decisions, note_gaps = evaluate_notes(
                 book, source_id=source_id, source_name=source_name)
-            checks = [*relation_checks, *note_checks, *movement_checks]
-            candidate_decisions = [*relation_decisions, *note_decisions, *movement_decisions]
+            note_internal_checks, note_internal_decisions = evaluate_note_internal(
+                book, source_id=source_id, source_name=source_name)
+            checks = [*relation_checks, *note_checks, *note_internal_checks, *movement_checks]
+            candidate_decisions = [
+                *relation_decisions, *note_decisions, *note_internal_decisions, *movement_decisions,
+            ]
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
         coverage["relation_gap_count"] = len(relation_gaps) if stage != "extraction" else 0
@@ -112,10 +116,14 @@ class DataOrganizer:
             "check_count": len(checks),
             "numeric_check_count": sum(check.kind == "numeric_reconciliation" for check in checks),
             "note_check_count": sum(check.kind == "note_reconciliation" for check in checks),
+            "note_link_check_count": len(note_checks) if stage != "extraction" else 0,
+            "note_internal_check_count": len(note_internal_checks) if stage != "extraction" else 0,
             "movement_check_count": sum(check.kind == "reasonableness" for check in checks),
             "candidate_decision_count": len(candidate_decisions),
             "relation_gap_count": len(relation_gaps) if stage != "extraction" else 0,
             "relation_gaps": relation_gaps[:20] if stage != "extraction" else [],
+            "note_link_gap_count": len(note_gaps) if stage != "extraction" else 0,
+            "note_link_gaps": note_gaps[:20] if stage != "extraction" else [],
             "rules": self.rules_meta,
             "boundary": "FACT_ONLY; no PDF, OCR or legacy extraction record was read",
         }
