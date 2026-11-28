@@ -40,7 +40,13 @@ from audit_core.reconciliation import build_acquisition_result, build_reconcilia
 from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelope
 from application.query_service import QueryService
 from application.review_service import ReviewService
-from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR, task_summary, view_snapshot
+from application.task_service import (
+    TaskService,
+    now,
+    read_json,
+    task_metadata as _task_metadata,
+)
+from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR
 from migration.legacy_result_adapter import LegacyIssuerResultProducer
 from migration.legacy_source_projection import apply_envelope
 from migration.legacy_note_fact_producer import produce_note_facts
@@ -107,162 +113,41 @@ def upload_task_stage(query):
     return "extraction" if mode in ACQUISITION_MODES else DEFAULT_TASK_STAGE
 
 
-def now():
-    return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _atomic_json(path, payload):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    temp.replace(path)
-
-
-def _task_sidecar(directory, task_id, suffix=".json"):
-    return TASKS / directory / (task_id + suffix)
-
-
-def _compact_task_storage(task):
-    """Upgrade legacy tasks that stored a second full generic-extraction copy."""
-    for source in task.get("files") or []:
-        manifest = source.get("generic_extraction")
-        if not isinstance(manifest, dict) or "tables" not in manifest:
-            continue
-        source["generic_extraction"] = {
-            "pipeline_version": manifest.get("pipeline_version"),
-            "diagnostics": manifest.get("diagnostics", {}),
-            "counts": {
-                "tables": len(manifest.get("tables") or []),
-                "sections": len(manifest.get("sections") or []),
-                "amount_cells": len(manifest.get("amount_cells") or []),
-                "facts": len(manifest.get("facts") or []),
-                "pending_items": len(manifest.get("pending_items") or []),
-            },
-        }
+def _task_service():
+    """Assemble the task service with the application's configured paths."""
+    service = TaskService(TASKS, current_version=APP_VERSION, lock=LOCK)
+    service.terminology_loader = lambda: TerminologyStore.load(
+        ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
+    )
+    return service
 
 
 def save_task(task):
-    """Persist the full task plus compact list/view read-model sidecars."""
-    TASKS.mkdir(parents=True, exist_ok=True)
-    task_id = str(task["id"])
-    _compact_task_storage(task)
-    path = TASKS / (task_id + ".json")
-    with LOCK:
-        _atomic_json(path, task)
-        _atomic_json(_task_sidecar(TASK_INDEX_DIR, task_id), task_summary(task))
-        snapshot = view_snapshot(task)
-        snapshot_path = _task_sidecar(VIEW_CACHE_DIR, task_id)
-        if snapshot is not None:
-            _atomic_json(snapshot_path, snapshot)
-        elif snapshot_path.exists():
-            snapshot_path.unlink()
+    return _task_service().save(task)
 
 
 def get_task(task_id):
-    if not re.fullmatch(r"[0-9a-f]{32}", task_id):
-        raise ValueError("无效任务编号")
-    path = TASKS / (task_id + ".json")
-    if not path.exists():
-        raise FileNotFoundError("任务不存在")
-    with LOCK:
-        return read_json(path)
+    return _task_service().get(task_id)
 
 
 def get_view_task(task_id):
-    """Load the small /view sidecar when fresh, otherwise build it lazily."""
-    if not re.fullmatch(r"[0-9a-f]{32}", task_id):
-        raise ValueError("无效任务编号")
-    task_path = TASKS / (task_id + ".json")
-    cache_path = _task_sidecar(VIEW_CACHE_DIR, task_id)
-    if not task_path.exists():
-        raise FileNotFoundError("任务不存在")
-    try:
-        if cache_path.is_file() and cache_path.stat().st_mtime >= task_path.stat().st_mtime:
-            return read_json(cache_path)
-    except OSError:
-        pass
-    task = get_task(task_id)
-    snapshot = view_snapshot(task)
-    if snapshot is None:
-        return task
-    with LOCK:
-        _atomic_json(cache_path, snapshot)
-    return snapshot
+    return _task_service().get_view(task_id)
 
 
 def task_list_summaries():
-    """Read compact task summaries; lazily index legacy full task files once."""
-    summaries = []
-    with LOCK:
-        for task_path in TASKS.glob("*.json"):
-            task_id = task_path.stem
-            summary_path = _task_sidecar(TASK_INDEX_DIR, task_id)
-            try:
-                if summary_path.is_file() and summary_path.stat().st_mtime >= task_path.stat().st_mtime:
-                    summary = read_json(summary_path)
-                else:
-                    task = read_json(task_path)
-                    _compact_task_storage(task)
-                    summary = task_summary(task)
-                    _atomic_json(task_path, task)
-                    _atomic_json(summary_path, summary)
-                    snapshot = view_snapshot(task)
-                    if snapshot is not None:
-                        _atomic_json(_task_sidecar(VIEW_CACHE_DIR, task_id), snapshot)
-            except (OSError, ValueError, json.JSONDecodeError):
-                continue
-            summaries.append(summary)
-    return summaries
+    return _task_service().list_summaries()
 
 
 def set_task_closed(task_id, closed):
-    task = get_task(task_id)
-    if closed and task.get("status") == "processing":
-        raise ValueError("分析仍在处理中，完成后再关闭")
-    task["closed"] = bool(closed)
-    task["updated"] = now()
-    save_task(task)
-    return task
+    return _task_service().set_closed(task_id, closed)
 
 
 def task_metadata(task):
-    return {"generated_version": task.get("generated_version") or "未知",
-            "current_version": APP_VERSION, "created": task.get("created"),
-            "historical": bool(task.get("generated_version") and task["generated_version"] != APP_VERSION),
-            "parent_task_id": task.get("parent_task_id")}
+    return _task_metadata(task, APP_VERSION)
 
 
 def delete_tasks(task_ids):
-    """Delete only completed task JSON files; never touch uploaded sources."""
-    if not isinstance(task_ids, list) or len(task_ids) > 10000 or any(not isinstance(i, str) for i in task_ids):
-        raise ValueError("任务编号列表无效")
-    report = {"deleted": [], "skipped": [], "failed": []}
-    with LOCK:
-        for task_id in dict.fromkeys(task_ids):
-            if not re.fullmatch(r"[0-9a-f]{32}", task_id):
-                report["failed"].append({"id": task_id, "reason": "无效任务编号"})
-                continue
-            path = TASKS / (task_id + ".json")
-            try:
-                if not path.is_file():
-                    report["skipped"].append({"id": task_id, "reason": "任务不存在"})
-                    continue
-                task = read_json(path)
-                if task.get("status") in ("queued", "processing") or any(
-                        source.get("status") in ("queued", "processing") for source in task.get("files", [])):
-                    report["skipped"].append({"id": task_id, "reason": "任务仍在处理"})
-                    continue
-                path.unlink()
-                for directory in (TASK_INDEX_DIR, VIEW_CACHE_DIR):
-                    _task_sidecar(directory, task_id).unlink(missing_ok=True)
-                report["deleted"].append(task_id)
-            except OSError as exc:
-                report["failed"].append({"id": task_id, "reason": str(exc)})
-    return report
+    return _task_service().delete(task_ids)
 
 
 def domain_objects(source):
