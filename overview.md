@@ -1,7 +1,7 @@
 # 代码功能分区与主要调用关系总览
 
 - 梳理日期：2026-11-28
-- 当前版本：1.0.18（阶段 2A、阶段 1 已完成；通用附注提取接管留待阶段 3）
+- 当前版本：1.0.18（阶段 2A、阶段 1 已完成；阶段 2B 实施中；通用附注提取接管留待阶段 3）
 - 范围：当前“勾稽关系”工作区的生产代码。测试、年报样本、样板、产出数据和构建产物不计入功能主体。
 - 参考文档：F:\codex cli\openarm-next-overview\overview.md
 - 通用提取专项方案：通用年报高质量提取方案.md
@@ -16,6 +16,25 @@
 - 兼容投影：`source["catalog"]`、`source["results"]`、`source["reconciliation_result"]` 仅由统一 envelope 派生，供旧接口和迁移比较使用，不再作为新业务输入。
 - 已完成验收：全量自动测试通过；中国人寿 2024/2025 真实样本经旧分析器→适配器→ViewModel→Excel 后，结果数量、顺序、规则 ID、结论、金额和证据数一致，两年工作簿均保持 14 张工作表。
 - 后续边界：前端彻底拆分和删除兼容投影仍属于阶段 2B/阶段 3。
+
+## 0.2 阶段 2B 目标态（实施中，2026-11-28）
+
+本节只描述本次实施目标，完成前不得把下列目标写成“当前事实”。
+
+目标：
+- `app.py` 只保留启动、端口回退、HTTP 路由、静态文件和依赖装配；任务生命周期与处理编排移入 `application/`。
+- 新增 `application/task_service.py` 和 `application/processing_service.py`，分别负责任务持久化/列表/关闭/清理，以及文档提取、AmountFact 生产、DataOrganizer 编排和复核恢复。
+- 生产任务只保存 `result_envelope`、`review_decisions`、事实与提取诊断；不再写入 `catalog`、`results`、`reconciliation_result` 兼容投影。旧任务仍由 `migration/legacy_result_adapter.py` 按需读取。
+- `/view`、复选框、Excel 和 JSON 仍只消费 `UnifiedResultEnvelope -> ViewModel`；旧接口在需要时从 envelope 生成一次性兼容响应，不回写任务。
+- 前端拆分为 `api_client.js`、`task_store.js`、`selectors.js`、`renderers/*` 和 `main.js`，删除 `app.js`/`app_ext.js` 对 `render`、`renderRows`、`detail` 的 monkey patch。
+- 提取模式使用独立显式视图，不通过覆盖审核视图进入；审核视图与提取视图由单一状态机选择。
+- 阶段 2B 不替换 `legacy_note_fact_producer`，也不解决通用附注发现、跨页续表和完整工作簿语义对齐；这些仍属于阶段 3。
+
+实施边界：
+- `DataOrganizerProducer` 是唯一生产结果生产者；旧发行人分析器不进入新任务生产链。
+- `FactBook` 仍是 DataOrganizer 内部索引；GUI/API/Excel 不读取 AmountFact。
+- 复核决定独立存储；视图通过 envelope 中的 `ReviewDecision` 反映状态。
+- 完成条件：无 monkey patch、无生产兼容投影、页面/API/Excel 同源、启动测试和全量回归通过。
 
 ## 0.1 阶段 1 实施结果（已完成，2026-11-28）
 
