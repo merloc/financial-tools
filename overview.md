@@ -15,7 +15,33 @@
 - 最终消费者：GUI 只读取 `/api/tasks/{id}/view` 和 ViewModel；Excel/JSON 由同一 ViewModel 生成。
 - 兼容投影：`source["catalog"]`、`source["results"]`、`source["reconciliation_result"]` 仅由统一 envelope 派生，供旧接口和迁移比较使用，不再作为新业务输入。
 - 已完成验收：全量自动测试通过；中国人寿 2024/2025 真实样本经旧分析器→适配器→ViewModel→Excel 后，结果数量、顺序、规则 ID、结论、金额和证据数一致，两年工作簿均保持 14 张工作表。
-- 后续边界：DataOrganizer 接管生产 producer、前端彻底拆分和删除兼容投影仍属于阶段 2B/阶段 3。
+- 后续边界：前端彻底拆分和删除兼容投影仍属于阶段 2B/阶段 3。
+
+## 0.1 阶段 1 实施中（2026-11-28）
+
+本阶段把生产数值入口收敛到 `AmountFact`，目标调用链为：
+
+```text
+GenericExtractionPipeline
+  -> FactCollection / AmountFact
+  -> DataOrganizer
+  -> UnifiedResultEnvelope
+  -> ViewModel
+```
+
+目标文件与职责：
+
+- `audit_core/facts.py`：`AmountFact` 证据元数据、`FactCollection` 和兼容投影；
+- `audit_core/organizer/`：`FactBook`、报表目录、规则关系、同比变动、附注事实匹配、覆盖状态、`DataOrganizer` 与 `DataOrganizerProducer`；
+- `config/generic_relation_rules.json`：不含公司名的通用关系规则；
+- `migration/legacy_source_projection.py`：只把统一 envelope 投影为旧任务字段，不参与事实选择或业务计算；
+- `app.py`：生产链切换到通用提取器和 DataOrganizer，旧提取流水线、发行人适配器、旧数字核对和旧附注核对退出生产调用链。
+
+实施中的兼容边界：
+
+- 旧 `catalog`、`results`、`reconciliation_result` 仍可由兼容投影生成，供阶段 2B 前的旧接口读取；
+- 旧发行人分析器和旧提取流水线只保留为基线/回归代码，生产任务失败时不得回退调用；
+- 阶段 1 不承诺完整工作簿语义与旧分析器一致，该最终验收仍属于阶段 3。
 
 ## 1. 总体结论
 
