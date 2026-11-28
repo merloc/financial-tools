@@ -28,6 +28,21 @@ class TerminologyTests(unittest.TestCase):
             self.assertIn("用户别名", second.aliases_for("资产总计", "资产负债表"))
             self.assertIsNone(second.warning)
 
+    def test_previous_vocabulary_is_upgraded_without_removing_user_edits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            user_path = Path(folder) / "config" / "terminology.json"
+            old = json.loads(DEFAULT.read_text(encoding="utf-8"))
+            removed = old["terms"][-1]["id"]
+            old["terms"] = old["terms"][:-1]
+            old["terms"][0]["aliases"].append("用户保留别名")
+            old["vocabulary_version"] = "2026.2"
+            user_path.parent.mkdir(parents=True)
+            user_path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+            store = TerminologyStore.load(DEFAULT, user_path)
+            self.assertEqual("2026.4", store.vocabulary_version)
+            self.assertIn("用户保留别名", store.aliases_for("资产总计", "资产负债表"))
+            self.assertIn(removed, {term["id"] for term in store.entries})
+
     def test_invalid_or_incompatible_config_falls_back_without_overwriting(self):
         with tempfile.TemporaryDirectory() as folder:
             user_path = Path(folder) / "terminology.json"

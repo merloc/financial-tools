@@ -40,6 +40,22 @@ def _note_reference(table: TableGrid) -> str:
     return str(_CHINESE_NUMERALS.get(chinese.group(1), "")) if chinese else ""
 
 
+def row_note_reference(table: TableGrid, row_index: int) -> str:
+    """Return the note number bound in the row's explicit note-reference column."""
+    note_columns = {column.index for column in table.columns if column.role == "note_reference"}
+    for row in table.rows:
+        if row.index != row_index:
+            continue
+        for cell in row.cells:
+            if cell.column not in note_columns:
+                continue
+            text = str(cell.raw_text or "").strip()
+            match = re.fullmatch(r"\d{1,2}(?:\(\d{1,2}\))?", text)
+            if match:
+                return match.group(0)
+    return ""
+
+
 def _match_concept(terminology, label, statement, industry):
     if terminology is None or not label:
         return "", "", ["concept_unknown"]
@@ -128,7 +144,9 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         table = table_by_id.get(cell.table_id)
         period = _period_object(cell.period)
         statement_type = table.statement_type if table else "未识别表格"
-        note_reference = _note_reference(table) if table else ""
+        note_reference = (row_note_reference(table, cell.row) if table else "") or (
+            _note_reference(table) if table else ""
+        )
         facts.append(AmountFact(
             id=f"GFACT-{cell.table_id}-{cell.row}-{cell.column}",
             document_sha256=document_sha256,

@@ -8,8 +8,14 @@
       "statement": "资产负债表",
       "target": "bs-assets-total",
       "operands": [
-        {"concept": "bs-liabilities-total", "sign": 1},
-        {"concept": "bs-equity-total", "sign": 1}
+        {
+          "concept": "bs-liabilities-total",
+          "sign": 1
+        },
+        {
+          "concept": "bs-equity-total",
+          "sign": 1
+        }
       ],
       "description": "资产总计 = 负债合计 + 股东权益合计",
       "formula_display": "负债合计 + 股东权益合计",
@@ -20,8 +26,14 @@
       "statement": "资产负债表",
       "target": "bs-liabilities-equity",
       "operands": [
-        {"concept": "bs-liabilities-total", "sign": 1},
-        {"concept": "bs-equity-total", "sign": 1}
+        {
+          "concept": "bs-liabilities-total",
+          "sign": 1
+        },
+        {
+          "concept": "bs-equity-total",
+          "sign": 1
+        }
       ],
       "description": "负债及股东权益总计 = 负债合计 + 股东权益合计",
       "formula_display": "负债合计 + 股东权益合计",
@@ -32,22 +44,339 @@
       "statement": "资产负债表",
       "target": "bs-assets-total",
       "operands": [
-        {"concept": "bs-liabilities-equity", "sign": 1}
+        {
+          "concept": "bs-liabilities-equity",
+          "sign": 1
+        }
       ],
       "description": "资产总计与负债及股东权益总计同口径相等",
       "formula_display": "负债及股东权益总计",
       "tolerance": "0"
     },
     {
-      "id": "GEN-CF01",
+      "id": "GEN-CF05",
       "statement": "现金流量表",
       "target": "cf-ending-cash",
       "operands": [
-        {"concept": "cf-beginning-cash", "sign": 1},
-        {"concept": "cf-cash-net-change", "sign": 1}
+        {
+          "concept": "cf-beginning-cash",
+          "sign": 1
+        },
+        {
+          "concept": "cf-cash-net-change",
+          "sign": 1
+        }
       ],
       "description": "年末现金及现金等价物余额 = 年初余额 + 本年净增加额",
       "formula_display": "年初现金及现金等价物余额 + 现金及现金等价物净增加额",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-BS06-合并",
+      "statement": "资产负债表",
+      "target": "bs-equity-total",
+      "operands": [
+        {
+          "concept": "equity-paid-in-capital",
+          "sign": 1
+        },
+        {
+          "concept": "equity-capital-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-other-comprehensive-income",
+          "sign": 1
+        },
+        {
+          "concept": "equity-surplus-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-general-risk-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-retained-earnings",
+          "sign": 1
+        },
+        {
+          "concept": "equity-other-equity-instruments",
+          "sign": 1,
+          "optional": true
+        },
+        {
+          "concept": "bs-non-controlling-interest",
+          "sign": 1
+        }
+      ],
+      "scopes": [
+        "合并"
+      ],
+      "description": "股东权益合计 = 权益构成项目之和（含少数股东权益）",
+      "formula_display": "股本 + 资本公积 + 其他综合收益 + 盈余公积 + 一般风险准备 + 未分配利润 + 其他权益工具 + 少数股东权益",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-BS06-母公司",
+      "statement": "资产负债表",
+      "target": "bs-equity-total",
+      "operands": [
+        {
+          "concept": "equity-paid-in-capital",
+          "sign": 1
+        },
+        {
+          "concept": "equity-capital-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-other-comprehensive-income",
+          "sign": 1
+        },
+        {
+          "concept": "equity-surplus-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-general-risk-reserve",
+          "sign": 1
+        },
+        {
+          "concept": "equity-retained-earnings",
+          "sign": 1
+        },
+        {
+          "concept": "equity-other-equity-instruments",
+          "sign": 1,
+          "optional": true
+        }
+      ],
+      "scopes": [
+        "母公司"
+      ],
+      "description": "股东权益合计 = 权益构成项目之和",
+      "formula_display": "股本 + 资本公积 + 其他综合收益 + 盈余公积 + 一般风险准备 + 未分配利润 + 其他权益工具",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL01",
+      "statement": "利润表",
+      "target": "pl-operating-profit",
+      "operands": [
+        {
+          "concept": "pl-revenue",
+          "sign": 1
+        },
+        {
+          "concept": "pl-operating-expenses",
+          "sign": 1
+        }
+      ],
+      "description": "营业利润 = 营业收入 + 营业支出（支出按负数披露）",
+      "formula_display": "营业收入 + 营业支出",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL02",
+      "statement": "利润表",
+      "target": "pl-total-profit",
+      "operands": [
+        {
+          "concept": "pl-operating-profit",
+          "sign": 1
+        },
+        {
+          "concept": "pl-non-operating-income",
+          "sign": 1
+        },
+        {
+          "concept": "pl-non-operating-expense",
+          "sign": 1
+        }
+      ],
+      "description": "利润总额 = 营业利润 + 营业外收入 + 营业外支出（支出按负数披露）",
+      "formula_display": "营业利润 + 营业外收入 + 营业外支出",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL03",
+      "statement": "利润表",
+      "target": "pl-net-profit",
+      "operands": [
+        {
+          "concept": "pl-total-profit",
+          "sign": 1
+        },
+        {
+          "concept": "pl-income-tax",
+          "sign": 1
+        }
+      ],
+      "description": "净利润 = 利润总额 + 所得税费用（费用按负数披露）",
+      "formula_display": "利润总额 + 所得税费用",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL04",
+      "statement": "利润表",
+      "target": "pl-comprehensive-income",
+      "operands": [
+        {
+          "concept": "pl-net-profit",
+          "sign": 1
+        },
+        {
+          "concept": "pl-other-comprehensive-income",
+          "sign": 1
+        }
+      ],
+      "description": "综合收益总额 = 净利润 + 其他综合收益税后净额",
+      "formula_display": "净利润 + 其他综合收益的税后净额",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL05",
+      "statement": "利润表",
+      "target": "pl-net-profit",
+      "operands": [
+        {
+          "concept": "pl-parent-net-profit",
+          "sign": 1
+        },
+        {
+          "concept": "pl-minority-profit",
+          "sign": 1
+        }
+      ],
+      "scopes": [
+        "合并"
+      ],
+      "description": "净利润 = 归属于母公司股东的净利润 + 少数股东损益",
+      "formula_display": "归母净利润 + 少数股东损益",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL07",
+      "statement": "利润表",
+      "target": "pl-parent-other-comprehensive-income",
+      "operands": [
+        {
+          "concept": "pl-oci-reclassifiable",
+          "sign": 1
+        },
+        {
+          "concept": "pl-oci-nonreclassifiable",
+          "sign": 1
+        }
+      ],
+      "description": "归母其他综合收益税后净额 = 可重分类项目 + 不可重分类项目",
+      "formula_display": "将重分类进损益的其他综合收益 + 不能重分类进损益的其他综合收益",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-PL08",
+      "statement": "利润表",
+      "target": "pl-comprehensive-income",
+      "operands": [
+        {
+          "concept": "pl-parent-comprehensive-income",
+          "sign": 1
+        },
+        {
+          "concept": "pl-minority-comprehensive-income",
+          "sign": 1
+        }
+      ],
+      "scopes": [
+        "合并"
+      ],
+      "description": "综合收益总额 = 归属于母公司股东的综合收益总额 + 归属于少数股东的综合收益总额",
+      "formula_display": "归母综合收益总额 + 少数股东综合收益总额",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-CF02",
+      "statement": "现金流量表",
+      "target": "cf-investing-net-cash",
+      "operands": [
+        {
+          "concept": "cf-investing-inflow",
+          "sign": 1
+        },
+        {
+          "concept": "cf-investing-outflow",
+          "sign": 1
+        }
+      ],
+      "description": "投资活动现金流量净额 = 投资活动现金流入小计 + 投资活动现金流出小计（流出按负数披露）",
+      "formula_display": "投资活动现金流入小计 + 投资活动现金流出小计",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-CF03",
+      "statement": "现金流量表",
+      "target": "cf-financing-net-cash",
+      "operands": [
+        {
+          "concept": "cf-financing-inflow",
+          "sign": 1
+        },
+        {
+          "concept": "cf-financing-outflow",
+          "sign": 1
+        }
+      ],
+      "description": "筹资活动现金流量净额 = 筹资活动现金流入小计 + 筹资活动现金流出小计（流出按负数披露）",
+      "formula_display": "筹资活动现金流入小计 + 筹资活动现金流出小计",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-CF01",
+      "statement": "现金流量表",
+      "target": "cf-operating-net-cash",
+      "operands": [
+        {
+          "concept": "cf-operating-inflow",
+          "sign": 1
+        },
+        {
+          "concept": "cf-operating-outflow",
+          "sign": 1
+        }
+      ],
+      "description": "经营活动现金流量净额 = 经营活动现金流入小计 + 经营活动现金流出小计（流出按负数披露）",
+      "formula_display": "经营活动现金流入小计 + 经营活动现金流出小计",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-CF06",
+      "statement": "现金流量表",
+      "target": "cf-ending-cash",
+      "operands": [
+        {
+          "concept": "cf-beginning-cash",
+          "sign": 1
+        },
+        {
+          "concept": "cf-operating-net-cash",
+          "sign": 1
+        },
+        {
+          "concept": "cf-investing-net-cash",
+          "sign": 1
+        },
+        {
+          "concept": "cf-financing-net-cash",
+          "sign": 1
+        },
+        {
+          "concept": "cf-fx-effect",
+          "sign": 1
+        }
+      ],
+      "description": "期末现金 = 期初现金 + 经营 + 投资 + 筹资活动净额 + 汇率影响",
+      "formula_display": "期初现金 + 经营活动净额 + 投资活动净额 + 筹资活动净额 + 汇率变动影响",
       "tolerance": "1"
     }
   ]

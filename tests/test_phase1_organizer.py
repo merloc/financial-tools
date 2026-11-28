@@ -12,8 +12,10 @@ from application.query_service import QueryService
 from audit_core.contracts.results import ProcessingContext, ResultProducer
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer, FactBook
+from audit_core.organizer.coverage import build_coverage
 from audit_core.organizer.notes import evaluate_notes
 from audit_core.organizer.relations import evaluate_relations, load_relation_rules
+from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,8 +136,9 @@ class Phase1FactBookTests(unittest.TestCase):
             fact("bs-liabilities-total", 60), fact("bs-equity-total", 40),
         ]
         rules, _ = load_relation_rules()
-        checks, _ = evaluate_relations(FactBook(FactCollection(facts)), rules[:1],
-                                       source_id="src", source_name="sample.pdf")
+        checks, _, _ = evaluate_relations(FactBook(FactCollection(facts)), rules[:1],
+                                          source_id="src", source_name="sample.pdf",
+                                          include_unresolved=True)
         self.assertEqual("无法核对", checks[0].conclusion)
         self.assertEqual({"assets-a", "assets-b"}, {
             item["fact_id"] for item in checks[0].evidence if item["role"] == "target_candidate"
@@ -156,31 +159,83 @@ class Phase1RelationTests(unittest.TestCase):
             fact("bs-equity-total", 40), fact("bs-liabilities-equity", 100),
         ]
         rules, metadata = load_relation_rules()
-        checks, decisions = evaluate_relations(FactBook(FactCollection(facts)), rules,
-                                               source_id="src", source_name="sample.pdf")
+        checks, decisions, gaps = evaluate_relations(
+            FactBook(FactCollection(facts)), rules, source_id="src", source_name="sample.pdf",
+            include_unresolved=True,
+        )
         self.assertTrue(metadata["sha256"])
-        self.assertEqual(3, len(checks))
+        self.assertEqual({"GEN-BS01", "GEN-BS02", "GEN-BS03", "GEN-BS06-合并"},
+                         {check.metadata["rule_id"] for check in checks})
         self.assertEqual("一致", checks[0].conclusion)
         self.assertIn("100", {item["value"] for item in checks[0].evidence})
         self.assertTrue(checks[0].metadata["evidence_fact_ids"])
         self.assertTrue(decisions)
+        self.assertFalse(gaps)
 
     def test_missing_operand_is_explicit_not_guessed(self):
         facts = [fact("bs-assets-total", 100)]
         rules, _ = load_relation_rules()
-        checks, _ = evaluate_relations(FactBook(FactCollection(facts)), rules,
-                                       source_id="src", source_name="sample.pdf")
+        checks, _, gaps = evaluate_relations(
+            FactBook(FactCollection(facts)), rules, source_id="src", source_name="sample.pdf",
+            include_unresolved=True,
+        )
         self.assertEqual("无法核对", checks[0].conclusion)
         self.assertEqual("EVIDENCE_INCOMPLETE", checks[0].resolution_status)
         self.assertIn("bs-liabilities-total:NOT_FOUND_AMOUNT",
                       checks[0].metadata["missing_reasons"])
+        self.assertEqual([], gaps)
+
+    def test_optional_operand_is_skipped_without_making_tolerance_impossible(self):
+        facts = [
+            fact("bs-equity-total", 100, scope="母公司"), fact("equity-paid-in-capital", 30, scope="母公司"),
+            fact("equity-capital-reserve", 20, scope="母公司"),
+            fact("equity-other-comprehensive-income", -10, scope="母公司"),
+            fact("equity-surplus-reserve", 10, scope="母公司"),
+            fact("equity-general-risk-reserve", 5, scope="母公司"),
+            fact("equity-retained-earnings", 45, scope="母公司"),
+        ]
+        rules, _ = load_relation_rules()
+        bs06 = next(rule for rule in rules if rule["id"] == "GEN-BS06-母公司")
+        checks, _, _ = evaluate_relations(FactBook(FactCollection(facts)), [bs06],
+                                          source_id="src", source_name="sample.pdf")
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertEqual([], checks[0].metadata["missing_reasons"])
 
     def test_rule_file_is_schema_valid_and_issuer_neutral(self):
         text = (ROOT / "config" / "generic_relation_rules.json").read_text(encoding="utf-8")
         data = json.loads(text)
         self.assertEqual(1, data["schema_version"])
+        self.assertGreaterEqual(len(data["rules"]), 16)
+        self.assertTrue(any(rule.get("scopes") for rule in data["rules"]))
         for issuer in ("中国人寿", "新华保险", "友邦保险", "中国人保"):
             self.assertNotIn(issuer, text)
+
+    def test_every_rule_concept_is_declared_by_bundled_terminology(self):
+        terminology = TerminologyStore.validate(
+            json.loads((ROOT / "config" / "terminology.default.json").read_text(encoding="utf-8"))
+        )
+        ids = {term["id"] for term in terminology}
+        rules, _ = load_relation_rules()
+        referenced = {rule["target"] for rule in rules} | {
+            operand["concept"] for rule in rules for operand in rule["operands"]
+        }
+        self.assertEqual(set(), referenced - ids)
+
+    def test_income_and_cash_flow_relation_signs_follow_negative_disclosure(self):
+        facts = [
+            fact("pl-revenue", 100, statement="利润表"),
+            fact("pl-operating-expenses", -40, statement="利润表"),
+            fact("pl-operating-profit", 60, statement="利润表"),
+            fact("cf-operating-inflow", 200, statement="现金流量表"),
+            fact("cf-operating-outflow", -50, statement="现金流量表"),
+            fact("cf-operating-net-cash", 150, statement="现金流量表"),
+        ]
+        rules, _ = load_relation_rules()
+        selected = [rule for rule in rules if rule["id"] in {"GEN-PL01", "GEN-CF01"}]
+        checks, _, gaps = evaluate_relations(FactBook(FactCollection(facts)), selected,
+                                             source_id="src", source_name="sample.pdf")
+        self.assertEqual([], gaps)
+        self.assertEqual({"一致"}, {check.conclusion for check in checks})
 
 
 class Phase1NoteAndProducerTests(unittest.TestCase):
@@ -200,6 +255,14 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertEqual("无法核对", missing_checks[0].conclusion)
         self.assertEqual("NOT_FOUND_AMOUNT", missing_checks[0].resolution_status)
 
+    def test_discovered_notes_are_reported_as_unsupported_when_not_yet_bound(self):
+        collection = FactCollection([fact("bs-cash", 50)], diagnostics={"statement_coverage": {"附注": 3}})
+        coverage = build_coverage(collection, [], [])
+        self.assertEqual(3, coverage["note_table_count"])
+        self.assertEqual(0, coverage["note_check_count"])
+        self.assertEqual("附注主表核对", coverage["unsupported"][0]["name"])
+        self.assertIn("附注主表核对", coverage["uncovered"])
+
     def test_data_organizer_implements_result_producer_without_reading_pdf(self):
         facts = [fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),
                  fact("bs-equity-total", 40), fact("bs-liabilities-equity", 100)]
@@ -217,6 +280,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertEqual(len(facts), envelope.coverage["fact_count"])
         self.assertEqual("FACT_ONLY; no PDF, OCR or legacy extraction record was read",
                          envelope.diagnostics["organizer"]["boundary"])
+        self.assertGreater(envelope.diagnostics["organizer"]["relation_gap_count"], 0)
 
         forbidden = {"fitz", "pymupdf", "audit_core.extraction", "analysis_engine",
                      "report_adapters", "note_reconciliation"}

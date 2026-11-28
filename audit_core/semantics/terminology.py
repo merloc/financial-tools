@@ -8,6 +8,7 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 SUPPORTED_SCHEMA_VERSIONS = {1, 2}
+UPGRADABLE_VOCABULARY_VERSIONS = {"2026.2", "2026.3"}
 STATEMENTS = {"资产负债表", "利润表", "收入表", "全面收入表", "现金流量表", "股东权益变动表", "合并股东权益变动表", "公司股东权益变动表", "附注"}
 REQUIRED = {"id", "standard_name", "category", "statements", "aliases", "industries", "value_type", "enabled"}
 
@@ -30,6 +31,31 @@ class TerminologyStore:
         try:
             raw = user_path.read_bytes()
             data = json.loads(raw.decode("utf-8"))
+            if str(data.get("vocabulary_version", "")) in UPGRADABLE_VOCABULARY_VERSIONS:
+                default_data = json.loads(default_path.read_text(encoding="utf-8"))
+                existing_ids = {term.get("id") for term in data.get("terms") or [] if isinstance(term, dict)}
+                added = [dict(term) for term in default_data.get("terms") or []
+                         if isinstance(term, dict) and term.get("id") not in existing_ids]
+                default_by_id = {term["id"]: term for term in default_data.get("terms") or []
+                                 if isinstance(term, dict) and term.get("id")}
+                aliases_added = False
+                for term in data.get("terms") or []:
+                    if not isinstance(term, dict):
+                        continue
+                    defaults = default_by_id.get(term.get("id"))
+                    if not defaults:
+                        continue
+                    aliases = list(term.get("aliases") or [])
+                    for alias in defaults.get("aliases") or []:
+                        if alias not in aliases:
+                            aliases.append(alias)
+                            aliases_added = True
+                    term["aliases"] = aliases
+                if added or aliases_added:
+                    data["terms"] = [*(data.get("terms") or []), *added]
+                    data["vocabulary_version"] = str(default_data.get("vocabulary_version") or "unknown")
+                    user_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    raw = user_path.read_bytes()
             entries = cls.validate(data)
             return cls(entries, data["schema_version"], hashlib.sha256(raw).hexdigest(), None, str(data.get("vocabulary_version", "unknown")), user_path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:

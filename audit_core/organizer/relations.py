@@ -38,18 +38,21 @@ def load_relation_rules(path: Path | str | None = None) -> tuple[list[dict[str, 
         operands = item.get("operands")
         if not isinstance(operands, list) or not operands:
             raise ValueError(f"通用关系规则 {item['id']} 的 operands 必须非空")
+        normalized_operands = []
         for operand in operands:
             if not isinstance(operand, dict) or not operand.get("concept"):
                 raise ValueError(f"通用关系规则 {item['id']} 存在无效 operand")
             try:
-                Decimal(str(operand.get("sign", 1)))
+                sign = Decimal(str(operand.get("sign", 1)))
             except InvalidOperation as exc:
                 raise ValueError(f"通用关系规则 {item['id']} 的 operand sign 无效") from exc
+            normalized_operands.append({**operand, "sign": sign, "optional": bool(operand.get("optional"))})
         try:
             tolerance = Decimal(str(item.get("tolerance", 0)))
         except InvalidOperation as exc:
             raise ValueError(f"通用关系规则 {item['id']} 的 tolerance 无效") from exc
         rule = dict(item)
+        rule["operands"] = normalized_operands
         rule["tolerance"] = tolerance
         rules.append(rule)
     metadata = {
@@ -140,7 +143,11 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
                     candidate, role=f"operand_candidate:{operand_rule['concept']}", statement=statement,
                 ))
                 selected_facts.append(candidate)
-    if target_fact is None or any(selection.fact is None for selection in operands):
+    required_missing = any(
+        operand.get("optional") is False and selection.fact is None
+        for operand, selection in zip(rule["operands"], operands)
+    )
+    if target_fact is None or required_missing:
         calculated = None
         disclosed = target_fact.value if target_fact is not None else None
         difference = None
@@ -149,7 +156,8 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
         severity = "—"
     else:
         calculated = sum((operand["sign"] * selection.fact.value
-                          for operand, selection in zip(rule["operands"], operands)), Decimal(0))
+                          for operand, selection in zip(rule["operands"], operands)
+                          if selection.fact is not None), Decimal(0))
         disclosed = target_fact.value
         difference = calculated - disclosed
         tolerance = Decimal(str(rule.get("tolerance") or 0))
@@ -160,7 +168,7 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
                                              for item in _candidate_dicts(selection)]
     missing_reasons = [f"{operand['concept']}:{selection.reason_code}"
                        for operand, selection in zip(rule["operands"], operands)
-                       if selection.reason_code != "CONFIRMED"]
+                       if operand.get("optional") is False and selection.reason_code != "CONFIRMED"]
     evidence_facts = [fact.id for fact in selected_facts]
     metadata = {
         "rule_id": rule["id"],
@@ -198,8 +206,11 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
 
 
 def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
-                       source_id: str, source_name: str) -> tuple[list[CheckResult], list[Any]]:
+                       source_id: str, source_name: str,
+                       include_unresolved: bool = False
+                       ) -> tuple[list[CheckResult], list[Any], list[dict[str, Any]]]:
     checks: list[CheckResult] = []
+    gaps: list[dict[str, Any]] = []
     candidate_decisions = []
     seen: set[tuple[str, FactKey]] = set()
     for rule in rules:
@@ -211,6 +222,9 @@ def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
             key = book.key_for(fact)
             if key.concept_id != target_concept:
                 continue
+            scopes = {str(scope) for scope in rule.get("scopes") or ()}
+            if scopes and str(fact.scope or "unknown") not in scopes:
+                continue
             marker = (str(rule["id"]), key)
             if marker in seen:
                 continue
@@ -219,7 +233,17 @@ def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
             operands = _operand_selections(book, rule, key)
             candidate_decisions.extend(decision for selection in (target, *operands)
                                        for decision in selection.decisions)
-            checks.append(_build_check(rule, target, operands,
-                                       source_id=source_id, source_name=source_name))
-    return checks, candidate_decisions
+            check = _build_check(rule, target, operands,
+                                 source_id=source_id, source_name=source_name)
+            if check.conclusion == "无法核对" and not include_unresolved:
+                gaps.append({
+                    "rule_id": str(rule["id"]),
+                    "scope": str(fact.scope or "unknown"),
+                    "period": check.period,
+                    "reasons": list(check.metadata.get("missing_reasons") or ()) or [check.resolution_status],
+                    "candidate_fact_ids": [item["fact_id"] for item in check.evidence if item.get("fact_id")],
+                })
+                continue
+            checks.append(check)
+    return checks, candidate_decisions, gaps
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "vocabulary_version": "2026.2",
+  "vocabulary_version": "2026.4",
   "description": "上市公司年报科目与报表术语；可复制到用户配置后自行扩展",
   "statements": {
     "资产负债表": {
@@ -183,7 +183,11 @@
         "现金及现金等价物增加/（减少）净额",
         "现金净增加额",
         "五、现金及现金等价物净（减少）增加额",
-        "现金及现金等价物净（减少）增加额"
+        "现金及现金等价物净（减少）增加额",
+        "现金及现金等价物净增加额",
+        "现金及现金等价物净增加/（减少）额",
+        "现金净变动",
+        "五、现金及现金等价物净增加/（减少）额"
       ],
       "industries": [],
       "value_type": "amount",
@@ -740,7 +744,9 @@
       "aliases": [
         "年初现金及现金等价物余额",
         "加:年初现金及现金等价物余额",
-        "期初现金及现金等价物余额"
+        "期初现金及现金等价物余额",
+        "加：期初现金及现金等价物余额",
+        "加:期初现金及现金等价物余额"
       ],
       "industries": [
         "通用"
@@ -868,6 +874,1063 @@
         "保险",
         "银行"
       ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-reverse-repo-assets",
+      "standard_name": "买入返售金融资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "买入返售金融资产"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-long-term-equity-investments",
+      "standard_name": "长期股权投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "长期股权投资",
+        "長期股權投資"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-capital-guarantee-deposits",
+      "standard_name": "存出资本保证金",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "存出资本保证金",
+        "存出資本保證金"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-available-for-sale-financial-assets",
+      "standard_name": "可供出售金融资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "可供出售金融资产",
+        "可供出售金融資產"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-held-to-maturity-investments",
+      "standard_name": "持有至到期投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "持有至到期投资",
+        "持有至到期投資"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-interest-receivable",
+      "standard_name": "应收利息",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应收利息",
+        "應收利息"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-loans",
+      "standard_name": "贷款",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "贷款",
+        "貸款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-trading-financial-liabilities",
+      "standard_name": "交易性金融负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "交易性金融负债",
+        "以公允价值计量且其变动计入当期损益的金融负债"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-repurchase-financial-assets",
+      "standard_name": "卖出回购金融资产款",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "卖出回购金融资产款",
+        "賣出回購金融資產款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-advance-premiums",
+      "standard_name": "预收保费",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "预收保费",
+        "預收保費"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-payroll-payable",
+      "standard_name": "应付职工薪酬",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应付职工薪酬",
+        "應付職工薪酬"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-taxes-payable",
+      "standard_name": "应交税费",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应交税费",
+        "應交稅費"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-long-term-borrowings",
+      "standard_name": "长期借款",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "长期借款",
+        "長期借款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-lease-liabilities",
+      "standard_name": "租赁负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "租赁负债",
+        "租賃負債"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-deferred-tax-liabilities",
+      "standard_name": "递延所得税负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "递延所得税负债",
+        "遞延稅項負債"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-other-liabilities",
+      "standard_name": "其他负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他负债",
+        "其他負債"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-derivative-financial-assets",
+      "standard_name": "衍生金融资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "衍生金融资产",
+        "衍生金融資產"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-derivative-financial-liabilities",
+      "standard_name": "衍生金融负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "衍生金融负债",
+        "衍生金融負債"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-other-comprehensive-income",
+      "standard_name": "其他综合收益",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "其他综合收益",
+        "其他全面收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-surplus-reserve",
+      "standard_name": "盈余公积",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "盈余公积",
+        "盈餘公積"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-general-risk-reserve",
+      "standard_name": "一般风险准备",
+      "category": "equity",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "一般风险准备",
+        "一般風險準備"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-other-equity-instruments",
+      "standard_name": "其他权益工具",
+      "category": "equity",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他权益工具"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-interest-income",
+      "standard_name": "利息收入",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "利息收入"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-associate-investment-income",
+      "standard_name": "对联营企业和合营企业的投资收益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其中：对联营企业和合营企业的投资收益",
+        "对联营企业和合营企业的投资收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-income",
+      "standard_name": "其他收益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-fair-value-change",
+      "standard_name": "公允价值变动损益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "公允价值变动损益",
+        "公平值變動損益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-exchange-gain",
+      "standard_name": "汇兑损益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "汇兑损益",
+        "匯兌損益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-business-income",
+      "standard_name": "其他业务收入",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他业务收入"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-asset-disposal-gain",
+      "standard_name": "资产处置损益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "资产处置损益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-reinsurance-premium-amortization",
+      "standard_name": "分出保费的分摊",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "分出保费的分摊"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-reinsurance-service-expense-recovery",
+      "standard_name": "摊回保险服务费用",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "减：摊回保险服务费用",
+        "摊回保险服务费用"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-insurance-finance-result",
+      "standard_name": "承保财务损益",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "承保财务损益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-reinsurance-finance-result",
+      "standard_name": "分出再保险财务损益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "减：分出再保险财务损益",
+        "分出再保险财务损益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-interest-expense",
+      "standard_name": "利息支出",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "利息支出"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-commission-expense",
+      "standard_name": "手续费及佣金支出",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "手续费及佣金支出"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-taxes-surcharges",
+      "standard_name": "税金及附加",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "税金及附加"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-admin-expenses",
+      "standard_name": "业务及管理费",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "业务及管理费"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-asset-impairment-loss",
+      "standard_name": "其他资产减值损失",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他资产减值损失"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-asset-impairment-loss",
+      "standard_name": "资产减值损失",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "资产减值损失"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-business-cost",
+      "standard_name": "其他业务成本",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他业务成本"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-non-operating-income",
+      "standard_name": "营业外收入",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "加：营业外收入",
+        "营业外收入"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-non-operating-expense",
+      "standard_name": "营业外支出",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "减：营业外支出",
+        "营业外支出"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-continuing-net-profit",
+      "standard_name": "持续经营净利润",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "持续经营净利润"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-discontinued-net-profit",
+      "standard_name": "终止经营净利润",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "终止经营净利润"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-parent-net-profit",
+      "standard_name": "归属于母公司股东的净利润",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "归属于母公司股东的净利润",
+        "归属于母公司股东的淨利潤"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-minority-profit",
+      "standard_name": "少数股东损益",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "少数股东损益",
+        "非控股權益損益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-comprehensive-income",
+      "standard_name": "其他综合收益的税后净额",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "其他综合收益的税后净额",
+        "其他全面收益的稅後淨額"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-parent-other-comprehensive-income",
+      "standard_name": "归属于母公司股东的其他综合收益的税后净额",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "归属于母公司股东的其他综合收益的税后净额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-minority-other-comprehensive-income",
+      "standard_name": "归属于少数股东的其他综合收益的税后净额",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "归属于少数股东的其他综合收益的税后净额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-reclassifiable",
+      "standard_name": "将重分类进损益的其他综合收益",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "将重分类进损益的其他综合收益",
+        "以后将重分类进损益的其他综合收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-nonreclassifiable",
+      "standard_name": "不能重分类进损益的其他综合收益",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "不能重分类进损益的其他综合收益",
+        "以后不能重分类进损益的其他综合收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-equity-method-reclassifiable",
+      "standard_name": "权益法下可转损益的其他综合收益",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "权益法下可转损益的其他综合收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-debt-fair-value",
+      "standard_name": "其他债权投资公允价值变动",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "其他债权投资公允价值变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-debt-credit-loss",
+      "standard_name": "其他债权投资信用损失准备",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "其他债权投资信用损失准备"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-foreign-currency",
+      "standard_name": "外币财务报表折算差额",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "外币财务报表折算差额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-insurance-finance",
+      "standard_name": "可转损益的保险合同金融变动",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "可转损益的保险合同金融变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-reinsurance-finance",
+      "standard_name": "可转损益的分出再保险合同金融变动",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "可转损益的分出再保险合同金融变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-equity-method-nonreclassifiable",
+      "standard_name": "权益法下不能转损益的其他综合收益",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "权益法下不能转损益的其他综合收益"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-equity-fair-value",
+      "standard_name": "其他权益工具投资公允价值变动",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "其他权益工具投资公允价值变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-insurance-finance-nonreclassifiable",
+      "standard_name": "不能转损益的保险合同金融变动",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "不能转损益的保险合同金融变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-oci-transfer-to-profit",
+      "standard_name": "前期计入其他综合收益当期转入损益的净额",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "减：前期计入其他综合收益当期转入损益的净额",
+        "前期计入其他综合收益当期转入损益的净额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-parent-comprehensive-income",
+      "standard_name": "归属于母公司股东的综合收益总额",
+      "category": "total",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "归属于母公司股东的综合收益总额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-minority-comprehensive-income",
+      "standard_name": "归属于少数股东的综合收益总额",
+      "category": "total",
+      "statements": [
+        "利润表",
+        "全面收入表"
+      ],
+      "aliases": [
+        "归属于少数股东的综合收益总额"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-operating-inflow",
+      "standard_name": "经营活动现金流入小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "经营活动现金流入小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-operating-outflow",
+      "standard_name": "经营活动现金流出小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "经营活动现金流出小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-investing-inflow",
+      "standard_name": "投资活动现金流入小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "投资活动现金流入小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-investing-outflow",
+      "standard_name": "投资活动现金流出小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "投资活动现金流出小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-financing-inflow",
+      "standard_name": "筹资活动现金流入小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "筹资活动现金流入小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-financing-outflow",
+      "standard_name": "筹资活动现金流出小计",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "筹资活动现金流出小计"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-fx-effect",
+      "standard_name": "汇率变动对现金及现金等价物的影响",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "汇率变动对现金及现金等价物的影响",
+        "汇率变动对现金及现金等价物的影响额"
+      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     }

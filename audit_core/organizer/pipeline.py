@@ -85,7 +85,7 @@ class DataOrganizer:
         checks: list[CheckResult] = []
         candidate_decisions: list[CandidateDecision] = []
         if stage != "extraction":
-            relation_checks, relation_decisions = evaluate_relations(
+            relation_checks, relation_decisions, relation_gaps = evaluate_relations(
                 book, self.rules, source_id=source_id, source_name=source_name)
             movement_checks, movement_decisions = evaluate_movements(
                 book, source_id=source_id, source_name=source_name,
@@ -96,6 +96,8 @@ class DataOrganizer:
             candidate_decisions = [*relation_decisions, *note_decisions, *movement_decisions]
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
+        coverage["relation_gap_count"] = len(relation_gaps) if stage != "extraction" else 0
+        coverage["relation_gaps"] = relation_gaps[:20] if stage != "extraction" else []
         reviews = _review_list(ProcessingContext(
             task_id=task_id,
             source=source,
@@ -112,6 +114,8 @@ class DataOrganizer:
             "note_check_count": sum(check.kind == "note_reconciliation" for check in checks),
             "movement_check_count": sum(check.kind == "reasonableness" for check in checks),
             "candidate_decision_count": len(candidate_decisions),
+            "relation_gap_count": len(relation_gaps) if stage != "extraction" else 0,
+            "relation_gaps": relation_gaps[:20] if stage != "extraction" else [],
             "rules": self.rules_meta,
             "boundary": "FACT_ONLY; no PDF, OCR or legacy extraction record was read",
         }

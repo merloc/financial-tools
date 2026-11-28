@@ -35,8 +35,19 @@ def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
     for item in references.values():
         item["pages"] = sorted(item["pages"])
         item["fact_count"] = len(item["fact_ids"])
+    note_tables = int((collection.diagnostics.get("statement_coverage") or {}).get("附注") or 0)
+    note_checks = sum(check.kind == NOTE_RECONCILIATION for check in checks)
+    unsupported = []
+    if note_tables and not note_checks:
+        unsupported.append({
+            "name": "附注主表核对",
+            "reason": "通用提取器已发现附注表格，但注号级事实绑定和附注合计行尚未完成接管",
+            "note_tables": note_tables,
+        })
     if not checks:
         reason = "已提取事实，但没有足够的唯一事实组合可执行通用关系"
+    elif unsupported:
+        reason = "主表关系和同比已由 AmountFact 执行；附注核对尚未接入通用生产链"
     elif pending_checks:
         reason = "仅对语义绑定完整且唯一的事实运行规则；未唯一项保留在候选决策中"
     else:
@@ -47,7 +58,7 @@ def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
         "check_count": len(checks),
         "checked_count": checked,
         "pending_count": len(collection.pending) + pending_checks,
-        "uncovered": [name for name in unresolved_catalog if name],
+        "uncovered": [name for name in unresolved_catalog if name] + [item["name"] for item in unsupported],
         "reason": reason,
         "fact_count": len(collection.facts),
         "pending_fact_count": len(collection.pending),
@@ -55,6 +66,9 @@ def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
         "main_statement_fact_count": sum(
             count for statement, count in statement_counts.items() if statement in MAIN_STATEMENTS
         ),
+        "note_table_count": note_tables,
+        "note_check_count": note_checks,
+        "unsupported": unsupported,
         "observed_statements": [
             {key: item.get(key) for key in ("name", "pages", "years", "periods", "scopes",
                                              "currency", "unit", "facts_count", "auto")}

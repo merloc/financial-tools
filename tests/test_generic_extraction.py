@@ -6,6 +6,7 @@ from pathlib import Path
 from audit_core.contracts.document import DocumentPage, GenericExtractionResult
 from audit_core.extractor import GenericExtractionPipeline
 from audit_core.extractor.grid import build_table_grids
+from audit_core.extractor.facts import row_note_reference
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,6 +109,28 @@ class GenericExtractionTests(unittest.TestCase):
         restored = GenericExtractionResult.from_dict(serialized)
         self.assertEqual(3, restored.pages[0].page_number)
         self.assertEqual([table.id for table in result.tables], [table.id for table in restored.tables])
+
+    def test_main_statement_row_note_reference_is_bound_to_fact(self):
+        words = [
+            _word("合并资产负债表", 250, 40, 240, 22),
+            _word("单位：人民币百万元", 380, 75, 220, 14),
+            _word("附注", 180, 110, 60, 14),
+            _word("项目", 180, 110, 70, 14),
+            _word("2024年", 480, 110, 70, 14),
+            _word("2023年", 630, 110, 70, 14),
+            _word("货币资金", 70, 160, 70, 14), _word("1", 205, 160, 20, 14),
+            _word("1,200", 480, 160, 70, 14), _word("1,100", 630, 160, 70, 14),
+            _word("资产总计", 70, 200, 90, 14), _word("17", 205, 200, 20, 14),
+            _word("2,000", 480, 200, 70, 14), _word("1,900", 630, 200, 70, 14),
+            _word("负债合计", 70, 240, 90, 14), _word("24", 205, 240, 20, 14),
+            _word("1,000", 480, 240, 70, 14), _word("950", 630, 240, 70, 14),
+        ]
+        page = DocumentPage(page_number=1, raw="合并资产负债表", width=1000, height=500,
+                            method="pdf-text", confidence=0.95, words=words,
+                            visual_table_evidence=[{"horizontal": 4, "vertical": 3}])
+        result = GenericExtractionPipeline(StubTerminology()).run(pages=[page], source={"sha256": "hash"})
+        self.assertTrue(result.facts)
+        self.assertEqual("1", result.facts[0].evidence["note_reference"])
 
     def test_application_persists_generic_output_without_page_text(self):
         from app import attach_generic_extraction
