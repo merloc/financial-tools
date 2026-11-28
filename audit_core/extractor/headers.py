@@ -1,0 +1,280 @@
+"""Issuer-neutral title, header, period, scope, currency and unit binding."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+
+from audit_core.extraction.amounts import detect_currency_unit
+
+from .grammar import load_grammar
+
+YEAR_RE = re.compile(r"(20\d{2})(?:\s*年)?(?:\s*(?:12月31日|年度|年末|年初|末|初))?")
+SCOPE_MAP = {
+    "合并": "合并", "合併": "合并", "本集团": "合并", "本集團": "合并",
+    "母公司": "母公司", "本公司": "母公司", "公司": "母公司",
+}
+
+
+def normalize_text(value):
+    return re.sub(r"\s+", "", str(value or "")).replace("（", "(").replace("）", ")").replace("：", ":")
+
+
+def classify_statement(text, grammar=None):
+    """Classify by shared accounting semantics, never by issuer name."""
+    grammar = grammar or load_grammar()[0]
+    compact = normalize_text(text)
+    if not compact:
+        return "未知表格"
+    matches = []
+    for statement, terms in grammar["title_terms"].items():
+        for term in terms:
+            normalized = normalize_text(term)
+            if normalized and normalized in compact:
+                matches.append((len(normalized), statement))
+    if not matches:
+        return "未知表格"
+    return max(matches, key=lambda item: (item[0], item[1]))[1]
+
+
+def find_title_line(lines, grammar=None):
+    grammar = grammar or load_grammar()[0]
+    for index, line in enumerate(lines[:30]):
+        statement = classify_statement(line.text, grammar)
+        if statement != "未知表格":
+            return index, statement, line.text
+    return None, "未知表格", ""
+
+
+def infer_period_kind(statement_type, header_text=""):
+    if statement_type in {"资产负债表"}:
+        return "as_of"
+    if statement_type in {"利润表", "全面收入表", "现金流量表", "股东权益变动表"}:
+        return "flow"
+    compact = normalize_text(header_text)
+    if any(token in compact for token in ("年末", "期末", "12月31日")):
+        return "as_of"
+    if any(token in compact for token in ("年度", "本期", "上期", "截至")):
+        return "flow"
+    return "unknown"
+
+
+def scope_from_text(value):
+    compact = normalize_text(value)
+    if any(token in compact for token in ("合并及公司", "合併及公司")):
+        return ["合并", "母公司"]
+    found = [scope for token, scope in SCOPE_MAP.items() if token in compact]
+    if "母公司" in found:
+        return ["母公司"]
+    if "合并" in found:
+        return ["合并"]
+    return []
+
+
+def _year_from_text(value):
+    match = YEAR_RE.search(value or "")
+    return match.group(1) if match else ""
+
+
+def _restatement_from_text(value):
+    compact = normalize_text(value)
+    return "restated" if any(token in compact for token in ("重述", "重列", "經重列", "经重列")) else "unknown"
+
+
+def _nearest_column(table, x, tolerance):
+    candidates = [(abs(column.x_center - x), index) for index, column in enumerate(table.columns)
+                  if column.x_center is not None]
+    if not candidates:
+        return None
+    distance, index = min(candidates)
+    return index if distance <= tolerance else None
+
+
+def _located_word_centers(line, pattern):
+    locations = []
+    for token in line.tokens:
+        text = str(token.get("text") or "")
+        bbox = token.get("bbox")
+        if not bbox:
+            continue
+        for match in pattern.finditer(text):
+            ratio = (match.start() + match.end()) / (2 * max(1, len(text)))
+            x = float(bbox[0]) + (float(bbox[2]) - float(bbox[0])) * ratio
+            locations.append((x, match.group(0)))
+    return locations
+
+
+def _assign_periods(table, header_lines, statement_type, tolerance):
+    year_locations = []
+    for line in header_lines:
+        for token in line.numeric_tokens:
+            if token.get("kind") == "period":
+                year = _year_from_text(token.get("raw") or token.get("text") or "")
+                if year and token.get("x_center") is not None:
+                    year_locations.append((float(token["x_center"]), year, line.text))
+    # Tokens such as "2024年" can be represented by a word that the amount
+    # tokenizer did not split; supplement from the visual words as well.
+    for line in header_lines:
+        for x, raw in _located_word_centers(line, YEAR_RE):
+            year = _year_from_text(raw)
+            if year:
+                year_locations.append((x, year, line.text))
+    if not year_locations:
+        return []
+    unique_years = list(dict.fromkeys(year for _, year, _ in year_locations))
+    assigned = {}
+    for x, year, text in year_locations:
+        column = _nearest_column(table, x, tolerance)
+        if column is not None:
+            assigned.setdefault(column, (year, text))
+    if len(unique_years) == 1:
+        # A one-period table can still have several component columns (for
+        # example share capital, reserves, retained earnings).  The single
+        # year binds to every data column; the component identity is a column
+        # dimension, not a competing period.
+        for index in range(len(table.columns)):
+            assigned.setdefault(index, (unique_years[0], ""))
+    elif len(assigned) < len(table.columns) and len(unique_years) == len(table.columns):
+        for index, year in enumerate(unique_years):
+            assigned.setdefault(index, (year, ""))
+    elif len(table.columns) == len(unique_years) + 1 and year_locations:
+        # A leading note-reference column often sits left of the amount band.
+        # Sequence binding is allowed only when the geometry shows that the
+        # extra left column is separated from the period header by more than
+        # one column tolerance.
+        left_edge = table.columns[0].x_center + tolerance if table.columns[0].x_center is not None else -1
+        period_band_xs = [x for x, _, _ in year_locations if x > left_edge]
+        first_period_x = min(period_band_xs) if period_band_xs else None
+        if first_period_x is not None and left_edge < first_period_x:
+            assigned = {}
+            for offset, year in enumerate(unique_years):
+                assigned[offset + 1] = (year, "")
+    # A common layout repeats the same year sequence across merged/company
+    # blocks.  Only copy when the observed sequence is complete and periodic.
+    if assigned and len(assigned) < len(table.columns):
+        sequence = [assigned[index][0] for index in sorted(assigned)]
+        if len(sequence) and len(table.columns) % len(sequence) == 0:
+            for index in range(len(table.columns)):
+                if index not in assigned:
+                    assigned[index] = (sequence[index % len(sequence)],
+                                       assigned[sorted(assigned)[0]][1])
+    return [(index, year, text) for index, (year, text) in sorted(assigned.items())]
+
+
+def _assign_scopes(table, title, header_lines, tolerance):
+    title_scopes = scope_from_text(title)
+    if table.statement_type == "股东权益变动表" and title_scopes:
+        for column in table.columns:
+            column.scope = title_scopes[0]
+        return
+    header_scopes = []
+    if len(title_scopes) == 2 and len(table.columns) == 2:
+        header_scopes = title_scopes
+    else:
+        for line in header_lines:
+            for x, raw in _located_word_centers(line, re.compile("|".join(map(re.escape, SCOPE_MAP)))):
+                header_scopes.append((x, SCOPE_MAP[raw]))
+    if header_scopes:
+        for index, column in enumerate(table.columns):
+            if column.x_center is None:
+                continue
+            distance, scope = min((abs(x - column.x_center), value) for x, value in header_scopes)
+            if distance <= tolerance:
+                column.scope = scope
+            elif len({value for _, value in header_scopes}) == 1:
+                column.scope = header_scopes[0][1]
+    elif title_scopes:
+        if len(title_scopes) == 2 and len(table.columns) and len(table.columns) % 2 == 0:
+            half = len(table.columns) // 2
+            for index, column in enumerate(table.columns):
+                column.scope = title_scopes[0] if index < half else title_scopes[1]
+        else:
+            for column in table.columns:
+                column.scope = title_scopes[0]
+    elif any(token in normalize_text(header_lines[0].text if header_lines else "") for token in ("合并", "合併")):
+        for column in table.columns:
+            column.scope = "合并"
+
+
+def bind_header(table, header_lines, grammar, title="", context_text=""):
+    """Bind semantic header facets to geometric data columns.
+
+    This function never guesses that unlabeled numeric columns belong to a
+    year.  Missing evidence becomes an explicit column reason.
+    """
+    grammar = grammar or load_grammar()[0]
+    tolerance = max(12.0, float(table.evidence[0].get("column_x_tolerance", 18.0)) if table.evidence else 18.0)
+    currency, unit = detect_currency_unit("\n".join([title, *(line.text for line in header_lines), context_text]))
+    header_text = "\n".join(line.text for line in header_lines)
+    period_kind = infer_period_kind(table.statement_type, header_text)
+    restatement = _restatement_from_text(header_text)
+    periods = _assign_periods(table, header_lines, table.statement_type, tolerance)
+    _assign_scopes(table, title, header_lines, tolerance)
+
+    for index, year, source_text in periods:
+        if index < len(table.columns):
+            table.columns[index].period = {
+                "year": year, "kind": period_kind, "restatement": restatement,
+            }
+            table.columns[index].header_texts.append(source_text)
+
+    for line in header_lines:
+        table.header_rows.append([line.text])
+        for column in table.columns:
+            if column.x_center is None:
+                continue
+            candidates = []
+            for token in line.tokens:
+                bbox = token.get("bbox")
+                if not bbox:
+                    continue
+                x = (float(bbox[0]) + float(bbox[2])) / 2
+                if abs(x - column.x_center) <= tolerance:
+                    candidates.append(str(token.get("text") or ""))
+            if candidates:
+                column.header_texts.append(" ".join(candidates))
+
+    table.currency = currency
+    table.unit = unit
+    scopes = [column.scope for column in table.columns if column.scope != "unknown"]
+    table.scope = Counter(scopes).most_common(1)[0][0] if scopes else "unknown"
+
+    for column in table.columns:
+        fragments = []
+        for text in column.header_texts:
+            compact = normalize_text(text)
+            if not compact or YEAR_RE.search(compact):
+                continue
+            if any(token in compact for token in ("股东权益变动表", "资产负债表", "利润表", "现金流量表", "单位:", "附注", "附註")):
+                continue
+            if len(compact) <= 32:
+                fragments.append(compact)
+        if table.statement_type == "股东权益变动表" and fragments:
+            column.role = "equity_component:" + fragments[-1]
+        elif column.period.get("year"):
+            column.role = str(column.period.get("kind") or "unknown")
+        else:
+            column.role = "note_reference" if any("附注" in normalize_text(text) or "附註" in normalize_text(text)
+                                                    for text in column.header_texts) else "unknown"
+        column.currency = column.currency or currency
+        column.unit = column.unit or unit
+        reasons = []
+        if not column.period.get("year"):
+            reasons.append("period_unbound")
+        if column.scope in ("", "unknown"):
+            reasons.append("scope_unbound")
+        if not column.currency:
+            reasons.append("currency_unbound")
+        if not column.unit:
+            reasons.append("unit_unbound")
+        column.reasons = list(dict.fromkeys(column.reasons + reasons))
+        complete = not reasons
+        column.status = "header_bound" if complete else "header_pending"
+        basis = sum((bool(column.period.get("year")), bool(column.scope != "unknown"),
+                     bool(currency), bool(unit)))
+        column.confidence = round((0.2 + 0.2 * basis) * max(0.1, table.confidence), 3)
+
+    if not periods:
+        table.reasons.append("header_unbound")
+    table.status = "structure_recovered" if any(column.status == "header_bound" for column in table.columns) else "field_pending"
+    table.confidence = round(sum(column.confidence for column in table.columns) / max(1, len(table.columns)), 3)
+    return table

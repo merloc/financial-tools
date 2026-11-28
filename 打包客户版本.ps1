@@ -10,10 +10,22 @@ $OutputDirectory = Join-Path $ProjectRoot "产出\客户交付"
 $VolumeDirectory = Join-Path $ProjectRoot ("产出\客户邮件分卷\v" + $Version)
 $WorkDirectory = Join-Path $env:TEMP "annual-check-pyi-work"
 $SpecDirectory = Join-Path $env:TEMP "annual-check-pyi-spec"
+$OcrDirectory = Join-Path $ProjectRoot "产出\tesseract-runtime"
 
 & $Python -c "import PyInstaller, fitz, docx, openpyxl; print('Build dependencies OK')"
 if ($LASTEXITCODE -ne 0) {
     throw "Build dependencies are missing. Install requirements.txt and pyinstaller first."
+}
+
+Push-Location $ProjectRoot
+try {
+    & $Python -m audit_core.extraction.tesseract_setup --prepare-bundle $OcrDirectory
+    if ($LASTEXITCODE -ne 0) {
+        throw "Verified OCR runtime assets could not be prepared."
+    }
+}
+finally {
+    Pop-Location
 }
 
 & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
@@ -34,6 +46,7 @@ if ($LASTEXITCODE -ne 0) {
     --add-data "$(Join-Path $ProjectRoot 'VERSION');." `
     --add-data "$(Join-Path $ProjectRoot 'web');web" `
     --add-data "$(Join-Path $ProjectRoot 'config');config" `
+    --add-data "$OcrDirectory;tesseract-runtime" `
     --add-data "$(Join-Path $ProjectRoot '样板\新华保险_2025年度_勾稽底稿.xlsx');样板" `
     (Join-Path $ProjectRoot "desktop.py")
 if ($LASTEXITCODE -ne 0) {

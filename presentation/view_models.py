@@ -1,0 +1,313 @@
+"""Stable ViewModels consumed by GUI, API serializers and Excel export.
+
+The ViewModel layer has no knowledge of legacy `results` dictionaries and does
+not execute extraction, reconciliation or reasonableness rules.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from audit_core.contracts.results import CheckResult, ReviewDecision
+
+
+def _source_view(source: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(source.get("id") or ""),
+        "name": str(source.get("name") or ""),
+    }
+
+
+@dataclass
+class ReviewView:
+    resultKey: str
+    decision: str
+    reason: str = ""
+    reviewer: str = ""
+    time: str = ""
+    candidateId: str | None = None
+    stale: bool = False
+
+    @classmethod
+    def from_decision(cls, review: ReviewDecision) -> "ReviewView":
+        return cls(
+            resultKey=review.result_key,
+            decision=review.decision,
+            reason=review.reason,
+            reviewer=review.reviewer,
+            time=review.time,
+            candidateId=review.candidate_id,
+            stale=review.stale,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "resultKey": self.resultKey,
+            "decision": self.decision,
+            "reason": self.reason,
+            "reviewer": self.reviewer,
+            "time": self.time,
+            "candidateId": self.candidateId,
+            "stale": self.stale,
+        }
+
+
+@dataclass
+class ResultItemView:
+    key: str
+    kind: str
+    section: str
+    number: int
+    legacyId: str
+    source: dict[str, Any]
+    category: str
+    scopePeriod: str
+    period: str
+    title: str
+    description: str
+    conclusion: str
+    reviewStatus: str
+    severity: str
+    confidence: float
+    currency: str
+    unit: str
+    values: dict[str, Any]
+    evidenceCount: int
+    hasCandidates: bool
+    coverage: dict[str, Any] = field(default_factory=dict)
+    review: ReviewView | None = None
+
+    @classmethod
+    def from_check(cls, check: CheckResult, number: int) -> "ResultItemView":
+        review_status = check.review.decision if check.review else "待复核"
+        return cls(
+            key=check.key,
+            kind=check.kind,
+            section=check.section,
+            number=number,
+            legacyId=check.legacy_id,
+            source=_source_view({"id": check.source_id, "name": check.source_name}),
+            category=check.category,
+            scopePeriod=check.scope,
+            period=check.period,
+            title=check.title,
+            description=check.description,
+            conclusion=check.conclusion,
+            reviewStatus=review_status,
+            severity=check.severity,
+            confidence=check.confidence,
+            currency=check.currency,
+            unit=check.unit,
+            values=check.values,
+            evidenceCount=len(check.evidence),
+            hasCandidates=bool(check.candidates),
+            coverage=dict(check.coverage),
+            review=ReviewView.from_decision(check.review) if check.review else None,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "kind": self.kind,
+            "section": self.section,
+            "number": self.number,
+            "legacyId": self.legacyId,
+            "source": dict(self.source),
+            "category": self.category,
+            "scopePeriod": self.scopePeriod,
+            "period": self.period,
+            "title": self.title,
+            "description": self.description,
+            "conclusion": self.conclusion,
+            "reviewStatus": self.reviewStatus,
+            "severity": self.severity,
+            "confidence": self.confidence,
+            "currency": self.currency,
+            "unit": self.unit,
+            "values": dict(self.values),
+            "evidenceCount": self.evidenceCount,
+            "hasCandidates": self.hasCandidates,
+            "coverage": dict(self.coverage),
+            "review": self.review.to_dict() if self.review else None,
+        }
+
+    @property
+    def effective_conclusion(self) -> str:
+        return self.reviewStatus if self.reviewStatus != "待复核" else self.conclusion
+
+
+@dataclass
+class DetailView:
+    item: ResultItemView
+    formula: str
+    calculated: Any
+    disclosed: Any
+    difference: Any
+    evidence: list[dict[str, Any]]
+    candidates: list[dict[str, Any]]
+    metadata: dict[str, Any]
+    coverage: dict[str, Any]
+
+    @classmethod
+    def from_check(cls, check: CheckResult, number: int) -> "DetailView":
+        return cls(
+            item=ResultItemView.from_check(check, number),
+            formula=check.formula,
+            calculated=check.calculated,
+            disclosed=check.disclosed,
+            difference=check.difference,
+            evidence=list(check.evidence),
+            candidates=list(check.candidates),
+            metadata=dict(check.metadata),
+            coverage=dict(check.coverage),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        result = self.item.to_dict()
+        result.update({
+            "formula": self.formula,
+            "calculated": self.calculated,
+            "disclosed": self.disclosed,
+            "difference": self.difference,
+            "evidence": list(self.evidence),
+            "candidates": list(self.candidates),
+            "coverage": dict(self.coverage),
+            "metadata": dict(self.metadata),
+        })
+        return result
+
+
+@dataclass
+class SourceView:
+    id: str
+    name: str
+    status: str
+    company: str
+    year: str
+    pages: int | None
+    error: str
+    sha256: str
+    analysisWarning: str
+    catalog: list[dict[str, Any]]
+    coverage: dict[str, Any]
+    diagnostics: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "status": self.status,
+            "company": self.company,
+            "year": self.year,
+            "pages": self.pages,
+            "error": self.error,
+            "sha256": self.sha256,
+            "analysisWarning": self.analysisWarning,
+            "catalog": list(self.catalog),
+            "coverage": dict(self.coverage),
+            "diagnostics": dict(self.diagnostics),
+        }
+
+
+@dataclass
+class CoverageView:
+    source: dict[str, Any]
+    status: str
+    catalogCount: int
+    checkCount: int
+    checkedCount: int
+    pendingCount: int
+    uncovered: list[str]
+    reason: str
+    references: list[dict[str, Any]]
+
+    @classmethod
+    def from_envelope(cls, envelope: Any) -> "CoverageView":
+        coverage = dict(envelope.coverage or {})
+        return cls(
+            source={"id": envelope.source_id, "name": str(envelope.source.get("name") or "")},
+            status=str(coverage.get("status") or envelope.source.get("status") or ""),
+            catalogCount=int(coverage.get("catalog_count") or len(envelope.catalog)),
+            checkCount=int(coverage.get("check_count") or len(envelope.checks)),
+            checkedCount=int(coverage.get("checked_count") or 0),
+            pendingCount=int(coverage.get("pending_count") or 0),
+            uncovered=list(coverage.get("uncovered") or []),
+            reason=str(coverage.get("reason") or ""),
+            references=list(coverage.get("references") or []),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source": dict(self.source),
+            "status": self.status,
+            "catalogCount": self.catalogCount,
+            "checkCount": self.checkCount,
+            "checkedCount": self.checkedCount,
+            "pendingCount": self.pendingCount,
+            "uncovered": list(self.uncovered),
+            "reason": self.reason,
+            "references": list(self.references),
+        }
+
+
+@dataclass
+class ResultListView:
+    taskId: str
+    section: str
+    total: int
+    filtered: int
+    number: dict[str, int]
+    items: list[ResultItemView]
+    page: int = 1
+    pageSize: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "taskId": self.taskId,
+            "section": self.section,
+            "total": self.total,
+            "filtered": self.filtered,
+            "number": dict(self.number),
+            "items": [item.to_dict() for item in self.items],
+            "page": self.page,
+            "pageSize": self.pageSize,
+        }
+
+
+@dataclass
+class TaskView:
+    taskId: str
+    status: str
+    stage: str
+    created: str
+    updated: str
+    generatedVersion: str
+    currentVersion: str
+    historical: bool
+    parentTaskId: str | None
+    closed: bool
+    warnings: list[str]
+    sources: list[SourceView]
+    results: list[ResultItemView]
+    coverage: list[CoverageView]
+    summary: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schemaVersion": 1,
+            "taskId": self.taskId,
+            "status": self.status,
+            "stage": self.stage,
+            "created": self.created,
+            "updated": self.updated,
+            "generatedVersion": self.generatedVersion,
+            "currentVersion": self.currentVersion,
+            "historical": self.historical,
+            "parentTaskId": self.parentTaskId,
+            "closed": self.closed,
+            "warnings": list(self.warnings),
+            "sources": [source.to_dict() for source in self.sources],
+            "results": [item.to_dict() for item in self.results],
+            "coverage": [coverage.to_dict() for coverage in self.coverage],
+            "summary": dict(self.summary),
+        }

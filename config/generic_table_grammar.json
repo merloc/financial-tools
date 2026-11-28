@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "description": "跨发行人通用财务表格语法；不得包含公司名、固定页码或固定坐标",
+  "table_signals": {
+    "min_rows": 3,
+    "min_data_columns": 2,
+    "min_numeric_ratio": 0.25,
+    "min_aligned_columns": 2,
+    "min_row_support": 2
+  },
+  "geometry": {
+    "line_y_tolerance_ratio": 0.012,
+    "column_x_tolerance_ratio": 0.018,
+    "header_search_rows": 10,
+    "label_merge_line_ratio": 1.8
+  },
+  "title_terms": {
+    "资产负债表": ["资产负债表", "财务状况表", "資產負債表", "財務狀況表"],
+    "利润表": ["利润表", "损益表", "損益表", "利润及利润分配表"],
+    "全面收入表": ["全面收入表", "综合收益表", "綜合收益表", "合并全面收入表", "合併全面收入表"],
+    "现金流量表": ["现金流量表", "現金流量表", "现金流动表", "現金流動表"],
+    "股东权益变动表": ["股东权益变动表", "股東權益變動表", "权益变动表", "權益變動表"],
+    "附注": ["财务报表附注", "財務報表附註", "财务报表附注及重大会计政策"]
+  },
+  "header_patterns": {
+    "period": [
+      "20\\d{2}年12月31日",
+      "20\\d{2}年12月31日止年度",
+      "截至20\\d{2}年12月31日止年度",
+      "20\\d{2}年度",
+      "20\\d{2}年",
+      "20\\d{2}"
+    ],
+    "scope": ["合并", "合併", "公司", "母公司", "本集团", "本集團", "本公司"],
+    "restatement": ["重述", "重列", "经重列", "經重列", "重述后", "重列后"],
+    "duration": ["期末", "年末", "期初", "年初", "本期", "上期", "本年度", "上年度"],
+    "unit": ["百万元", "百萬元", "千万元", "千萬元", "万元", "萬元", "千元", "元", "百万美元", "百萬美元", "千美元", "百万港元", "百萬港元", "千港元"],
+    "currency": ["人民币", "人民幣", "美元", "港元", "港币", "港幣", "欧元", "歐元", "日元", "英镑", "英鎊"]
+  },
+  "row_markers": {
+    "total": ["合计", "合計", "总计", "總計", "总额", "總額"],
+    "subtotal": ["小计", "小計"],
+    "note": ["附注", "附註", "注", "註"],
+    "negative": ["减:", "减：", "減:", "減："],
+    "continuation": ["续", "續", "续表", "續表", "接上页", "接上頁"]
+  },
+  "status_reason_codes": {
+    "no_title": "statement_title_unbound",
+    "no_period": "period_unbound",
+    "no_scope": "scope_unbound",
+    "no_currency": "currency_unbound",
+    "no_unit": "unit_unbound",
+    "ambiguous_concept": "concept_ambiguous",
+    "unknown_concept": "concept_unknown",
+    "invalid_amount": "invalid_amount",
+    "coordinate_unbound": "coordinate_unbound",
+    "low_confidence": "low_confidence",
+    "header_missing": "header_unbound",
+    "column_mismatch": "column_alignment_uncertain",
+    "source_conflict": "source_conflict"
+  }
+}

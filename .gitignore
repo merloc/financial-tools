@@ -11,6 +11,9 @@
 !*.html
 !*.bat
 !*.ps1
+!requirements.txt
+!requirements-build.txt
+!使用说明.txt
 
 # Runtime/customer data and local secrets must never be tracked.
 产出/

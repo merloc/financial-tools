@@ -37,11 +37,19 @@ from audit_core.facts import AmountFact, CandidateDecision
 from audit_core.extraction.models import Table
 from audit_core.extraction.note_tree import NoteNode
 from audit_core.reconciliation import build_acquisition_result, build_reconciliation_result
+from audit_core.contracts.results import ProcessingContext
+from application.query_service import QueryService
+from application.review_service import ReviewService
+from migration.legacy_result_adapter import LegacyIssuerResultProducer
+from presentation.excel_export import export_workbook
+from presentation.json_export import export_task_view
 from local_server import LocalHTTPServer, save_port
 from audit_core import TerminologyStore
 from audit_core.extraction import ExtractionPipeline
+from audit_core.extractor import GenericExtractionPipeline
 from audit_core.extraction.layout import region_name
 from audit_core.extraction.document import extract_document, tesseract_runtime
+from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract, provisioning_status
 from audit_core.extraction.methods import OCR_METHODS
 from docx import Document
 from openpyxl import Workbook, load_workbook
@@ -182,13 +190,42 @@ def domain_objects(source):
     return facts, decisions, nodes, tables
 
 
-def attach_reconciliation_result(source, checks, *, acquisition=False):
+def attach_reconciliation_result(source, checks, *, acquisition=False, catalog=None,
+                                 note_catalog=None, note_checks=None, previous_reviews=None):
+    """Single legacy producer boundary used by every source processing path.
+
+    Old analyser outputs enter here.  The migration adapter converts them to a
+    ``UnifiedResultEnvelope``; all legacy fields written afterwards are
+    compatibility projections derived from that envelope.
+    """
+    if acquisition:
+        canonical_checks: list[dict] = []
+    else:
+        canonical_checks = list(checks or [])
     facts, decisions, nodes, tables = domain_objects(source)
+    envelope = LegacyIssuerResultProducer().produce(ProcessingContext(
+        task_id=str(source.get("task_id") or ""),
+        source=source,
+        stage=str(source.get("stage") or "reconciliation"),
+        catalog=list(catalog if catalog is not None else source.get("catalog") or []),
+        checks=canonical_checks,
+        note_catalog=list(note_catalog or []),
+        note_checks=list(note_checks or []),
+        facts=[fact.to_dict() for fact in facts],
+        coverage={},
+        diagnostics=dict(source.get("diagnostics") or {}),
+        metadata={"application_version": APP_VERSION},
+        previous_reviews=previous_reviews or (),
+    ))
+    source["result_envelope"] = envelope.to_dict()
+    source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
+    source["catalog"] = list(envelope.catalog)
+    source["results"] = envelope.compatibility_results()
     if acquisition:
         result = build_acquisition_result(source, facts=facts, candidate_decisions=decisions,
                                           note_nodes=nodes, tables=tables, generated_version=APP_VERSION)
     else:
-        result = build_reconciliation_result(source, checks, facts=facts, candidate_decisions=decisions,
+        result = build_reconciliation_result(source, source["results"], facts=facts, candidate_decisions=decisions,
                                              note_nodes=nodes, tables=tables, generated_version=APP_VERSION)
     source["reconciliation_result"] = result.to_dict()
     return result
@@ -294,7 +331,8 @@ def runtime_diagnostics():
                       "languages": languages, "chi_sim_available": "chi_sim" in languages,
                       "chi_tra_available": "chi_tra" in languages,
                       "chi_sim_eng_available": {"chi_sim", "eng"}.issubset(languages),
-                      "chi_tra_eng_available": {"chi_tra", "eng"}.issubset(languages)},
+                      "chi_tra_eng_available": {"chi_tra", "eng"}.issubset(languages),
+                      "provisioning": provisioning_status()},
     }
 
 
@@ -432,6 +470,7 @@ def process(task_id, terminology=None):
     task["diagnostic_runtime"] = runtime_diagnostics()
     extraction_mode = task.get("stage", "reconciliation") == "extraction"
     extraction_pipeline = ExtractionPipeline(terminology) if extraction_mode else None
+    generic_pipeline = GenericExtractionPipeline(terminology)
     note_rules = None if extraction_mode else load_note_rules(ROOT / "config", DATA / "config" / "note_aliases.json")
     presentation_rules = None if extraction_mode else load_presentation_rules(ROOT / "config" / "presentation_rules.json")
     if note_rules:
@@ -444,6 +483,8 @@ def process(task_id, terminology=None):
         task["updated"] = now()
         save_task(task)
         source["diagnostics"] = {"input": {"extension": Path(source["stored"]).suffix.lower()}}
+        source["task_id"] = task["id"]
+        previous_reviews = ReviewService().legacy_reviews(source)
         try:
             input_path = FILES / source["stored"]
             source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
@@ -452,6 +493,15 @@ def process(task_id, terminology=None):
             source["sha256"] = source["diagnostics"]["input"].get("sha256")
             meta = metadata(source["name"], pages)
             source.update(meta)
+            try:
+                generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
+                attach_generic_extraction(source, generic)
+            except Exception as generic_exc:
+                # Generic extraction is an additive, isolated capability.  A
+                # defect in it must not disable the validated legacy path.
+                source["diagnostics"]["generic_extraction"] = {
+                    "status": "failed", "error": str(generic_exc)[:300],
+                }
             if extraction_mode:
                 extracted = extraction_pipeline.run(input_path, source, meta, pages=pages)
                 source["status"] = "done"
@@ -481,11 +531,10 @@ def process(task_id, terminology=None):
                     "ocr": extracted["navigation"].get("ocr", {}),
                 }
                 source["diagnostics"]["input"] = file_diagnostics(input_path, extracted["pages"])
-                attach_reconciliation_result(source, [], acquisition=True)
+                attach_reconciliation_result(source, [], acquisition=True, previous_reviews=previous_reviews)
                 task["updated"] = now()
                 save_task(task)
                 continue
-            previous = {r["id"]: r.get("review") for r in source.get("results", []) if r.get("review")}
             engine = engine_for_company(meta["company"])
             if engine is None:
                 generic = ExtractionPipeline(terminology).run(input_path, source, meta, pages=pages)
@@ -524,16 +573,12 @@ def process(task_id, terminology=None):
                     "ocr": source["navigation"].get("ocr", {}),
                     "note_coverage": source["navigation"].get("note_coverage", {}),
                 }
-            for result in source["results"]:
-                if result["id"] in previous:
-                    result["review"] = previous[result["id"]]
-                    result["status"] = previous[result["id"]]["decision"]
-            attach_reconciliation_result(source, source["results"])
+            attach_reconciliation_result(source, source["results"], previous_reviews=previous_reviews)
         except Exception as exc:
             source["status"] = "failed"
             source["error"] = str(exc)[:500]
             source["diagnostics"]["error"] = source["error"]
-            attach_reconciliation_result(source, [])
+            attach_reconciliation_result(source, [], previous_reviews=previous_reviews)
             if "page_extraction" not in source["diagnostics"].get("input", {}):
                 try:
                     source["diagnostics"]["input"] = file_diagnostics(FILES / source["stored"])
@@ -546,6 +591,9 @@ def process(task_id, terminology=None):
         task["extraction_stats"] = {
             "records": sum(len(f.get("extractions", [])) for f in task["files"]),
             "pending": sum(len(f.get("pending_items", [])) for f in task["files"]),
+            "generic_tables": sum(len(f.get("generic_tables", [])) for f in task["files"]),
+            "generic_amount_facts": sum(len(f.get("generic_amount_facts", [])) for f in task["files"]),
+            "generic_pending_items": sum(len(f.get("generic_pending_items", [])) for f in task["files"]),
             "files": len(task["files"]),
             "navigation": {
                 "toc_pages": [page for f in task["files"] for page in f.get("navigation", {}).get("toc_pages", [])],
@@ -577,6 +625,23 @@ def source_money_defaults(source, category=""):
             profile_currency, profile_unit = money_defaults_for_company(source.get("company", ""))
             return currency or profile_currency, unit or profile_unit
     return money_defaults_for_company(source.get("company", ""))
+
+
+def attach_generic_extraction(source, result):
+    """Persist auditable generic tables/facts without duplicating page text."""
+    payload = result.to_dict()
+    payload.pop("pages", None)
+    source["generic_extraction"] = payload
+    source["generic_tables"] = payload["tables"]
+    source["generic_statement_sections"] = payload["sections"]
+    source["generic_amount_cells"] = payload["amount_cells"]
+    source["generic_amount_facts"] = payload["facts"]
+    source["generic_pending_items"] = payload["pending_items"]
+    source["diagnostics"]["generic_extraction"] = {
+        key: result.diagnostics.get(key)
+        for key in ("pipeline_version", "grammar", "tables", "sections", "amount_cells",
+                    "bound_cells", "pending_cells", "facts", "bound_rate", "boundary")
+    }
 
 
 def generic_relation_result(relation, extracted, source):
@@ -755,115 +820,21 @@ def extraction_export(task, mode="structured", query=None):
 
 
 def export(task, mode, query):
-    all_results = [r for f in task["files"] for r in f.get("results", [])]
-    rows = filtered(task, query) if mode == "filtered" else all_results
-    selected_section = query.get("section", [""])[0] if mode == "filtered" else ""
-    numbers = [r for r in rows if analysis_section(r) == "reconciliation" and r.get("resolution_status") != "UNRESOLVED"]
-    movements = [r for r in rows if analysis_section(r) == "reasonableness"]
-    section_names = {"reconciliation": "数字核对", "reasonableness": "合理性分析"}
-    wb = Workbook()
-    intro = wb.active
-    intro.title = "使用说明"
-    intro.append(["年报勾稽复核工作簿", task["id"]])
-    intro.append(["说明", "自动结论基于同一报表、同一口径和年度列的原文数值；请复核异常和低置信度项目。范表仅供规则参考。"])
-    intro.append(["导出时间", now()])
-    intro.append(["模式", mode])
-    intro.append(["术语配置版本", task.get("terminology_version") or "未知"])
-    intro.append(["术语配置 SHA-256", task.get("terminology_digest") or "未知"])
-    intro.append(["附注规则 SHA-256", (task.get("note_rules") or {}).get("sha256") or "未知"])
-    intro.append(["配置警告", "；".join(task.get("warnings", []))])
-
-    def sheet(name, headers, data):
-        ws = wb.create_sheet(name)
-        ws.append(headers)
-        for values in data:
-            ws.append([str(x) if x is not None else "" for x in values])
-            for cell in ws[ws.max_row]:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
-        for cell in ws[1]:
-            cell.fill = PatternFill("solid", fgColor="17343B")
-            cell.font = Font(color="FFFFFF", bold=True)
-        for col in ws.columns:
-            letter = col[0].column_letter
-            ws.column_dimensions[letter].width = min(54, max(14, max(len(str(c.value or "")) for c in list(col)[:100]) + 2))
-        return ws
-
-    source_by_id = {source.get("id"): source for source in task.get("files", []) if source.get("id")}
-
-    def result_money_defaults(result):
-        source = source_by_id.get(result.get("source_id"), {})
-        return source_money_defaults(source, result.get("category", ""))
-
-    counts = Counter((section_names[analysis_section(r)], r["status"]) for r in rows)
-    sheet("检查汇总", ["分析部分", "结论", "数量"], [(*key, count) for key, count in counts.items()])
-    sheet("批次汇总", ["文件", "公司", "年度", "状态", "页数", "OCR页数", "失败原因"], [(f["name"], f.get("company"), f.get("year"), f["status"], f.get("pages"), f.get("ocr_pages"), f.get("error")) for f in task["files"]])
-    catalog_rows = []
-    for source in task["files"]:
-        profile_currency, profile_unit = money_defaults_for_company(source.get("company", ""))
-        for item in source.get("catalog", []):
-            catalog_rows.append((
-                source["name"], item["name"], "/".join(item.get("scopes", [])),
-                "/".join(item.get("years", [])), item.get("currency") or profile_currency,
-                item.get("unit") or profile_unit, ",".join(str(page) for page in item.get("pages", [])),
-                "是" if item.get("auto") else "否",
-            ))
-    sheet("扫描目录", ["文件", "类目", "口径", "期间", "币种", "金额单位", "PDF页码", "自动检查"], catalog_rows)
-    coverage = []
-    for source in task["files"]:
-        source_results = source.get("results", [])
-        checked = sum(r.get("engine") in ("自动筛查", "附注主表核对", "附注内部勾稽") for r in source_results)
-        pending = sum(r.get("status") in ("待人工复核", "已解释/待确认") for r in source_results)
-        uncovered = [c["name"] for c in source.get("catalog", []) if not c.get("auto")]
-        reason = source.get("error") or ("未发现可执行规则的报表、期间或科目组合" if not checked else "只对成功识别且证据充分的项目运行规则")
-        coverage.append((source["name"], checked, pending, ", ".join(uncovered), reason))
-    sheet("覆盖边界", ["文件", "已检查关系", "待确认候选", "未覆盖报表", "未生成结论的说明"], coverage)
-    if mode == "batch":
-        output = io.BytesIO()
-        wb.save(output)
-        return output.getvalue()
-    if selected_section != "reasonableness":
-        note_rows = [r for r in rows if r.get("resolution_status")]
-        if note_rows:
-            sheet("解析诊断", ["文件", "编号", "检查内容", "口径期间", "解析状态", "原因代码", "勾稽结论", "说明", "建议操作", "复核选中候选"],
-                  [(r["source_name"], r["id"], r["description"], r["scope"], r["resolution_status"],
-                    r.get("reason_code"), r.get("reconciliation_status"), r.get("template_note"),
-                    r.get("suggested_action"), (r.get("review") or {}).get("candidate_id")) for r in note_rows])
-            sheet("候选金额", ["文件", "编号", "候选编号", "PDF页码", "表名", "原始科目", "原文金额", "规范值",
-                             "期间", "口径", "币种", "单位", "金额列", "列含义", "表头", "表头页",
-                             "金额坐标", "来源类型", "匹配依据", "排除原因"],
-                  [(r["source_name"], r["id"], c["id"], c["page"], c["table"], c["label"], c["raw_amount"],
-                    c["value"], c["period"], c["scope"], c["currency"], c["unit"], c["column"],
-                    c["column_semantics"], " / ".join(c["headers"]), c["header_page"], c["bbox"],
-                    c["source_type"], c["match_basis"], c["rejection"])
-                   for r in note_rows for c in r.get("candidates", [])])
-        sheet("数字核对", ["文件", "规则", "类别", "口径期间", "币种", "金额单位", "检查内容", "计算公式", "计算值", "披露值", "差异", "结论", "严重度", "证据数", "复核结论", "复核原因", "复核人", "复核时间"], [
-            (r["source_name"], r["id"], r["category"], r["scope"], r.get("currency") or result_money_defaults(r)[0], r.get("unit") or result_money_defaults(r)[1], r["description"], r["formula"], r["calculated"], r.get("disclosed"), r["arithmetic_difference"], r["status"], r["severity"], r["evidence_count"], (r["review"] or {}).get("decision"), (r["review"] or {}).get("reason"), (r["review"] or {}).get("reviewer"), (r["review"] or {}).get("time")) for r in numbers])
-        sheet("异常清单", ["文件", "规则", "结论", "描述", "复核意见"], [(r["source_name"], r["id"], r["status"], r["description"], (r["review"] or {}).get("reason")) for r in numbers if r["status"] != "一致"])
-    if selected_section != "reconciliation":
-        movement_rows = []
-        for result in movements:
-            current, prior = (result["evidence"] + [{}, {}])[:2]
-            review = result["review"] or {}
-            movement_rows.append((
-                result["source_name"], result["id"], result["category"], current.get("label") or result["description"],
-                result["scope"], result.get("currency"), result.get("unit"), current.get("period"),
-                current.get("value", result.get("disclosed")), prior.get("period"), prior.get("value"),
-                result["calculated"], result["formula"], current.get("page"), result["status"],
-                review.get("reason"), review.get("reviewer"), review.get("time"),
-            ))
-        sheet("合理性分析", ["文件", "规则", "报表", "科目", "口径期间", "币种", "金额单位", "本期", "本期金额",
-                         "上期", "上期金额", "同比变动率", "计算公式", "PDF页码", "结论", "复核原因", "复核人", "复核时间"], movement_rows)
-    sheet("数据提取明细", ["文件", "规则", "表名", "科目", "口径期间", "原文值", "PDF页码", "原文", "方法", "置信度"], [(r["source_name"], r["id"], h.get("table"), h.get("label"), h.get("period", r["scope"]), h["value"], h["page"], h["text"], h["method"], h["confidence"]) for r in rows for h in r["evidence"]])
-    applied = {(r["source_name"], r["id"].split("-")[0], r["category"], r["description"], r["formula"]) for r in rows}
-    sheet("自动规则", ["文件", "编号", "类别", "检查内容", "参与项目"], sorted(applied))
-    sheet("新华范表参考", ["编号", "类别", "口径期间", "检查内容", "范表公式", "预期状态", "说明"], [(r["id"], r["category"], r["scope"], r["description"], r["formula"], r["expected_status"], r["note"]) for r in RULES])
-    sheet("来源定位", ["文件", "规则", "页码", "原文"], [(r["source_name"], r["id"], h["page"], h["text"]) for r in rows for h in r["evidence"]])
-    output = io.BytesIO()
-    wb.save(output)
-    return output.getvalue()
+    """Build the workbook from the same ViewModel consumed by the GUI/API."""
+    service = QueryService(current_version=APP_VERSION)
+    view = service.task_view(task)
+    details = service.details(task)
+    selected_keys = None
+    if mode == "filtered":
+        selected_keys = {item.key for item in service.result_list(task, query).items}
+    defaults = {
+        source.get("id"): money_defaults_for_company(source.get("company", ""))
+        for source in task.get("files", []) if source.get("id")
+    }
+    return export_workbook(
+        task, view, details, mode=mode, query=query, rules=RULES,
+        defaults=defaults, selected_keys=selected_keys, now=now,
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -888,7 +859,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parsed.path in ("/", "/index.html"):
                 return self.respond(200, (ROOT / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if parsed.path in ("/app.js", "/app_ext.js", "/config_status.js", "/style.css", "/catalog.css", "/config.css"):
+            if parsed.path in ("/app.js", "/app_ext.js", "/api_client.js", "/config_status.js", "/style.css", "/catalog.css", "/config.css"):
                 typ = "text/javascript; charset=utf-8" if parsed.path.endswith(".js") else "text/css; charset=utf-8"
                 return self.respond(200, (ROOT / "web" / parsed.path[1:]).read_bytes(), typ)
             if parts == ["api", "rules"]:
@@ -912,6 +883,19 @@ class Handler(BaseHTTPRequestHandler):
                     task.setdefault("terminology_digest", None)
                     task.update(task_metadata(task))
                     return self.respond(200, task)
+                if parts[3] == "view":
+                    service = QueryService(current_version=APP_VERSION)
+                    if len(parts) == 4:
+                        return self.respond(200, service.task_view(task).to_dict())
+                    if len(parts) == 5 and parts[4] == "results":
+                        return self.respond(200, service.result_list(task, query).to_dict())
+                    if len(parts) == 5 and parts[4] == "coverage":
+                        return self.respond(200, [item.to_dict() for item in service.coverage(task)])
+                    if len(parts) == 5 and parts[4] == "reviews":
+                        return self.respond(200, service.reviews(task))
+                    if len(parts) == 6 and parts[4] == "results":
+                        return self.respond(200, service.detail(task, parts[5]).to_dict())
+                    raise FileNotFoundError("视图接口不存在")
                 if parts[3] == "extractions":
                     return self.respond(200, extraction_records(task))
                 if parts[3] == "pending":
@@ -942,7 +926,8 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]
                     if task.get("stage", "reconciliation") == "reconciliation" and query.get("format") == ["json"]:
-                        return self.respond(200, task, "application/json; charset=utf-8", "annual_check.json")
+                        view = QueryService(current_version=APP_VERSION).task_view(task)
+                        return self.respond(200, export_task_view(view), "application/json; charset=utf-8", "annual_check.json")
                     if mode in ("structured", "pending", "filtered") and task.get("stage") == "extraction":
                         output_format = query.get("format", ["xlsx"])[0]
                         if output_format not in ("xlsx", "json"):
@@ -992,7 +977,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请等原任务处理完成后再运行附注核对")
                 files = [
                     {"id": source["id"], "name": source["name"], "stored": source["stored"],
-                     "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256")}
+                     "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256"),
+                     "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]}
                     for source in original["files"]
                 ]
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
@@ -1014,7 +1000,8 @@ class Handler(BaseHTTPRequestHandler):
                 if original["status"] == "processing":
                     raise ValueError("请等原任务处理完成后再重新提取")
                 files = [{"id": source["id"], "name": source["name"], "stored": source["stored"],
-                          "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256")} for source in original["files"]]
+                          "status": "queued", "results": [], "sha256": source.get("sha256") or source.get("diagnostics", {}).get("input", {}).get("sha256"),
+                          "review_decisions": [review.to_dict() for review in ReviewService().legacy_reviews(source)]} for source in original["files"]]
                 terminology = TerminologyStore.load(ROOT / "config" / "terminology.default.json", DATA / "config" / "terminology.json")
                 timestamp = now()
                 task = {"id": uuid.uuid4().hex, "created": timestamp, "updated": timestamp,
@@ -1082,26 +1069,23 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "results" and parts[5] == "review":
                 task = get_task(parts[2])
                 request = json.loads(body)
-                decision = request.get("decision", "")
-                if decision not in ("一致", "不一致", "已解释/待确认", "待人工复核"):
-                    raise ValueError("无效复核结论")
-                if not request.get("reviewer", "").strip() or not request.get("reason", "").strip():
-                    raise ValueError("复核人和原因不能为空")
-                for source in task["files"]:
-                    for result in source.get("results", []):
-                        if source["id"] + ":" + result["id"] == parts[4]:
-                            candidate_id = request.get("candidate_id")
-                            if candidate_id and not any(c["id"] == candidate_id for c in result.get("candidates", [])):
-                                raise ValueError("候选金额不属于当前记录")
-                            if result.get("resolution_status") == "UNRESOLVED" and decision in ("一致", "不一致"):
-                                raise ValueError("请记录复核意见和候选来源。未绑定金额不能直接标为一致或不一致。")
-                            result["review"] = {"decision": decision, "reason": request["reason"].strip(), "reviewer": request["reviewer"].strip(), "time": now()}
-                            if candidate_id:
-                                result["review"]["candidate_id"] = candidate_id
-                            result["status"] = decision
-                            task["updated"] = now()
-                            save_task(task)
-                            return self.respond(200, result)
+                for source in task.get("files", []):
+                    try:
+                        check, _ = ReviewService(timestamp=now()).save(
+                            source,
+                            key=parts[4],
+                            decision=request.get("decision", ""),
+                            reviewer=request.get("reviewer", ""),
+                            reason=request.get("reason", ""),
+                            candidate_id=request.get("candidate_id"),
+                        )
+                    except KeyError:
+                        continue
+                    task["updated"] = now()
+                    save_task(task)
+                    # Existing endpoint keeps its compatibility response.  New
+                    # clients read the same decision through /view.
+                    return self.respond(200, check.to_legacy_dict())
                 raise FileNotFoundError("检查项不存在")
             self.respond(404, {"error": "接口不存在"})
         except (ValueError, FileNotFoundError, KeyError, json.JSONDecodeError) as exc:
@@ -1118,6 +1102,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("port must be between 0 and 65535")
+    try:
+        ensure_tesseract(progress=lambda message: print(message, flush=True))
+    except (ProvisionError, OSError) as exc:
+        print("OCR runtime is unavailable; text PDF workflows remain available: " + str(exc), flush=True)
     DATA.mkdir(parents=True, exist_ok=True)
     server, actual_port, state = create_local_server(args.port)
     if server is None:

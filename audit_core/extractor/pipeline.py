@@ -1,0 +1,72 @@
+"""End-to-end generic extraction isolated from audit and reconciliation."""
+from __future__ import annotations
+
+from collections import Counter
+from audit_core.contracts.document import GenericExtractionResult
+
+from .facts import extract_table_facts
+from .grammar import load_grammar
+from .grid import build_table_grids
+from .reader import coerce_pages, document_pages
+from .sections import build_sections
+
+
+class GenericExtractionPipeline:
+    """Document -> tables -> sections -> amount facts.
+
+    The pipeline intentionally emits no consistent/inconsistent verdicts.
+    All unresolved cells remain explicit pending evidence.
+    """
+
+    version = "generic-extraction-1"
+
+    def __init__(self, terminology=None, grammar_path=None):
+        self.terminology = terminology
+        self.grammar, self.grammar_meta = load_grammar(grammar_path)
+
+    def run(self, path=None, source=None, meta=None, pages=None):
+        source = source or {}
+        meta = meta or {}
+        if pages is None:
+            if path is None:
+                raise ValueError("path or pages is required")
+            pages = document_pages(path)
+        pages = coerce_pages(pages)
+        tables, grid_diagnostics = build_table_grids(pages, self.grammar)
+        document_sha256 = str(
+            source.get("sha256")
+            or (source.get("diagnostics") or {}).get("input", {}).get("sha256")
+            or ""
+        )
+        amount_cells, facts, pending = extract_table_facts(
+            tables, self.terminology, document_sha256,
+            entity=str(meta.get("company") or source.get("company") or ""),
+            industry=str(meta.get("industry") or ""),
+        )
+        sections = build_sections(tables)
+        bound = sum(cell.status == "bound" for cell in amount_cells)
+        total_cells = len(amount_cells)
+        diagnostics = {
+            "pipeline_version": self.version,
+            "grammar": self.grammar_meta,
+            "document_sha256": document_sha256,
+            "page_count": len(pages),
+            "page_methods": dict(Counter(page.method or "unknown" for page in pages)),
+            "grid": grid_diagnostics,
+            "tables": len(tables),
+            "sections": len(sections),
+            "amount_cells": total_cells,
+            "bound_cells": bound,
+            "pending_cells": len(pending),
+            "facts": len(facts),
+            "bound_rate": round(bound / total_cells, 3) if total_cells else 0.0,
+            "statement_coverage": {
+                statement: sum(table.statement_type == statement for table in tables)
+                for statement in sorted({table.statement_type for table in tables})
+            },
+            "boundary": "GENERIC_EXTRACTION_ONLY; no audit conclusion was generated",
+        }
+        return GenericExtractionResult(
+            pages=pages, tables=tables, sections=sections, amount_cells=amount_cells,
+            facts=facts, pending_items=pending, diagnostics=diagnostics,
+        )

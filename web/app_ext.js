@@ -26,84 +26,86 @@ render = function () {
 const baseRenderRows = renderRows;
 renderRows = function () {
   baseRenderRows();
-  const byKey = new Map(sectionResults().map(result => [result.source_id + ':' + result.id, result]));
+  const byKey = new Map(sectionResults().map(result => [result.key, result]));
   document.querySelectorAll('#rows tr').forEach(row => {
     const key = row.querySelector('.row-open')?.dataset.key;
     if (!key) return;
     const result = byKey.get(key);
-    if (!result?.engine) return;
-    if (analysisSection(result) === 'reasonableness') {
-      const [current, prior] = result.evidence;
-      row.cells[1].querySelector('strong').textContent = current?.label || result.description;
-      row.cells[3].innerHTML = `${esc(result.calculated)}<small>本期 ${esc(current?.value ?? result.disclosed)}<br>上期 ${esc(prior?.value ?? '—')}</small>`;
+    if (!result) return;
+    if (result.section === 'reasonableness') {
+      row.cells[1].querySelector('strong').textContent = result.title;
+      row.cells[3].innerHTML = `${esc(result.values?.calculated)}<small>披露值 ${esc(result.values?.disclosed)}</small>`;
     } else {
-      row.cells[3].innerHTML = `${esc(result.calculated)}<small>披露值 ${esc(result.disclosed)}</small>`;
+      row.cells[3].innerHTML = `${esc(result.values?.calculated)}<small>披露值 ${esc(result.values?.disclosed)}</small>`;
     }
-    row.cells[4].textContent = `${result.evidence_count} 条原文行`;
+    row.cells[4].textContent = `${result.evidenceCount} 条原文行`;
   });
 };
 
 const baseDetail = detail;
-detail = function (key) {
-  baseDetail(key);
-  const result = task.files.flatMap(file => file.results || []).find(item => item.source_id + ':' + item.id === key);
-  if (!result || !result.engine) return;
+detail = async function (key) {
+  await baseDetail(key);
+  const result = resultItems().find(item => item.key === key);
+  if (!result) return;
+  const detail = await loadResultDetail(key);
+  const metadata = detail.metadata || {};
   const first = $('detailBody').querySelector('.detail-section');
-  const context = `<label>来源文件</label><span>${esc(result.source_name)}</span><label>报表与期间</label><span>${esc(result.category)} · ${esc(result.scope)}</span><label>币种 / 单位</label><span>${esc(result.currency || '人民币')} · ${esc(result.unit || '百万元')}</span>`;
-  if (analysisSection(result) === 'reasonableness') {
-    const [current, prior] = result.evidence;
-    $('detailTitle').textContent = current?.label || result.description;
-    first.innerHTML = `<h3>合理性分析 ${tag(result.status)}</h3><div class="kv">${context}
-      <label>本期金额</label><span>${esc(current?.period)} · ${esc(current?.value ?? result.disclosed)}</span>
+  const context = `<label>来源文件</label><span>${esc(result.source.name)}</span><label>报表与期间</label><span>${esc(result.category)} · ${esc(result.scopePeriod)}</span><label>币种 / 单位</label><span>${esc(result.currency || '人民币')} · ${esc(result.unit || '百万元')}</span>`;
+  if (result.section === 'reasonableness') {
+    const [current, prior] = detail.evidence;
+    $('detailTitle').textContent = current?.label || result.title;
+    first.innerHTML = `<h3>合理性分析 ${tag(itemStatus(result))}</h3><div class="kv">${context}
+      <label>本期金额</label><span>${esc(current?.period)} · ${esc(current?.value ?? result.values?.disclosed)}</span>
       <label>上期金额</label><span>${esc(prior?.period)} · ${esc(prior?.value ?? '—')}</span>
-      <label>计算公式</label><span>${esc(result.formula)}</span>
-      <label>同比变动率</label><span>${esc(result.calculated)}</span></div>`;
+      <label>计算公式</label><span>${esc(detail.formula)}</span>
+      <label>同比变动率</label><span>${esc(detail.calculated)}</span></div>`;
     const evidenceHint = $('detailBody').querySelectorAll('.detail-section')[1].querySelector('p.muted');
     if (evidenceHint) evidenceHint.textContent = '点击原文件核对两期金额及报表口径。';
   } else {
-    first.innerHTML = `<h3>数字核对 ${tag(result.status)}</h3><div class="kv">${context}<label>检查关系</label><span>${esc(result.description)}</span><label>参与项目</label><span>${esc(result.formula)}</span><label>计算值</label><span>${esc(result.calculated)}</span><label>披露值</label><span>${esc(result.disclosed)}</span><label>差异</label><span>${esc(result.arithmetic_difference)}</span></div>`;
+    first.innerHTML = `<h3>数字核对 ${tag(itemStatus(result))}</h3><div class="kv">${context}<label>检查关系</label><span>${esc(result.description)}</span><label>参与项目</label><span>${esc(detail.formula)}</span><label>计算值</label><span>${esc(detail.calculated)}</span><label>披露值</label><span>${esc(detail.disclosed)}</span><label>差异</label><span>${esc(detail.difference)}</span></div>`;
   }
   $('detailBody').querySelectorAll('.evidence').forEach((box, index) => {
-    const item = result.evidence[index];
+    const item = detail.evidence[index];
     if (item) box.querySelector('small').prepend(document.createTextNode([item.table, item.label, item.period].filter(Boolean).join(' · ') + ' · '));
   });
-  if (result.engine.startsWith('附注') && result.template_note) {
+  if ((result.kind === 'note_reconciliation') && metadata.template_note) {
     const fields = first.querySelector('.kv');
     const label = document.createElement('label');
     const value = document.createElement('span');
-    label.textContent = result.status === '待人工复核' ? '待复核原因' : '核对依据';
-    value.textContent = result.template_note;
+    label.textContent = result.reviewStatus === '待人工复核' ? '待复核原因' : '核对依据';
+    value.textContent = metadata.template_note;
     fields.append(label, value);
   }
-  if (result.resolution_status) {
+  if (metadata.resolution_status) {
     const fields = first.querySelector('.kv');
     const provenance = document.createElement('div');
-    const trace = result.comparison_trace || {};
-    provenance.innerHTML = `<label>解析状态</label><span>${esc(result.resolution_status)}${result.reason_code ? ` · ${esc(result.reason_code)}` : ''}</span><label>核对结论</label><span>${esc(result.reconciliation_status || 'NOT_RUN')}</span><label>请求来源</label><span>${esc(result.requested_source || 'CITED_NOTE')}</span><label>实际来源</label><span>${esc(result.actual_source || '未确定')}</span><label>口径依据</label><span>${esc(result.scope_basis || '未知')}</span>${result.comparison_trace ? `<label>原始值</label><span>${esc(trace.main_raw)} / ${esc(trace.note_raw)}</span><label>单位倍率</label><span>${esc(trace.unit_factor)}</span><label>归一后差额</label><span>${esc(trace.normalized_difference)}</span><label>舍入容差</label><span>${esc(trace.tolerance)}</span><label>列示规则</label><span>${esc(trace.presentation_rule || '未应用')}</span>` : ''}`;
+    const trace = metadata.comparison_trace || {};
+    provenance.innerHTML = `<label>解析状态</label><span>${esc(metadata.resolution_status)}${metadata.reason_code ? ` · ${esc(metadata.reason_code)}` : ''}</span><label>核对结论</label><span>${esc(metadata.reconciliation_status || 'NOT_RUN')}</span><label>请求来源</label><span>${esc(metadata.requested_source || 'CITED_NOTE')}</span><label>实际来源</label><span>${esc(metadata.actual_source || '未确定')}</span><label>口径依据</label><span>${esc(metadata.scope_basis || '未知')}</span>${metadata.comparison_trace ? `<label>原始值</label><span>${esc(trace.main_raw)} / ${esc(trace.note_raw)}</span><label>单位倍率</label><span>${esc(trace.unit_factor)}</span><label>归一后差额</label><span>${esc(trace.normalized_difference)}</span><label>舍入容差</label><span>${esc(trace.tolerance)}</span><label>列示规则</label><span>${esc(trace.presentation_rule || '未应用')}</span>` : ''}`;
     fields.append(...provenance.children);
     const section = document.createElement('div');
     section.className = 'detail-section';
-    const candidates = result.candidates || [];
-    const source = `/api/tasks/${task.id}/source/${result.source_id}`;
-    const headings = (result.note_headings || []).map(hit =>
+    const candidates = detail.candidates || [];
+    const source = `/api/tasks/${task.id}/source/${result.source.id}`;
+    const headings = (metadata.note_headings || []).map(hit =>
       `<a href="${source}#page=${Number(hit.page)}" target="_blank" rel="noopener">第 ${Number(hit.page)} 页 ${esc(hit.title)}（${esc(hit.scope)}）</a>`
     );
     section.innerHTML = `<h3>附注取数证据</h3>
       ${headings.length ? `<p>附注位置　${headings.join('　')}</p>` : ''}
-      ${result.suggested_action ? `<p>${esc(result.suggested_action)}</p>` : ''}
+      ${metadata.suggested_action ? `<p>${esc(metadata.suggested_action)}</p>` : ''}
       ${candidates.length ? candidates.map(c => `<div class="evidence">
         <small>${esc(c.table)} · ${esc(c.scope)} · ${esc(c.period)} · ${esc(c.currency)} ${esc(c.unit)}</small>
         <p><strong>${esc(c.label)}　${esc(c.raw_amount)}</strong>　${esc(c.column_semantics)}</p>
-        <small>${esc([c.match_basis, c.rejection, c.headers.join(' / ')].filter(Boolean).join(' · '))}</small>
+        <small>${esc([c.match_basis, c.rejection, (c.headers || []).join(' / ')].filter(Boolean).join(' · '))}</small>
         <a href="${source}#page=${Number(c.page)}" target="_blank" rel="noopener">打开 PDF 第 ${Number(c.page)} 页 ↗</a>
       </div>`).join('') : '<p class="muted">当前没有可展示的金额候选。</p>'}`;
-    if (result.candidate_decisions?.length) {
+    if (metadata.candidate_decisions?.length) {
       const decisions = document.createElement('details');
-      decisions.innerHTML = `<summary>候选筛选依据（${result.candidate_decisions.length}）</summary>${result.candidate_decisions.map(item => `<p><code>${esc(item.candidate_id)}</code> · ${esc(item.status)} · ${esc(item.reasons.join('、') || '全部约束满足')}</p>`).join('')}</details>`;
+      decisions.innerHTML = `<summary>候选筛选依据（${metadata.candidate_decisions.length}）</summary>${metadata.candidate_decisions.map(item => `<p><code>${esc(item.candidate_id)}</code> · ${esc(item.status)} · ${esc((item.reasons || []).join('、') || '全部约束满足')}</p>`).join('')}</details>`;
       section.append(decisions);
-    }    const form = $('reviewForm');
+    }
+    const form = $('reviewForm');
     form.closest('.detail-section').before(section);
-    if (result.resolution_status === 'UNRESOLVED') {
+    if (metadata.resolution_status === 'UNRESOLVED') {
       [...form.decision.options].filter(o => ['一致', '不一致'].includes(o.value)).forEach(o => o.remove());
       if (candidates.length) {
         const picker = document.createElement('select');
@@ -111,7 +113,7 @@ detail = function (key) {
         picker.setAttribute('aria-label', '复核候选金额');
         picker.add(new Option('记录复核候选（可选）', ''));
         candidates.forEach(c => picker.add(new Option(`第 ${c.page} 页 · ${c.label} · ${c.period || '期间待确认'} · ${c.raw_amount}`, c.id)));
-        picker.value = result.review?.candidate_id || '';
+        picker.value = detail.review?.candidateId || '';
         form.insertBefore(picker, form.reviewer);
       }
     }
@@ -266,7 +268,7 @@ render = function () {
   legacyRender();
 };
 renderRows = function () { if (isExtractionTask()) return renderExtractionRows(); legacyRenderRows(); };
-detail = function (key) { if (isExtractionTask()) return extractionDetail(key); legacyDetail(key); };
+detail = async function (key) { if (isExtractionTask()) return extractionDetail(key); return await legacyDetail(key); };
 const legacyExportHandlers = { exportFull: $('exportFull').onclick, exportFiltered: $('exportFiltered').onclick, exportBatch: $('exportBatch').onclick };
 for (const [id, mode] of [['exportFull', 'structured'], ['exportBatch', 'structured'], ['exportFiltered', 'pending']]) {
   $(id).onclick = event => { if (!isExtractionTask()) return legacyExportHandlers[id]?.call(event.currentTarget, event); event.preventDefault(); const format = id === 'exportBatch' ? 'json' : 'xlsx'; location.href = `/api/tasks/${task.id}/export?mode=${mode}&format=${format}`; };
@@ -291,9 +293,9 @@ render = function () {
 };
 
 const detailWithNumber = detail;
-detail = function (key) {
-  detailWithNumber(key);
-  const records = isExtractionTask() ? extractionRows() : task.files.flatMap(file => file.results || []);
+detail = async function (key) {
+  await detailWithNumber(key);
+  const records = isExtractionTask() ? extractionRows() : resultItems();
   const displayNumber = checkNumbers(records).get(key);
   if (displayNumber) $('detailCategory').textContent = `编号 ${displayNumber} · ${$('detailCategory').textContent}`;
 };

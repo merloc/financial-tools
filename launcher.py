@@ -11,6 +11,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 from local_server import LocalHTTPServer, save_port, saved_port
+from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract
 
 ROOT = Path(__file__).resolve().parent
 REQUIRED = ("fitz", "docx", "openpyxl")
@@ -32,6 +33,18 @@ def ensure_dependencies():
     missing = [module for module in REQUIRED if importlib.util.find_spec(module) is None]
     if missing:
         raise RuntimeError("Packages still missing after installation: " + ", ".join(missing))
+
+
+def ensure_ocr_runtime():
+    """Prepare OCR once, but keep text-only PDF processing available on failure."""
+    try:
+        result = ensure_tesseract(progress=lambda message: print(message, flush=True))
+        if result.get("status") == "ready":
+            print("OCR runtime is ready.", flush=True)
+        return result
+    except (ProvisionError, OSError, urllib.error.URLError) as exc:
+        print("OCR runtime is unavailable; text PDF workflows remain available: " + str(exc), flush=True)
+        return {"status": "unavailable", "error": str(exc)}
 
 
 def existing_workbench(port, expected_version=None):
@@ -70,6 +83,7 @@ def main():
         return
 
     ensure_dependencies()
+    ensure_ocr_runtime()
     from app import DATA, Handler
 
     DATA.mkdir(parents=True, exist_ok=True)

@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import shutil
 import re
+import os
 import subprocess
 import tempfile
-import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from docx.table import Table
 
 from .amounts import amount_tokens
 from .methods import DOCX, OCR_FAILED, OCR_UNAVAILABLE, PDF_OCR, PDF_TEXT, REGION_OCR
+from .tesseract_setup import probe_runtime
 
 
 def _data_amounts(text):
@@ -26,51 +27,32 @@ def _data_amounts(text):
 
 def _pdf_blocks(page):
     data = page.get_text("dict", sort=True)
-    blocks, words = [], []
+    blocks = []
     for block_index, block in enumerate(data.get("blocks", [])):
         if block.get("type") != 0:
             continue
         block_text = []
-        for line_index, line in enumerate(block.get("lines", [])):
-            spans = line.get("spans", [])
-            text = "".join(span.get("text", "") for span in spans)
+        for line in block.get("lines", []):
+            text = "".join(span.get("text", "") for span in line.get("spans", []))
             if text:
                 block_text.append(text)
-            for span_index, span in enumerate(spans):
-                if span.get("text"):
-                    words.append({
-                        "text": span["text"], "bbox": span.get("bbox"),
-                        "block": block_index, "line": line_index, "span": span_index,
-                    })
         if block_text:
             blocks.append({"id": f"b{block_index}", "bbox": block.get("bbox"), "text": "\n".join(block_text)})
+    # Keep word-level coordinates.  Span-level boxes merge several columns
+    # into one wide box and make generic table-column reconstruction ambiguous.
+    words = [
+        {"text": word[4], "bbox": list(word[:4]), "block": word[5], "line": word[6],
+         "span": word[7]}
+        for word in page.get_text("words", sort=True)
+        if str(word[4]).strip()
+    ]
     return blocks, words
 
 
 @lru_cache(maxsize=1)
 def tesseract_runtime():
-    executable = shutil.which("tesseract")
-    if not executable:
-        candidates = []
-        if os.environ.get("ProgramFiles"):
-            candidates.append(Path(os.environ["ProgramFiles"]) / "Tesseract-OCR" / "tesseract.exe")
-        if os.environ.get("LOCALAPPDATA"):
-            candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Tesseract-OCR" / "tesseract.exe")
-        for candidate in candidates:
-            if candidate.is_file():
-                executable = str(candidate)
-                break
-    if not executable:
-        return None, None, set()
-    executable = str(Path(executable).resolve())
-    data_dirs = [os.environ.get("TESSDATA_PREFIX"),
-                 str(Path(os.environ["LOCALAPPDATA"]) / "AnnualCheckWorkbench" / "tessdata") if os.environ.get("LOCALAPPDATA") else None,
-                 str(Path(executable).parent / "tessdata")]
-    data_dir = next((Path(directory) for directory in data_dirs if directory and Path(directory).is_dir()
-                     and any(Path(directory).glob("*.traineddata"))
-                     and (Path(directory) / "configs" / "tsv").is_file()), None)
-    languages = {path.stem for path in data_dir.glob("*.traineddata")} if data_dir else set()
-    return executable, str(data_dir) if data_dir else None, languages
+    """Locate the system or privately provisioned Tesseract runtime."""
+    return probe_runtime()
 
 
 def _ocr_language(hint, languages):
@@ -96,9 +78,13 @@ def _ocr_page(page, language=None, hint="", clip=None):
         return None, 0.0, "ocr-unavailable", []
     pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False, clip=clip)
     try:
+        timeout = max(30, float(os.environ.get("ANNUAL_CHECK_OCR_TIMEOUT_SECONDS", "180")))
+    except ValueError:
+        timeout = 180
+    try:
         process = subprocess.run(
             [executable, "stdin", "stdout", "--tessdata-dir", data_dir, "-l", language, "tsv"],
-            input=pixmap.tobytes("png"), capture_output=True, timeout=90,
+            input=pixmap.tobytes("png"), capture_output=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None, 0.0, OCR_FAILED, []

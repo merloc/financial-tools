@@ -12,7 +12,7 @@ window.fetch=async(...args)=>{
       if(download)download.href=`/api/tasks/${task.id}/diagnostics`;
       const warnings=[...(task.warnings||[])];
       for(const file of task.files||[]){
-        if(file.status==='done'&&!(file.results||[]).length&&file.analysis_warning)warnings.push(`${file.name}：${file.analysis_warning}`);
+        if(file.status==='done'&&!(file.catalog||[]).length&&file.analysisWarning)warnings.push(`${file.name}：${file.analysisWarning}`);
       }
       banner.hidden=warnings.length===0;
       banner.textContent=warnings.join('；');

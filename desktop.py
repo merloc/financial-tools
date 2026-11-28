@@ -9,6 +9,7 @@ import webbrowser
 
 from app import APP_VERSION, DATA, Handler
 from launcher import existing_workbench
+from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract
 from local_server import LocalHTTPServer, save_port, saved_port
 
 
@@ -24,6 +25,7 @@ class DesktopApp:
         self.url = None
         self.preferred_port = preferred_port
         self.open_on_start = open_browser
+        self.ocr_warning = ""
 
         frame = ttk.Frame(self.root, padding=24)
         frame.pack(fill="both", expand=True)
@@ -42,23 +44,45 @@ class DesktopApp:
         if running_port and existing_workbench(running_port, APP_VERSION):
             self.url = f"http://127.0.0.1:{running_port}"
             self.status.set("已连接运行中的服务：" + self.url)
+            self.finish_startup()
         elif self.preferred_port and existing_workbench(self.preferred_port, APP_VERSION):
             self.url = f"http://127.0.0.1:{self.preferred_port}"
             self.status.set("已连接运行中的服务：" + self.url)
+            self.finish_startup()
         else:
+            self.status.set("正在检查本地 OCR 组件...")
+            threading.Thread(target=self.prepare_runtime, daemon=True).start()
+
+    def update_status(self, message):
+        self.root.after(0, self.status.set, message)
+
+    def prepare_runtime(self):
+        self.ocr_warning = ""
+        try:
+            result = ensure_tesseract(progress=self.update_status)
+            if result.get("status") != "ready":
+                self.ocr_warning = "OCR组件不可用"
+        except (ProvisionError, OSError) as exc:
+            self.ocr_warning = "OCR组件不可用：" + str(exc)
+        self.root.after(0, self.start_server)
+
+    def start_server(self):
+        try:
+            DATA.mkdir(parents=True, exist_ok=True)
             try:
-                DATA.mkdir(parents=True, exist_ok=True)
-                try:
-                    self.server = LocalHTTPServer(("127.0.0.1", self.preferred_port), Handler)
-                except OSError:
-                    self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
-                self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-                save_port(APP_VERSION, self.server.server_address[1])
-                threading.Thread(target=self.server.serve_forever, daemon=True).start()
-                self.status.set("服务已启动：" + self.url)
-            except OSError as exc:
-                self.status.set("启动失败：" + str(exc))
-                return
+                self.server = LocalHTTPServer(("127.0.0.1", self.preferred_port), Handler)
+            except OSError:
+                self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
+            self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+            save_port(APP_VERSION, self.server.server_address[1])
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            suffix = f"（{self.ocr_warning}）" if self.ocr_warning else ""
+            self.status.set("服务已启动：" + self.url + suffix)
+            self.finish_startup()
+        except OSError as exc:
+            self.status.set("启动失败：" + str(exc))
+
+    def finish_startup(self):
         self.open_button.configure(state="normal")
         if self.open_on_start:
             self.open_page()

@@ -1,0 +1,234 @@
+"""Filtering, numbering and ViewModel generation from result envelopes."""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable
+
+from audit_core.contracts.results import ReviewDecision, UnifiedResultEnvelope
+from migration.legacy_result_adapter import LegacyResultAdapter
+from presentation.view_models import (
+    CoverageView,
+    DetailView,
+    ResultItemView,
+    ResultListView,
+    SourceView,
+    TaskView,
+)
+
+
+def _query_value(query: dict[str, Any], key: str, default: str = "") -> str:
+    values = query.get(key, default)
+    if isinstance(values, (list, tuple)):
+        return str(values[0]) if values else default
+    return str(values or default)
+
+
+def _safe_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+class QueryService:
+    """Build stable task/list/detail views without reading producer results."""
+
+    def __init__(self, *, current_version: str = "") -> None:
+        self.current_version = current_version
+        self.adapter = LegacyResultAdapter()
+
+    def envelope_for_source(self, source: dict[str, Any]) -> UnifiedResultEnvelope:
+        payload = source.get("result_envelope")
+        if payload:
+            envelope = UnifiedResultEnvelope.from_dict(payload)
+            # Explicit decisions are canonical even if an older envelope copy is
+            # still present in a partially migrated task file.
+            decisions = []
+            for item in source.get("review_decisions") or []:
+                if isinstance(item, dict):
+                    decisions.append(ReviewDecision.from_dict(item))
+            for decision in decisions:
+                try:
+                    envelope.with_review(decision)
+                except KeyError:
+                    continue
+            return envelope
+        return self.adapter.adapt(
+            source=source,
+            previous_reviews=[ReviewDecision.from_dict(item)
+                              for item in source.get("review_decisions") or []
+                              if isinstance(item, dict)],
+        )
+
+    def envelopes_for_task(self, task: dict[str, Any]) -> list[UnifiedResultEnvelope]:
+        return [self.envelope_for_source(source) for source in task.get("files", [])]
+
+    def _numbered_items(self, task: dict[str, Any]) -> tuple[list[ResultItemView], dict[str, int]]:
+        items: list[ResultItemView] = []
+        numbers: dict[str, int] = {}
+        for envelope in self.envelopes_for_task(task):
+            for check in envelope.checks:
+                number = len(items) + 1
+                item = ResultItemView.from_check(check, number)
+                items.append(item)
+                numbers[check.key] = number
+        return items, numbers
+
+    @staticmethod
+    def _matches(item: ResultItemView, query: dict[str, Any]) -> bool:
+        section = _query_value(query, "section")
+        if section and item.section != section:
+            return False
+        status = _query_value(query, "status")
+        if status and status not in {item.conclusion, item.reviewStatus, item.effective_conclusion}:
+            return False
+        review_status = _query_value(query, "review_status")
+        if review_status and item.reviewStatus != review_status:
+            return False
+        for query_key, attr in (("category", "category"), ("severity", "severity"),
+                                ("source_id", "source")):
+            selected = _query_value(query, query_key)
+            if selected:
+                actual = item.source.get("id", "") if attr == "source" else getattr(item, attr)
+                if str(actual) != selected:
+                    return False
+        scope = _query_value(query, "scope")
+        if scope and item.scopePeriod != scope:
+            return False
+        search = _query_value(query, "q").strip().lower()
+        if search:
+            haystack = " ".join(str(value or "") for value in (
+                item.key, item.title, item.description, item.scopePeriod, item.period,
+                item.category, item.source.get("name"), item.conclusion, item.reviewStatus,
+                item.values.get("calculated"), item.values.get("disclosed"), item.values.get("difference"),
+            )).lower()
+            if search not in haystack:
+                return False
+        return True
+
+    @staticmethod
+    def _sort(items: list[ResultItemView], sort: str, order: str) -> list[ResultItemView]:
+        if not sort:
+            return items
+        accessors = {
+            "number": lambda item: item.number,
+            "key": lambda item: item.key,
+            "source": lambda item: (item.source.get("name") or "", item.number),
+            "category": lambda item: (item.category, item.number),
+            "scopePeriod": lambda item: (item.scopePeriod, item.number),
+            "title": lambda item: (item.title, item.number),
+            "conclusion": lambda item: (item.conclusion, item.number),
+            "reviewStatus": lambda item: (item.reviewStatus, item.number),
+            "severity": lambda item: (item.severity, item.number),
+            "confidence": lambda item: (item.confidence, item.number),
+        }
+        accessor = accessors.get(sort)
+        if not accessor:
+            return items
+        return sorted(items, key=accessor, reverse=(order or "asc").lower() == "desc")
+
+    def task_view(self, task: dict[str, Any]) -> TaskView:
+        items, numbers = self._numbered_items(task)
+        sources: list[SourceView] = []
+        coverage: list[CoverageView] = []
+        for envelope in self.envelopes_for_task(task):
+            source = envelope.source
+            sources.append(SourceView(
+                id=envelope.source_id,
+                name=str(source.get("name") or ""),
+                status=str(source.get("status") or ""),
+                company=str(source.get("company") or ""),
+                year=str(source.get("year") or ""),
+                pages=_safe_int(source.get("pages")),
+                error=str(source.get("error") or ""),
+                sha256=str(source.get("sha256") or ""),
+                analysisWarning=str(source.get("analysis_warning") or ""),
+                catalog=list(envelope.catalog),
+                coverage=dict(envelope.coverage),
+                diagnostics=dict(envelope.diagnostics),
+            ))
+            coverage.append(CoverageView.from_envelope(envelope))
+        by_section: dict[str, int] = {}
+        by_review: dict[str, int] = {}
+        for item in items:
+            by_section[item.section] = by_section.get(item.section, 0) + 1
+            by_review[item.reviewStatus] = by_review.get(item.reviewStatus, 0) + 1
+        summary = {
+            "sourceCount": len(sources),
+            "resultCount": len(items),
+            "bySection": by_section,
+            "byReviewStatus": by_review,
+            "pendingReview": by_review.get("待复核", 0) + by_review.get("待人工复核", 0),
+        }
+        return TaskView(
+            taskId=str(task.get("id") or ""),
+            status=str(task.get("status") or ""),
+            stage=str(task.get("stage") or "reconciliation"),
+            created=str(task.get("created") or ""),
+            updated=str(task.get("updated") or ""),
+            generatedVersion=str(task.get("generated_version") or "未知"),
+            currentVersion=str(task.get("current_version") or self.current_version or "未知"),
+            historical=bool(task.get("historical")),
+            parentTaskId=task.get("parent_task_id"),
+            closed=bool(task.get("closed")),
+            warnings=list(task.get("warnings") or []),
+            sources=sources,
+            results=items,
+            coverage=coverage,
+            summary=summary,
+        )
+
+    def result_list(self, task: dict[str, Any], query: dict[str, Any] | None = None) -> ResultListView:
+        query = query or {}
+        all_items, numbers = self._numbered_items(task)
+        section = _query_value(query, "section", "all")
+        items = [item for item in all_items if self._matches(item, query)]
+        items = self._sort(items, _query_value(query, "sort"), _query_value(query, "order", "asc"))
+        page = max(1, _safe_int(_query_value(query, "page", "1")) or 1)
+        page_size = _safe_int(_query_value(query, "page_size"))
+        if page_size is not None and page_size <= 0:
+            page_size = None
+        filtered_count = len(items)
+        if page_size:
+            start = (page - 1) * page_size
+            items = items[start:start + page_size]
+        return ResultListView(
+            taskId=str(task.get("id") or ""),
+            section=section,
+            total=len(all_items),
+            filtered=filtered_count,
+            number=numbers,
+            items=items,
+            page=page,
+            pageSize=page_size,
+        )
+
+    def details(self, task: dict[str, Any]) -> list[DetailView]:
+        details: list[DetailView] = []
+        for envelope in self.envelopes_for_task(task):
+            for check in envelope.checks:
+                details.append(DetailView.from_check(check, len(details) + 1))
+        return details
+
+    def detail(self, task: dict[str, Any], key: str) -> DetailView:
+        for envelope in self.envelopes_for_task(task):
+            try:
+                check = envelope.check(key)
+            except KeyError:
+                continue
+            all_items, numbers = self._numbered_items(task)
+            number = numbers.get(check.key)
+            if number is None:
+                number = len(all_items) + 1
+            return DetailView.from_check(check, number)
+        raise KeyError(key)
+
+    def coverage(self, task: dict[str, Any]) -> list[CoverageView]:
+        return [CoverageView.from_envelope(envelope) for envelope in self.envelopes_for_task(task)]
+
+    def reviews(self, task: dict[str, Any]) -> list[dict[str, Any]]:
+        decisions = []
+        for envelope in self.envelopes_for_task(task):
+            for review in envelope.reviews:
+                decisions.append(review.to_dict())
+        return decisions

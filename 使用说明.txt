@@ -1,0 +1,16 @@
+年报勾稽工作台
+
+启动：
+1. 解压全部文件到同一个普通文件夹。
+2. 双击 AnnualReportCheck.exe。
+3. 浏览器会自动打开本地页面；桌面控制窗口保持开启即可使用。
+
+OCR：
+普通文字版 PDF 和 DOCX 不需要 OCR。客户程序已随包携带固定版本的
+Tesseract 及简体中文、繁体中文、英文语言模型，首次启动会在
+%LOCALAPPDATA%\AnnualCheckWorkbench 下自动准备，无需管理员权限，
+也不需要手工安装 Tesseract。
+
+数据处理与隐私：
+文件只在本机处理，服务仅监听 127.0.0.1。任务数据和 OCR 运行时保存在
+%LOCALAPPDATA%\AnnualCheckWorkbench 中；删除该目录会清空本地任务。

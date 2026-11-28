@@ -1,20 +1,33 @@
 # 代码功能分区与主要调用关系总览
 
-- 梳理日期：2026-11-27
-- 当前版本：1.0.18
+- 梳理日期：2026-11-28
+- 当前版本：1.0.18（阶段 2A 已完成）
 - 范围：当前“勾稽关系”工作区的生产代码。测试、年报样本、样板、产出数据和构建产物不计入功能主体。
 - 参考文档：F:\codex cli\openarm-next-overview\overview.md
 - 通用提取专项方案：通用年报高质量提取方案.md
 
+## 0. 阶段 2A 实施结果（已完成）
+
+- 统一契约：`audit_core/contracts/results.py` 已定义 `CheckResult`、`ReviewDecision`、`UnifiedResultEnvelope`、`ProcessingContext` 和 `ResultProducer`。
+- 迁移入口：旧发行人分析结果先交给 `migration/legacy_result_adapter.py`，再统一生成 envelope；适配器不按公司名分支。
+- 查询与视图：`application/query_service.py` 从 envelope 完成筛选、稳定编号、详情和覆盖状态，生成 `presentation/view_models.py` 的 Task/Result/Detail/Coverage ViewModel。
+- 复核：`application/review_service.py` 独立保存 `ReviewDecision`，原始 `conclusion`、金额和证据不被覆盖，重新处理时通过稳定结果 key 恢复。
+- 最终消费者：GUI 只读取 `/api/tasks/{id}/view` 和 ViewModel；Excel/JSON 由同一 ViewModel 生成。
+- 兼容投影：`source["catalog"]`、`source["results"]`、`source["reconciliation_result"]` 仅由统一 envelope 派生，供旧接口和迁移比较使用，不再作为新业务输入。
+- 已完成验收：全量自动测试通过；中国人寿 2024/2025 真实样本经旧分析器→适配器→ViewModel→Excel 后，结果数量、顺序、规则 ID、结论、金额和证据数一致，两年工作簿均保持 14 张工作表。
+- 后续边界：DataOrganizer 接管生产 producer、前端彻底拆分和删除兼容投影仍属于阶段 2B/阶段 3。
+
 ## 1. 总体结论
 
-当前工具由五条能力链组成：
+当前工具在阶段 2A 后按稳定层次组织：
 
-1. 文档提取流水线；
-2. 发行人专用主表分析器；
-3. 附注组织与核对分析器；
-4. 通用关系与合理性分析；
-5. 任务编排、导出、历史对照和前端展示。
+1. 文档层与提取层：读取文件、恢复表格、生成 `AmountFact`；
+2. 组织与核对层：主表规则、附注匹配、数字核对和合理性分析；
+3. 复核层：独立 `ReviewDecision`；
+4. 展示与导出层：`UnifiedResultEnvelope -> ViewModel -> GUI/API/Excel`；
+5. 启动与传输层：任务、HTTP、端口、静态文件和桌面入口。
+
+旧发行人分析器仍是当前生产 producer，但只能通过迁移适配器输出统一 envelope；它们不再各自定义最终展示和导出形状。
 
 按目标职责，仍应稳定为四个业务分区：
 
@@ -42,12 +55,19 @@
 - 新旧任务结果对照、附注结构下载和历史任务清理；
 - 图像表格区域识别及其他第二版审核能力的接入。
 
-当前仍存在的主要职责重合点：
+阶段 2A 已解除的主要职责重合：
+
+- GUI/API/Excel 不再直接读取旧 `results` 作为业务输入；
+- 复核不再直接改写原始结论，改为独立 `ReviewDecision`；
+- `app.export()` 不再自行遍历旧结果字典，而是委托 ViewModel 和 `presentation/excel_export.py`；
+- 旧结果只保留为由 envelope 生成的兼容投影。
+
+仍需在后续阶段处理：
 
 - `ExtractionPipeline.run()` 在提取末尾仍调用 `evaluate_relations()`；
 - `analysis_engine.py` 和 `report_adapters.py` 仍同时完成页面发现、行读取和勾稽计算；
 - `note_reconciliation.py` 仍同时完成附注定位、表格恢复、候选判断和金额比较；
-- `app.py` 仍同时承担任务编排、业务分析和导出装配；
+- `app.py` 仍同时承担较多任务编排与兼容装配；
 - `web/app_ext.js` 仍通过覆盖 `app.js` 的渲染函数扩展任务阶段视图。
 
 普通上传入口已在 `1.0.17` 中改为默认创建 `reconciliation` 任务；`1.0.18` 保留该行为，并将显式领域对象接入落盘结果。底层提取、组织、核对和合理性分析仍未拆成完全独立服务。
@@ -63,8 +83,7 @@
                  -> app.process()
                       -> app.extract()
                            -> extract_document()
-                      -> app.metadata()
-                           -> report_profiles.detect_company()
+                      -> app.metadata() -> report_profiles.detect_company()
                       -> 数据获取任务：ExtractionPipeline.run()
                            -> amount facts / navigation / candidates / relations
                            -> attach_reconciliation_result(acquisition=True)
@@ -76,21 +95,27 @@
                            -> note_reconciliation.analyze()
                                 -> note_regions / NoteNode / Table
                                 -> candidate decisions / note comparisons
-                           -> 复核记录回填
-                           -> attach_reconciliation_result()
+                           -> LegacyResultAdapter -> UnifiedResultEnvelope
+                           -> 兼容投影 catalog/results/reconciliation_result
                       -> save_task()
-            -> GET /api/tasks/{id}
-                 -> web/app.js -> web/app_ext.js -> render()
+            -> GET /api/tasks/{id}/view
+                 -> QueryService -> Task/Result/Detail ViewModel
+                 -> web/api_client.js -> web/app.js -> web/app_ext.js
+            -> GET /api/tasks/{id}/export
+                 -> QueryService -> ViewModel -> presentation/excel_export.py
 ~~~
 
 普通上传默认进入审核任务分支。仅数据获取需要显式参数 `mode=extraction`、`mode=data` 或 `mode=data-only`。
 
 直接运行 `python app.py` 时，如果请求端口已有同版本工作台，会复用该服务并输出地址；如果端口被旧版本或其他程序占用，会自动回退到空闲端口，不再因 `WinError 10048` 直接退出。`VERSION` 使用无 BOM UTF-8 读取，避免健康检查和启动器版本判断出现隐藏字符。
 
-每个来源任务现在保存两类兼容输出：
+每个来源任务现在保存：
 
-- `results`：现有网页、筛选、复核和 Excel 导出直接消费的结果字典列表；
-- `reconciliation_result`：显式 `ReconciliationResult.to_dict()`，包含来源哈希、事实、候选决策、附注节点、表格、质量信息和统一状态。
+- `result_envelope`：统一结果，含 source/catalog/facts/checks/coverage/diagnostics/reviews/metadata；
+- `review_decisions`：独立复核决定；
+- `catalog`、`results`、`reconciliation_result`：仅用于旧接口兼容和迁移比较，均由 envelope 派生。
+
+GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 
 ## 3. 四分区功能图
 
@@ -155,7 +180,18 @@
 | audit_core/semantics/terminology.py | TerminologyStore | load, validate, aliases_for, match | 共享语义 | 术语加载、校验和科目匹配 |
 | report_profiles.py | ReportProfile | 无 | 共享配置 | 发行人别名、适配器、附注配置、币种和单位 |
 | audit_core/presentation_rules.py | PresentationRule | applicable | 数字核对 | 列示方向和角色转换规则 |
-| app.py | Handler | do_GET, do_POST | 应用服务 | HTTP 路由、上传、导出、复核和历史管理 |
+| audit_core/contracts/results.py | ReviewDecision | result_key, decision, reason, reviewer, time, candidate_id, before, after, stale | 复核层 | 不覆盖原始结论的独立复核决定 |
+| audit_core/contracts/results.py | CheckResult | key, kind, source, category, scope, formula, calculated, disclosed, difference, conclusion, evidence, coverage, review | 组织/核对层 | 数字核对、合理性、附注核对和覆盖状态的统一检查项 |
+| audit_core/contracts/results.py | UnifiedResultEnvelope | schema_version, source, catalog, facts, checks, coverage, diagnostics, reviews, metadata | 生产接口 | 生产者唯一公共输出 |
+| audit_core/contracts/results.py | ResultProducer / ProcessingContext | produce(context) | 生产接口 | 旧 producer 与未来 DataOrganizer 的同一入口 |
+| audit_core/contracts/results.py | RESULT_SCHEMA_VERSION | 版本号 | 生产接口 | envelope schema 冻结 |
+| migration/legacy_result_adapter.py | LegacyResultAdapter / LegacyIssuerResultProducer | adapt, produce | 迁移层 | 旧 catalog/results/reconciliation_result 转为 envelope |
+| application/query_service.py | QueryService | task_view, result_list, detail, coverage, reviews | 应用服务 | 筛选、稳定编号和 ViewModel 生成 |
+| application/review_service.py | ReviewService | save, apply, apply_many, legacy_reviews | 复核层 | ReviewDecision 校验、保存和恢复 |
+| presentation/view_models.py | TaskView, SourceView, ResultListView, ResultItemView, DetailView, CoverageView, ReviewView | to_dict | 展示层 | GUI/API/Excel 的唯一 DTO |
+| presentation/excel_export.py | export_workbook | ViewModel 转 XLSX | 展示层 | 14 张工作表导出 |
+| presentation/json_export.py | export_task_view | TaskView 转 JSON | 展示层 | 稳定 JSON 导出 |
+| app.py | Handler | do_GET, do_POST | 应用服务 | HTTP 路由、上传、导出、复核和历史管理，结果消费者经 QueryService |
 | local_server.py | LocalHTTPServer | server_bind | 应用服务 | 本机 HTTP 服务 |
 | desktop.py | DesktopApp | start, open_page, close | 应用服务 | 桌面启动和服务生命周期 |
 
@@ -171,6 +207,25 @@
 - `COMPLETED`：审核完成且无差异或人工复核项；
 - `COMPLETED_WITH_DIFFERENCES`：审核完成且存在不一致项；
 - `COMPLETED_WITH_REVIEW`：审核完成但存在待人工复核项。
+
+### 4.4 统一结果 envelope
+
+阶段 2A 后，公共输出不再以 `list[dict]` 为契约：
+
+~~~text
+UnifiedResultEnvelope
+  schema_version
+  source {id, name, company, year, status, sha256, ...}
+  catalog
+  facts
+  checks[]  // kind: numeric_reconciliation / reasonableness / note_reconciliation / coverage
+  coverage
+  diagnostics
+  reviews[] // ReviewDecision
+  metadata
+~~~
+
+旧 `results` 仅是 `envelope.checks` 的迁移投影，不能反向作为业务输入。
 
 ## 5. 提取器
 
@@ -201,6 +256,7 @@
 | audit_core/extraction/document.py | image_table_regions | 识别未被文字充分覆盖的大图像表格区域 | extract_pdf |
 | audit_core/extraction/document.py | extract_docx | 把 Word 段落和表格行转换为统一页面节点 | extract_document |
 | audit_core/extraction/document.py | _ocr_page | 调用本机 Tesseract 并返回文本、置信度和坐标 | extract_pdf, recover_regions, navigation |
+| audit_core/extraction/tesseract_setup.py | ensure_tesseract | 复用本机 Tesseract，或在 Windows 首次启动时自动准备随包/已校验的私有运行时 | launcher, desktop, app, document |
 | audit_core/extraction/document.py | recover_regions | 对候选区域做有限预算 OCR | ExtractionPipeline.run |
 | audit_core/extraction/navigation.py | navigate | 目录定位、页差推导、目标页范围和目标 OCR | ExtractionPipeline.run |
 | audit_core/extraction/navigation.py | parse_toc_page | 文字层标题与 OCR 页码按视觉行配对 | navigate 内部 |
@@ -238,6 +294,39 @@ ExtractionPipeline.run(path, source, meta, pages)
 - `run()` 返回的 `facts` 已是显式 `AmountFact` 对象；`app.process()` 落盘前转换为字典。
 - `ExtractionPipeline.run()` 仍调用 `evaluate_relations()`，因此提取模式虽然不输出审核结论，但通用关系计算仍在提取管道内执行。
 - `analysis_engine.py` 和 `report_adapters.py` 仍内含页面发现和旧主表行读取逻辑，尚未全部改造成只消费 `AmountFact`。
+
+### 5.5 通用表格提取隔离层
+
+2026-11-28 已新增一套与旧兼容链并行的通用提取器：
+
+| 文件 | 作用 |
+| --- | --- |
+| `audit_core/contracts/document.py` | `DocumentPage`、`TableGrid`、`StatementSection`、`AmountCell`、`PendingAmount`、`GenericExtractionResult` |
+| `audit_core/extractor/reader.py` | 文件读取与页面契约转换 |
+| `audit_core/extractor/grid.py` | 坐标行聚类、金额列聚类、DOCX 单元格表格恢复、续表链接 |
+| `audit_core/extractor/headers.py` | 表题分类、期间/口径/币种/单位/权益分项绑定 |
+| `audit_core/extractor/facts.py` | `AmountFact` 与带稳定原因码的 `PendingAmount` 输出 |
+| `audit_core/extractor/sections.py` | 报表分区聚合 |
+| `audit_core/extractor/pipeline.py` | 仅执行读取、表格恢复、事实生成和覆盖诊断 |
+| `config/generic_table_grammar.json` | 跨发行人表格语法、表头模式、行标记和阈值 |
+
+调用关系：
+
+~~~text
+GenericExtractionPipeline.run(pages=pages)
+  -> build_table_grids()
+  -> extract_table_facts()
+  -> build_sections()
+  -> GenericExtractionResult(tables/sections/amount_cells/facts/pending_items)
+~~~
+
+边界约束：
+
+- `audit_core/extractor` 不导入 `ExtractionPipeline`、`evaluate_relations`、`note_reconciliation`、旧 `reconciliation` 引擎或发行人适配器；
+- `audit_core` 与 `audit_core.extraction` 的公开入口改为惰性加载，避免导入隔离提取器时连带加载审核引擎；
+- 新模块不输出一致/不一致结论；
+- 表头或坐标证据不足时只生成 `PendingAmount`，不按金额顺序猜测期间；
+- `app.process()` 将结果增量写入 `generic_tables`、`generic_statement_sections`、`generic_amount_facts`、`generic_pending_items`，旧 `results` 和审核链保持不变。
 
 ## 6. 数据组织器
 
@@ -430,13 +519,18 @@ ExtractionPipeline.run(...)
 | app.py | upload_task_stage | 默认审核模式与显式数据获取模式判定 |
 | app.py | existing_workbench | 检测端口上是否为指定版本的现有工作台 |
 | app.py | create_local_server | 启动服务；同版本复用，端口冲突时回退到空闲端口 |
-| app.py | process | 任务主流程、提取或审核分支、复核回填、统一结果构造 |
+| app.py | process | 任务主流程、提取或审核分支、调用 legacy producer |
 | app.py | task_metadata | 结果生成版本、历史任务、来源任务信息 |
 | app.py | delete_tasks | 仅删除已完成任务 JSON，不删除上传原文件 |
 | app.py | domain_objects | 从任务字典恢复 AmountFact/CandidateDecision/NoteNode/Table |
-| app.py | attach_reconciliation_result | 构造并写回统一审核结果 |
+| app.py | attach_reconciliation_result | 调用 LegacyIssuerResultProducer，并写出 envelope 与迁移兼容投影 |
 | app.py | Handler.do_POST | 上传、重新提取、重新核对、复核、关闭、重开和清理 |
-| app.py | Handler.do_GET | 任务读取、结果读取、附注结构、任务对照、导出和原文下载 |
+| app.py | Handler.do_GET | 任务读取、`/view` ViewModel、附注结构、任务对照、ViewModel 导出和原文下载 |
+| application/query_service.py | QueryService | envelope -> TaskView/ResultListView/DetailView/CoverageView |
+| application/review_service.py | ReviewService | 独立复核决定保存、候选校验、稳定 key 恢复和 stale 标记 |
+| migration/legacy_result_adapter.py | LegacyIssuerResultProducer | 旧分析输出 -> UnifiedResultEnvelope，不改变计算逻辑 |
+| presentation/excel_export.py | export_workbook | 从 TaskView/DetailView 生成工作簿 |
+| presentation/json_export.py | export_task_view | 从 TaskView 生成稳定 JSON |
 | launcher.py | ensure_dependencies, existing_workbench, main | 依赖安装、查找现有服务和启动 |
 | desktop.py | DesktopApp | 桌面外壳、服务进程、打开浏览器 |
 | local_server.py | LocalHTTPServer | 本地 HTTP 服务器和端口持久化 |
@@ -449,7 +543,12 @@ ExtractionPipeline.run(...)
 | GET | `/api/rules` | 范表检查规则 |
 | GET | `/api/terminology` | 当前术语配置元数据 |
 | GET | `/api/tasks` | 任务列表、历史/复核/版本元数据 |
-| GET | `/api/tasks/{id}` | 完整任务结果 |
+| GET | `/api/tasks/{id}` | 旧接口兼容；返回 envelope 派生的迁移投影 |
+| GET | `/api/tasks/{id}/view` | 稳定 TaskView，GUI 的主数据入口 |
+| GET | `/api/tasks/{id}/view/results` | ResultListView，支持 section/status/category/source/q/排序/分页 |
+| GET | `/api/tasks/{id}/view/results/{key}` | DetailView |
+| GET | `/api/tasks/{id}/view/coverage` | CoverageView 列表 |
+| GET | `/api/tasks/{id}/view/reviews` | 独立 ReviewDecision 列表 |
 | GET | `/api/tasks/{id}/extractions` | 结构化提取记录 |
 | GET | `/api/tasks/{id}/pending` | 待确认提取记录 |
 | GET | `/api/tasks/{id}/diagnostics` | 无原文的诊断日志 |
@@ -489,23 +588,30 @@ ExtractionPipeline.run(...)
 | 文件 | 作用 |
 | --- | --- |
 | web/index.html | 页面骨架、附注结构/新旧对照/清理入口 |
-| web/app.js | 任务列表、审核视图、结果编号、筛选、详情和人工复核 |
+| web/api_client.js | HTTP 请求封装 |
+| web/app.js | 任务列表、`/view` TaskView 加载、结果编号、筛选、详情和 ReviewDecision 提交 |
 | web/app_ext.js | 阶段视图、提取视图、历史版本信息、附注结构链接、任务清理、覆盖式扩展 |
 | web/config_status.js | 术语配置状态提示 |
-| app.py extraction_export | 提取记录、候选区域、导航和关系 JSON/XLSX |
-| app.py export | 审核结果、附注诊断、候选金额、合理性和来源定位 XLSX |
+| presentation/excel_export.py | 审核结果、附注诊断、候选金额、合理性和来源定位 XLSX |
+| presentation/json_export.py | 稳定 TaskView JSON |
+| app.py extraction_export | 第一阶段提取记录、候选区域、导航和关系 JSON/XLSX |
+| app.py export | 委托 QueryService + presentation/excel_export.py |
 
 前端当前调用关系：
 
 ~~~text
 web/index.html
   -> web/config_status.js
+  -> web/api_client.js
   -> web/app.js
   -> web/app_ext.js
 
 app.js openTask()
-  -> GET /api/tasks/{id}
-  -> render()
+  -> GET /api/tasks/{id}（仅任务元数据兼容）
+  -> GET /api/tasks/{id}/view（结果与目录 ViewModel）
+  -> render() / renderRows()
+  -> GET /api/tasks/{id}/view/results/{key}（详情）
+  -> POST /api/tasks/{id}/results/{key}/review（写 ReviewDecision）
 
 app_ext.js render override
   -> task.stage == extraction ? renderExtraction() : legacyRender()
@@ -516,7 +622,14 @@ app_ext.js render override
 
 | 文件 | 主要依赖 | 被谁调用 |
 | --- | --- | --- |
-| app.py | analysis_engine, report_adapters, note_reconciliation, report_profiles, audit_core.facts, audit_core.reconciliation, audit_core.task_diff, audit_core.extraction | launcher, desktop, 浏览器 API |
+| app.py | analysis_engine, report_adapters, note_reconciliation, report_profiles, audit_core.facts, audit_core.reconciliation, audit_core.task_diff, audit_core.extraction, application, migration, presentation | launcher, desktop, 浏览器 API |
+| audit_core/contracts/results.py | 无 | migration, application, presentation, app |
+| migration/legacy_result_adapter.py | audit_core.contracts.results | app, application |
+| application/query_service.py | contracts.results, migration, presentation.view_models | app `/view`, app export |
+| application/review_service.py | contracts.results, migration | app review API |
+| presentation/view_models.py | contracts.results | query_service, excel_export, json_export |
+| presentation/excel_export.py | view_models, openpyxl | app.export |
+| presentation/json_export.py | view_models, api_serializer | app JSON export |
 | analysis_engine.py | report_adapters.PROFILES, report_adapters.movement_checks, audit_core.extraction.amounts | app, note_reconciliation |
 | report_adapters.py | report_profiles, config/report_adapter_rules.json | app, analysis_engine, note_reconciliation |
 | note_reconciliation.py | analysis_engine, report_adapters, note_resolution, reference_binding, presentation_rules, candidate_search, regions, note_tree, tables, facts | app |
@@ -526,7 +639,8 @@ app_ext.js render override
 | audit_core/task_diff.py | 无 | app comparison API |
 | audit_core/extraction/pipeline.py | document, navigation, layout, quality, tables, structure, semantics, relations, models, facts | app, generic 审核路径, 测试 |
 | audit_core/extraction/navigation.py | document, amounts, structure | pipeline |
-| audit_core/extraction/document.py | amounts, methods | app.extract, navigation, pipeline |
+| audit_core/extraction/document.py | amounts, methods, tesseract_setup | app.extract, navigation, pipeline |
+| audit_core/extraction/tesseract_setup.py | 标准库 | launcher, desktop, app, document |
 | audit_core/extraction/layout.py | amounts, models, structure | pipeline |
 | audit_core/extraction/relations.py | methods | pipeline |
 | audit_core/extraction/structure.py | amounts, models, methods | pipeline, layout |
@@ -552,8 +666,8 @@ app_ext.js render override
 | note_reconciliation.py | 附注定位 + 表格恢复 + 候选判断 + 比较 | 2 和 3 重合 | 拆成 note organizer 与 note checker |
 | note_resolution.py | 规则加载 + 期间 + 候选 + 比较 | 偏 2/3 | 保留为审核共享契约或继续细拆 |
 | presentation_rules.py | 规则加载 + 列示转换 | 3 | 可保持独立 |
-| app.py process | 编排 + 业务分析 + 导出装配 | 支撑层过大 | 抽出 service 层，process 只编排 |
-| app.attach_reconciliation_result | 统一结果组装 | 支撑/3 | 当前作为兼容桥，后续可由审核引擎直接返回 |
+| app.py process | 编排 + 旧 producer 调用 + 兼容投影写出 | 支撑层仍较大 | 阶段 2B 抽出 task/processing service，process 只编排 |
+| app.attach_reconciliation_result | 调用迁移 producer 并写 envelope/兼容投影 | 迁移桥 | 阶段 2B 切换到 DataOrganizer producer 后退出生产链 |
 | web/app_ext.js | 按 stage 覆盖原视图 | 展示层控制业务可见性 | 合并为单一状态机，不作为业务分流依据 |
 | app.evaluate, evidence_index | 范表/旧版辅助函数 | 当前主流程未使用 | 标记 legacy 或移除 |
 
@@ -564,7 +678,7 @@ audit_core/
   contracts/
     document.py       PageData, StatementSection, Table, TableCell       // 当前仍在 extraction/models.py
     facts.py          AmountFact, Period, ReferenceTarget                // 已落地 audit_core/facts.py
-    results.py        CandidateDecision, ReconciliationResult            // 已分散落地 facts.py + reconciliation/models.py
+    results.py        CheckResult, ReviewDecision, UnifiedResultEnvelope, ResultProducer // 阶段 2A 已落地
   extractor/
     reader.py
     navigation.py
@@ -747,9 +861,17 @@ audit_core/
 - 新旧任务结果对照、任务清理和附注结构接口；
 - 版本文件无 BOM、同版本服务识别、占用端口回退和 `python app.py` 进程级启动；
 - 人工复核复合键 URL 编码、提取确认和审核结果保存路由；
-- 一次选择多个文件时逐个创建独立任务，不再合并为同一批次任务。
+- 一次选择多个文件时逐个创建独立任务，不再合并为同一批次任务；
+- envelope 契约序列化往返、旧结果分类、迁移适配器发行人中立性；
+- `/view` 任务/列表/详情/覆盖/复核接口、稳定编号和筛选；
+- ReviewDecision 独立保存、原始结论不变、复核状态恢复；
+- GUI 不读取 `file.results`；
+- Excel 从 ViewModel 生成并保持 14 张工作表；
+- 中国人寿 2024/2025 真实样本闭环：2024 年 272 条、2025 年 190 条，结果数量、顺序、ID、结论、金额和证据数一致。
 
-最近完整回归结果：`89` 项测试全部通过。
+最近完整回归结果：`103` 项测试通过，`1` 项因本机缺少 Tesseract 按既有条件跳过。
+
+真实样本验收输出：2024/2025 工作簿均为 14 张表；2024 数字核对 123 行、合理性 70 行；2025 数字核对 112 行、合理性 45 行。
 
 常用检查命令：
 
@@ -757,6 +879,7 @@ audit_core/
 python -m unittest tests.test_startup -v
 python -m unittest discover -s tests -q
 python -m compileall -q app.py analysis_engine.py note_reconciliation.py report_adapters.py audit_core tests
+node --check web/api_client.js
 node --check web/app.js
 node --check web/app_ext.js
 git diff --check
@@ -773,11 +896,14 @@ launcher/desktop/local_server
             -> facts_from_records / facts_from_table
             -> note_reconciliation（regions + NoteNode + Table + compare）
             -> evaluate_relations / movement_checks
-            -> attach_reconciliation_result
+            -> LegacyResultAdapter -> UnifiedResultEnvelope
+            -> envelope 派生的 catalog/results/reconciliation_result 兼容投影
             -> save_task
-       -> app.export / extraction_export
+       -> QueryService -> Task/Result/Detail ViewModel
+       -> /api/tasks/{id}/view
+       -> presentation/excel_export.py / json_export.py
        -> /api/tasks/{id}/note-tree /comparison /cleanup
-       -> web/app.js + web/app_ext.js
+       -> web/api_client.js -> web/app.js + web/app_ext.js
 ~~~
 
-当前版本已具备完整的显式数据契约和统一审核结果，但发行适配器、附注比较和任务服务仍未彻底拆层。后续合并应继续严格按四分区推进：提取器只产出事实，数据组织器只建立结构和路径，数字核对器只判断数值关系，合理性分析器只判断异常与波动。
+阶段 2A 已冻结统一结果与 ViewModel 契约，旧发行人 producer 只能经迁移适配器进入展示链。阶段 2B 将把 DataOrganizer 实现为同一 ResultProducer，并把前端彻底拆分为 api_client/task_store/selectors/renderers，删除生产链兼容投影。
