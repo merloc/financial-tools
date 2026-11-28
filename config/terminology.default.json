@@ -332,9 +332,7 @@
         "固定资产",
         "物業及設備"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -367,9 +365,7 @@
         "使用权资产",
         "使用權資產"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -384,9 +380,7 @@
         "无形资产",
         "無形資產"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -401,9 +395,7 @@
         "递延所得税资产",
         "遞延稅項資產"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -418,9 +410,7 @@
         "其他资产",
         "其他資產"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -452,9 +442,7 @@
         "应付债券",
         "應付債券"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -509,9 +497,7 @@
         "投資收益",
         "投資收入"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -527,9 +513,7 @@
         "营业总成本",
         "營業支出"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -545,9 +529,7 @@
         "税前利润",
         "稅前溢利"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -565,9 +547,7 @@
         "减：所得税费用",
         "减:所得税费用"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -583,9 +563,7 @@
         "综合收益总额",
         "全面收入總額"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -601,9 +579,7 @@
         "经营活动所用现金净额",
         "經營活動提供的現金淨額"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -619,9 +595,7 @@
         "投资活动所用现金净额",
         "投資活動使用的現金淨額"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -637,9 +611,7 @@
         "融资活动产生的现金流量净额",
         "融資活動使用的現金淨額"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -657,9 +629,7 @@
         "股本及资本公积",
         "股本及股本溢价"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -675,9 +645,7 @@
         "资本公积",
         "資本儲備"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -693,9 +661,7 @@
         "未分配利润",
         "保留溢利"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -710,9 +676,7 @@
         "归属于母公司股东的股东权益合计",
         "归属于母公司所有者权益合计"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -728,9 +692,7 @@
         "非控股权益",
         "非控股權益"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
@@ -748,9 +710,7 @@
         "加：期初现金及现金等价物余额",
         "加:期初现金及现金等价物余额"
       ],
-      "industries": [
-        "通用"
-      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     },
