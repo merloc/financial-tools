@@ -385,22 +385,20 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                            "status": "queued", "results": []}],
                 "generated_version": app.APP_VERSION,
             }
-            def old_engine(*args, **kwargs):
-                raise AssertionError("legacy analyzer must not run in phase 1")
-
             with patch.object(app, "FILES", files_dir), \
                  patch.object(app, "TASKS", tasks_dir), \
                  patch.object(app, "extract", return_value=synthetic_pages()), \
                  patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
                  patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
-                 patch.object(app, "runtime_diagnostics", return_value={}), \
-                 patch.object(app, "analyze_adapted", side_effect=old_engine), \
-                 patch.object(app, "analyze_notes", side_effect=old_engine), \
-                 patch.object(app, "engine_for_company", side_effect=old_engine), \
-                 patch.object(app.ExtractionPipeline, "run", side_effect=old_engine), \
-                 patch.object(app, "attach_reconciliation_result", side_effect=old_engine):
+                 patch.object(app, "runtime_diagnostics", return_value={}):
                 app.save_task(task)
-                app.process(task_id, Phase1Terminology())
+                app._processing_service(Phase1Terminology()).process(task_id)
+
+            for legacy_name in (
+                "analyze", "analyze_adapted", "analyze_notes", "engine_for_company",
+                "attach_reconciliation_result", "ExtractionPipeline",
+            ):
+                self.assertFalse(hasattr(app, legacy_name))
 
             persisted = json.loads((tasks_dir / f"{task_id}.json").read_text(encoding="utf-8"))
             source = persisted["files"][0]
@@ -415,7 +413,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             self.assertNotIn("reconciliation_result", source)
             view = QueryService(current_version=app.APP_VERSION).task_view(persisted)
             self.assertEqual(len(source["result_envelope"]["checks"]), len(view.results))
-            book = load_workbook(io.BytesIO(app.export(persisted, "full", {})))
+            book = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(persisted, "full", {})))
             self.assertIn("数字核对", book.sheetnames)
             self.assertIn("合理性分析", book.sheetnames)
 

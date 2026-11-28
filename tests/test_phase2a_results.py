@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 
 import app
 from application.query_service import QueryService
+from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR
 from application.review_service import ReviewService
 from audit_core.contracts.results import (
     CheckResult,
@@ -21,7 +22,7 @@ from audit_core.contracts.results import (
     infer_kind,
 )
 from local_server import LocalHTTPServer
-from migration import legacy_result_adapter
+from migration import legacy_baseline, legacy_result_adapter
 
 
 def sample_task(task_id="a" * 32):
@@ -136,12 +137,12 @@ class Phase2AQueryTests(unittest.TestCase):
             "amount_cells": [{"id": "c"}], "facts": [{"id": "f"}],
             "pending_items": [{"id": "p"}],
         }
-        app.attach_reconciliation_result(source, source["results"])
+        legacy_baseline.attach_reconciliation_result(source, source["results"], application_version=app.APP_VERSION)
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
             app.save_task(task)
             full = Path(directory) / (task["id"] + ".json")
-            summary = Path(directory) / app.TASK_INDEX_DIR / (task["id"] + ".json")
-            snapshot = Path(directory) / app.VIEW_CACHE_DIR / (task["id"] + ".json")
+            summary = Path(directory) / TASK_INDEX_DIR / (task["id"] + ".json")
+            snapshot = Path(directory) / VIEW_CACHE_DIR / (task["id"] + ".json")
             self.assertTrue(summary.is_file())
             self.assertTrue(snapshot.is_file())
             self.assertLess(summary.stat().st_size, 4096)
@@ -234,7 +235,7 @@ class Phase2AApiTests(unittest.TestCase):
 class Phase2AExcelTests(unittest.TestCase):
     def test_workbook_uses_view_result_rows_and_keeps_sheet_contract(self):
         task = sample_task("c" * 32)
-        data = app.export(task, "full", {})
+        data = app.EXPORT_SERVICE.export_xlsx(task, "full", {})
         book = load_workbook(io.BytesIO(data))
         expected = [
             "使用说明", "检查汇总", "批次汇总", "扫描目录", "覆盖边界", "解析诊断",

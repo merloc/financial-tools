@@ -58,6 +58,27 @@ def extraction_task(task_id="f" * 32):
 
 
 class Phase2BArchitectureTests(unittest.TestCase):
+    def test_app_is_http_composition_root_not_business_orchestration(self):
+        source = (app.ROOT / "app.py").read_text(encoding="utf-8")
+        for forbidden in (
+            "def domain_objects", "def attach_reconciliation_result", "def diagnostic_log",
+            "def extraction_export", "def export(", "def analyze(", "def evaluate(",
+            "def filtered(", "def source_money_defaults", "def generic_relation_result",
+            "source[\"results\"]", "source[\"catalog\"]",
+        ):
+            self.assertNotIn(forbidden, source)
+        for import_line in (
+            "from application.task_service import",
+            "from application.processing_service import",
+            "from application.extraction_service import",
+            "from application.diagnostic_service import",
+            "from application.export_service import",
+            "from presentation.rule_catalog import",
+            "from presentation.extraction_export import",
+            "from migration.legacy_source_projection import",
+        ):
+            self.assertIn(import_line, source)
+
     def test_browser_modules_are_served_and_no_monkey_patch_files_exist(self):
         root = app.ROOT / "web"
         self.assertFalse((root / "app.js").exists())

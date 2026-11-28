@@ -8,6 +8,7 @@ from urllib.request import urlopen
 from unittest.mock import patch
 
 import app
+from application.diagnostic_service import diagnostic_log
 from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
 
@@ -106,7 +107,7 @@ class TerminologyTests(unittest.TestCase):
             "warnings": ["configuration warning"],
             "files": [{"id": "file-id", "name": "sample.pdf", "status": "failed", "error": "unreadable", "results": [], "catalog": []}],
         }
-        workbook = load_workbook(BytesIO(app.export(task, "full", {})), read_only=True, data_only=True)
+        workbook = load_workbook(BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "full", {})), read_only=True, data_only=True)
         intro = list(workbook["使用说明"].values)
         coverage = list(workbook["覆盖边界"].values)
         self.assertIn(("术语配置版本", 1), intro)
@@ -131,7 +132,7 @@ class TerminologyTests(unittest.TestCase):
                 "results": [{"id": "BS01-合并2025", "engine": "自动筛查", "category": "资产负债表", "scope": "合并 2025", "status": "一致", "confidence": 0.9, "evidence_count": 3, "evidence": [{"page": 1, "text": "客户年报敏感原文"}]}],
             }],
         }
-        log = app.diagnostic_log(task)
+        log = diagnostic_log(task, current_version=app.APP_VERSION, generated_at="test")
         self.assertIn("BS01-合并2025", log)
         self.assertIn("chi_sim_available", log)
         self.assertNotIn("客户年报敏感原文", log)

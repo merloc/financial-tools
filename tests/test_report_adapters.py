@@ -12,6 +12,9 @@ from urllib.request import Request, urlopen
 from openpyxl import load_workbook
 
 import app
+from analysis_engine import analyze
+from report_adapters import analyze as analyze_adapted
+from migration import legacy_baseline
 import launcher
 from local_server import LocalHTTPServer, save_port, saved_port
 from report_adapters import analyze as analyze_adapted, movement_checks
@@ -46,7 +49,7 @@ class ReportAdapterTests(unittest.TestCase):
         self.assertEqual({(2, "140"), (2, "120"), (3, "140"), (3, "120")},
                          {(c["page"], c["value"]) for c in result["candidates"]})
         task = {"id": "sample", "files": [{"name": "sample.pdf", "status": "done", "results": [result]}]}
-        book = load_workbook(io.BytesIO(app.export(task, "full", {})))
+        book = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "full", {})))
         self.assertEqual(1, book["数字核对"].max_row)
         self.assertEqual(2, book["解析诊断"].max_row)
         self.assertEqual(5, book["候选金额"].max_row)
@@ -147,12 +150,12 @@ class ReportAdapterTests(unittest.TestCase):
         meta = app.metadata("annual-report.pdf", pages)
         self.assertEqual("友邦保险", meta["company"])
         self.assertEqual("2025", meta["year"])
-        self.assertIs(app.analyze_adapted, app.engine_for_company(meta["company"]))
-        self.assertIsNone(app.engine_for_company("Example Holdings"))
+        self.assertIs(analyze_adapted, legacy_baseline.engine_for_company(meta["company"]))
+        self.assertIsNone(legacy_baseline.engine_for_company("Example Holdings"))
 
     def test_ocr_text_is_used_when_pdf_raw_text_is_empty(self):
         pages = [{"page": 1, "text": "合并及公司资产负债表\n2025年\n2024年", "raw": "", "confidence": 0.9, "method": "ocr"}]
-        self.assertEqual(["资产负债表"], [section["name"] for section in app.analyze(pages, {"id": "x", "name": "x.pdf"}, {"company": "新华保险"})[0]])
+        self.assertEqual(["资产负债表"], [section["name"] for section in analyze(pages, {"id": "x", "name": "x.pdf"}, {"company": "新华保险"})[0]])
 
     def test_note_links_and_internal_totals_for_three_report_formats(self):
         cases = (
@@ -231,7 +234,7 @@ class ReportAdapterTests(unittest.TestCase):
     def test_xinhua_comparative_columns(self):
         for year, expected in (("2024", {"2024", "2023"}), ("2025", {"2025", "2024"})):
             with self.subTest(year=year):
-                (catalog, results), _, _ = sample(f"新华保险*{year}*.pdf", app.analyze)
+                (catalog, results), _, _ = sample(f"新华保险*{year}*.pdf", analyze)
                 core = [result for result in results if result["engine"] == "自动筛查"]
                 legacy = [result for result in core if not result["id"].startswith(("BS06", "PL06", "PL07"))]
                 movement = [result for result in results if result["engine"] == "同比变动筛查"]
@@ -337,7 +340,7 @@ class ReportAdapterTests(unittest.TestCase):
         self.assertEqual(["2025", "2024"], [hit["period"] for hit in movement["evidence"]])
         number = {**movement, "id": "PL01", "engine": "自动筛查", "description": "利润合计"}
         task = {"id": "test", "files": [{**source, "results": [number, movement]}]}
-        full = load_workbook(io.BytesIO(app.export(task, "full", {})))
+        full = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "full", {})))
         self.assertEqual(["PL01"], [row[1] for row in list(full["数字核对"].values)[1:]])
         self.assertEqual(("2025", "(101)", "2024", "100", "-201.0%"), list(full["合理性分析"].values)[1][7:12])
         for section, expected, absent in (
@@ -345,8 +348,8 @@ class ReportAdapterTests(unittest.TestCase):
         ):
             with self.subTest(section=section):
                 query = {"section": [section]}
-                self.assertEqual(1, len(app.filtered(task, query)))
-                workbook = load_workbook(io.BytesIO(app.export(task, "filtered", query)))
+                self.assertEqual(1, len(legacy_baseline.filtered(task, query)))
+                workbook = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "filtered", query)))
                 self.assertIn(expected, workbook.sheetnames)
                 self.assertNotIn(absent, workbook.sheetnames)
 

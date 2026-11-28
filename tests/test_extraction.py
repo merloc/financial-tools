@@ -7,6 +7,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import app
+from migration import legacy_baseline
+from presentation.extraction_export import export_task_extraction
 from docx import Document
 from audit_core import TerminologyStore
 from audit_core.extraction.amounts import parse_amount
@@ -94,7 +96,7 @@ class ExtractionTests(unittest.TestCase):
         relation = {"relation": "资产=负债+权益", "status": "consistent", "period": "2024",
                     "scope": "合并", "currency": "人民币", "unit": "元", "difference": "0",
                     "evidence": [{"id": "row-1"}]}
-        result = app.generic_relation_result(relation, {"extractions": [record], "pending_items": []},
+        result = legacy_baseline.generic_relation_result(relation, {"extractions": [record], "pending_items": []},
                                              {"id": "source", "name": "report.pdf"})
         self.assertEqual("一致", result["status"])
         self.assertEqual(6, result["evidence"][0]["page"])
@@ -166,7 +168,7 @@ class ExtractionTests(unittest.TestCase):
                 {"id": "confirmed", "source_id": "source-1", "status": "confirmed"},
             ]}],
         }
-        payload = app.extraction_export(task, "pending-json")
+        payload = export_task_extraction(task, "pending-json")
         exported = json.loads(payload.decode("utf-8"))
         self.assertTrue(exported["pending"])
         self.assertEqual("extraction-1", exported["pipeline_version"])
@@ -287,11 +289,11 @@ class ExtractionTests(unittest.TestCase):
 
     def test_export_money_defaults_prefer_catalog_evidence_over_company_name(self):
         source = {"company": "未注册发行人", "catalog": [{"name": "资产负债表", "currency": "港币", "unit": "百万元"}]}
-        self.assertEqual(("港币", "百万元"), app.source_money_defaults(source, "资产负债表"))
+        self.assertEqual(("港币", "百万元"), legacy_baseline.source_money_defaults(source, "资产负债表"))
         source = {"company": "未注册发行人", "catalog": []}
-        self.assertEqual(("", ""), app.source_money_defaults(source, "资产负债表"))
+        self.assertEqual(("", ""), legacy_baseline.source_money_defaults(source, "资产负债表"))
         source = {"company": "新华保险", "catalog": []}
-        self.assertEqual(("人民币", "百万元"), app.source_money_defaults(source, "资产负债表"))
+        self.assertEqual(("人民币", "百万元"), legacy_baseline.source_money_defaults(source, "资产负债表"))
 
 
     def test_upload_defaults_to_reconciliation_and_allows_explicit_acquisition(self):
@@ -310,7 +312,7 @@ class ExtractionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(app, "FILES", Path(folder) / "files"), \
                  patch.object(app, "TASKS", Path(folder) / "tasks"), \
-                 patch.object(app, "process", lambda *args: None):
+                 patch.object(app, "_launch_processing", lambda *args: None):
                 server = LocalHTTPServer(("127.0.0.1", 0), app.Handler)
                 import threading
                 threading.Thread(target=server.serve_forever, daemon=True).start()

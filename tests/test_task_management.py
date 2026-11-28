@@ -38,7 +38,7 @@ class TaskManagementTests(unittest.TestCase):
         ]
         task = {"id": "task", "created": "2024-01-01", "files": [{"name": "sample.pdf", "status": "done", "results": results}]}
         query = {"status": ["不一致"], "section": ["reconciliation"]}
-        book = load_workbook(io.BytesIO(app.export(task, "filtered", query)))
+        book = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "filtered", query)))
         self.assertEqual(("sample.pdf", "two"), (book["数字核对"]["A2"].value, book["数字核对"]["B2"].value))
 
     def test_task_structure_and_cleanup_endpoints(self):
