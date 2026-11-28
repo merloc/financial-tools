@@ -1,7 +1,7 @@
 # 代码功能分区与主要调用关系总览
 
 - 梳理日期：2026-11-28
-- 当前版本：1.0.18（阶段 2A 已完成）
+- 当前版本：1.0.18（阶段 2A、阶段 1 已完成）
 - 范围：当前“勾稽关系”工作区的生产代码。测试、年报样本、样板、产出数据和构建产物不计入功能主体。
 - 参考文档：F:\codex cli\openarm-next-overview\overview.md
 - 通用提取专项方案：通用年报高质量提取方案.md
@@ -17,9 +17,9 @@
 - 已完成验收：全量自动测试通过；中国人寿 2024/2025 真实样本经旧分析器→适配器→ViewModel→Excel 后，结果数量、顺序、规则 ID、结论、金额和证据数一致，两年工作簿均保持 14 张工作表。
 - 后续边界：前端彻底拆分和删除兼容投影仍属于阶段 2B/阶段 3。
 
-## 0.1 阶段 1 实施中（2026-11-28）
+## 0.1 阶段 1 实施结果（已完成，2026-11-28）
 
-本阶段把生产数值入口收敛到 `AmountFact`，目标调用链为：
+本阶段已把生产数值入口收敛到 `AmountFact`，当前调用链为：
 
 ```text
 GenericExtractionPipeline
@@ -29,7 +29,7 @@ GenericExtractionPipeline
   -> ViewModel
 ```
 
-目标文件与职责：
+落地文件与职责：
 
 - `audit_core/facts.py`：`AmountFact` 证据元数据、`FactCollection` 和兼容投影；
 - `audit_core/organizer/`：`FactBook`、报表目录、规则关系、同比变动、附注事实匹配、覆盖状态、`DataOrganizer` 与 `DataOrganizerProducer`；
@@ -37,15 +37,22 @@ GenericExtractionPipeline
 - `migration/legacy_source_projection.py`：只把统一 envelope 投影为旧任务字段，不参与事实选择或业务计算；
 - `app.py`：生产链切换到通用提取器和 DataOrganizer，旧提取流水线、发行人适配器、旧数字核对和旧附注核对退出生产调用链。
 
-实施中的兼容边界：
+当前兼容边界：
 
 - 旧 `catalog`、`results`、`reconciliation_result` 仍可由兼容投影生成，供阶段 2B 前的旧接口读取；
 - 旧发行人分析器和旧提取流水线只保留为基线/回归代码，生产任务失败时不得回退调用；
 - 阶段 1 不承诺完整工作簿语义与旧分析器一致，该最终验收仍属于阶段 3。
 
+阶段 1 验收结果：
+
+- 单元/集成测试覆盖 `FactCollection`、`FactBook`、多候选拒判、来源约束、关系容差、同比变动、附注匹配、ResultProducer、生产链禁用旧分析器和 ViewModel/Excel 消费链；
+- 中国人寿 2024：256 页、183 张表、253 条事实、7,588 条待确认项、6 个主表目录、43 条检查结果，43/43 条结果可回溯到 `fact_id`；
+- 中国人寿 2025：228 页、162 张表、161 条事实、6,515 条待确认项、6 个主表目录、27 条检查结果，27/27 条结果可回溯到 `fact_id`；
+- 全量自动回归：121 项测试通过。
+
 ## 1. 总体结论
 
-当前工具在阶段 2A 后按稳定层次组织：
+当前工具在阶段 2A、阶段 1 完成后按稳定层次组织：
 
 1. 文档层与提取层：读取文件、恢复表格、生成 `AmountFact`；
 2. 组织与核对层：主表规则、附注匹配、数字核对和合理性分析；
@@ -53,16 +60,16 @@ GenericExtractionPipeline
 4. 展示与导出层：`UnifiedResultEnvelope -> ViewModel -> GUI/API/Excel`；
 5. 启动与传输层：任务、HTTP、端口、静态文件和桌面入口。
 
-旧发行人分析器仍是当前生产 producer，但只能通过迁移适配器输出统一 envelope；它们不再各自定义最终展示和导出形状。
+当前生产 producer 是 `DataOrganizer`。旧发行人分析器、旧 `ExtractionPipeline`、`analysis_engine.analyze`、`report_adapters.analyze` 和 `note_reconciliation.analyze` 只保留为基线/回归代码，不在 `app.process()` 生产调用链中，也不允许在通用提取失败时回退调用。
 
 按目标职责，仍应稳定为四个业务分区：
 
 | 分区 | 核心职责 | 允许输出 | 禁止输出 |
 | --- | --- | --- | --- |
 | 1. 提取器 | 读取文档，定位主表，恢复表格与金额，记录证据 | 页面、章节、表格、金额、`AmountFact`、数据质量 | 一致、不一致、已解释等审核结论 |
-| 2. 数据组织器 | 从主表读取引用，深度搜索附注，建立附注树和表格路径 | 引用目标、附注节点、结构化表格、来源路径 | 使用主表金额挑选附注候选 |
-| 3. 数字核对器 | 主表内部、跨表、主表与附注、附注内部的数值关系判断 | 规则执行结果、差异、证据、审核状态、`ReconciliationResult` | 重新解析 PDF、重新 OCR |
-| 4. 合理性分析器 | 同比、波动、占比、趋势和其他合理性筛查 | 变动率、异常提示、复核建议 | 修改原始事实或替代数字核对结论 |
+| 2. 数据组织器 | 从 `FactBook` 建立报表目录、事实选择、附注匹配、覆盖状态和候选决策 | 目录、检查结果、覆盖率、`CandidateDecision`、`UnifiedResultEnvelope` | 读取 PDF/OCR、旧提取记录或按金额值挑选候选 |
+| 3. 数字核对器 | `organizer/relations.py`、`organizer/notes.py` 从唯一事实执行主表、跨表和附注关系 | 规则执行结果、差异、证据、审核状态 | 重新解析 PDF、重新 OCR 或改写事实 |
+| 4. 合理性分析器 | `organizer/movement.py` 从同口径相邻年度唯一事实执行同比筛查 | 变动率、异常提示、复核建议和事实 ID | 修改原始事实或使用行顺序重新解析 |
 
 支撑分区为：
 
@@ -81,18 +88,19 @@ GenericExtractionPipeline
 - 新旧任务结果对照、附注结构下载和历史任务清理；
 - 图像表格区域识别及其他第二版审核能力的接入。
 
-阶段 2A 已解除的主要职责重合：
+阶段 2A 与阶段 1 已解除的主要职责重合：
 
 - GUI/API/Excel 不再直接读取旧 `results` 作为业务输入；
 - 复核不再直接改写原始结论，改为独立 `ReviewDecision`；
 - `app.export()` 不再自行遍历旧结果字典，而是委托 ViewModel 和 `presentation/excel_export.py`；
 - 旧结果只保留为由 envelope 生成的兼容投影。
+- DataOrganizer 只接收 `FactCollection`，规则、同比和附注匹配不再读取 PDF 或旧 `results`；
+- `app.process()` 已切换为 `GenericExtractionPipeline -> AmountFact -> DataOrganizer -> UnifiedResultEnvelope`。
 
-仍需在后续阶段处理：
+仍保留到后续阶段处理：
 
-- `ExtractionPipeline.run()` 在提取末尾仍调用 `evaluate_relations()`；
-- `analysis_engine.py` 和 `report_adapters.py` 仍同时完成页面发现、行读取和勾稽计算；
-- `note_reconciliation.py` 仍同时完成附注定位、表格恢复、候选判断和金额比较；
+- `ExtractionPipeline.run()` 的旧实现仍保留 `evaluate_relations()`，但已不在生产调用链；
+- `analysis_engine.py`、`report_adapters.py` 和 `note_reconciliation.py` 的代码仍存在，状态为 `LEGACY / BASELINE ONLY`；
 - `app.py` 仍同时承担较多任务编排与兼容装配；
 - `web/app_ext.js` 仍通过覆盖 `app.js` 的渲染函数扩展任务阶段视图。
 
@@ -110,18 +118,14 @@ GenericExtractionPipeline
                       -> app.extract()
                            -> extract_document()
                       -> app.metadata() -> report_profiles.detect_company()
-                      -> 数据获取任务：ExtractionPipeline.run()
-                           -> amount facts / navigation / candidates / relations
-                           -> attach_reconciliation_result(acquisition=True)
-                      -> 审核任务：
-                           -> engine_for_company()
-                                -> analysis_engine.analyze() 或
-                                   report_adapters.analyze() 或
-                                   ExtractionPipeline.run()
-                           -> note_reconciliation.analyze()
-                                -> note_regions / NoteNode / Table
-                                -> candidate decisions / note comparisons
-                           -> LegacyResultAdapter -> UnifiedResultEnvelope
+                      -> GenericExtractionPipeline.run()
+                           -> TableGrid / AmountCell / PendingAmount
+                           -> AmountFact + FactCollection
+                      -> DataOrganizerProducer.produce(context)
+                           -> FactBook
+                           -> catalog / relations / movement / notes / coverage
+                           -> UnifiedResultEnvelope
+                      -> migration/legacy_source_projection.apply_envelope()
                            -> 兼容投影 catalog/results/reconciliation_result
                       -> save_task()
             -> GET /api/tasks/{id}/view
@@ -138,6 +142,7 @@ GenericExtractionPipeline
 每个来源任务现在保存：
 
 - `result_envelope`：统一结果，含 source/catalog/facts/checks/coverage/diagnostics/reviews/metadata；
+- `candidate_decisions`：事实选择的多候选/缺失原因，不参与金额猜测；
 - `review_decisions`：独立复核决定；
 - `catalog`、`results`、`reconciliation_result`：仅用于旧接口兼容和迁移比较，均由 envelope 派生。
 
@@ -196,7 +201,8 @@ GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 | --- | --- | --- | --- | --- |
 | audit_core/facts.py | Period | kind, as_of, start_date, end_date, restatement, compatible | 数字核对 | 期间及重述口径兼容判断 |
 | audit_core/facts.py | ReferenceTarget | document_sha256, entity, scope, statement, concept_id, period, reference_path, measure_role, currency, unit | 数据组织/数字核对 | 明确的附注审核目标 |
-| audit_core/facts.py | AmountFact | id, raw_amount, value, page, location, period, source_type, source_path, evidence, to_dict, from_dict | 提取/数字核对 | 冻结金额事实及来源 |
+| audit_core/facts.py | AmountFact | id, raw_amount, value, page, location, period, source_type, source_path, evidence（含表/行/列/表头/注号/边界框）, to_dict, from_dict | 提取/组织 | 冻结单一物理金额单元格及完整证据 |
+| audit_core/facts.py | FactCollection | facts, pending, diagnostics | 提取/组织 | DataOrganizer 唯一接受的事实输入 |
 | audit_core/facts.py | CandidateDecision | fact_id, constraints, reasons, selected, to_dict, from_dict | 数字核对 | 候选金额的结构化筛选决策 |
 | audit_core/extraction/note_tree.py | NoteNode | path, parent_path, parent_id, scope, title, page, line range, scope_basis, to_dict, from_dict | 数据组织 | 附注层级节点 |
 | audit_core/extraction/models.py | TableCell | row, column, raw_text, label, value, page, bbox, method, confidence | 数据组织 | 结构化附注单元格 |
@@ -220,8 +226,11 @@ GUI、`/view` API 和 Excel 只消费 ViewModel，不识别旧结果格式。
 | audit_core/presentation_rules.py | PresentationRule | applicable | 数字核对 | 列示方向和角色转换规则 |
 | audit_core/contracts/results.py | ReviewDecision | result_key, decision, reason, reviewer, time, candidate_id, before, after, stale | 复核层 | 不覆盖原始结论的独立复核决定 |
 | audit_core/contracts/results.py | CheckResult | key, kind, source, category, scope, formula, calculated, disclosed, difference, conclusion, evidence, coverage, review | 组织/核对层 | 数字核对、合理性、附注核对和覆盖状态的统一检查项 |
-| audit_core/contracts/results.py | UnifiedResultEnvelope | schema_version, source, catalog, facts, checks, coverage, diagnostics, reviews, metadata | 生产接口 | 生产者唯一公共输出 |
-| audit_core/contracts/results.py | ResultProducer / ProcessingContext | produce(context) | 生产接口 | 旧 producer 与未来 DataOrganizer 的同一入口 |
+| audit_core/contracts/results.py | UnifiedResultEnvelope | schema_version, source, catalog, facts, checks, coverage, diagnostics, reviews, candidate_decisions, metadata | 生产接口 | 生产者唯一公共输出 |
+| audit_core/contracts/results.py | ResultProducer / ProcessingContext | produce(context), fact_collection | 生产接口 | 旧 producer 与 DataOrganizer 的同一入口 |
+| audit_core/organizer/fact_book.py | FactBook / FactKey / FactSelection | by_statement, by_scope, by_period, by_concept, by_note_reference, unique, candidates | 组织层 | 语义索引与不使用金额值的唯一事实选择 |
+| audit_core/organizer/pipeline.py | DataOrganizer | run, produce | 组织/核对层 | 目录、关系、同比、附注和覆盖率生产 |
+| audit_core/organizer/producer.py | DataOrganizerProducer | produce | 生产接口 | 应用层生产入口 |
 | audit_core/contracts/results.py | RESULT_SCHEMA_VERSION | 版本号 | 生产接口 | envelope schema 冻结 |
 | migration/legacy_result_adapter.py | LegacyResultAdapter / LegacyIssuerResultProducer | adapt, produce | 迁移层 | 旧 catalog/results/reconciliation_result 转为 envelope |
 | application/query_service.py | QueryService | task_view, result_list, detail, coverage, reviews | 应用服务 | 筛选、稳定编号和 ViewModel 生成 |
@@ -257,6 +266,7 @@ UnifiedResultEnvelope
   source {id, name, company, year, status, sha256, ...}
   catalog
   facts
+  candidate_decisions[]
   checks[]  // kind: numeric_reconciliation / reasonableness / note_reconciliation / coverage
   coverage
   diagnostics
@@ -296,10 +306,10 @@ UnifiedResultEnvelope
 | audit_core/extraction/document.py | extract_docx | 把 Word 段落和表格行转换为统一页面节点 | extract_document |
 | audit_core/extraction/document.py | _ocr_page | 调用本机 Tesseract 并返回文本、置信度和坐标 | extract_pdf, recover_regions, navigation |
 | audit_core/extraction/tesseract_setup.py | ensure_tesseract | 复用本机 Tesseract，或在 Windows 首次启动时自动准备随包/已校验的私有运行时 | launcher, desktop, app, document |
-| audit_core/extraction/document.py | recover_regions | 对候选区域做有限预算 OCR | ExtractionPipeline.run |
-| audit_core/extraction/navigation.py | navigate | 目录定位、页差推导、目标页范围和目标 OCR | ExtractionPipeline.run |
+| audit_core/extraction/document.py | recover_regions | 对候选区域做有限预算 OCR | `LEGACY / BASELINE ONLY` |
+| audit_core/extraction/navigation.py | navigate | 目录定位、页差推导、目标页范围和目标 OCR | `LEGACY / BASELINE ONLY` |
 | audit_core/extraction/navigation.py | parse_toc_page | 文字层标题与 OCR 页码按视觉行配对 | navigate 内部 |
-| audit_core/extraction/layout.py | discover_candidates | 发现页内表格候选区域 | ExtractionPipeline.run |
+| audit_core/extraction/layout.py | discover_candidates | 发现页内表格候选区域 | `LEGACY / BASELINE ONLY` |
 | audit_core/extraction/layout.py | region_name | 为候选区域生成局部表名或小节说明 | pipeline, export |
 | audit_core/extraction/quality.py | assess_candidate | 检查缺数、OCR 可疑、视觉表格无文字等 | ExtractionPipeline.run |
 | audit_core/extraction/tables.py | reconstruct_rows | 从页面文本恢复行和单元格 | ExtractionPipeline.run |
@@ -307,11 +317,24 @@ UnifiedResultEnvelope
 | audit_core/extraction/structure.py | detect_sections | 识别报表标题、期间、口径和续表 | extract_records |
 | audit_core/extraction/structure.py | row_candidates | 用术语库匹配科目行 | extract_records |
 | audit_core/extraction/pipeline.py | extract_records | 按章节读取科目与金额，生成 ExtractionRecord | ExtractionPipeline.run |
-| audit_core/extraction/pipeline.py | ExtractionPipeline.run | 编排导航、候选区域、OCR、表格恢复、记录、关系和事实 | app.process, generic 审核路径 |
-| audit_core/facts.py | facts_from_records | 从结构化提取记录生成 AmountFact | extraction pipeline |
-| audit_core/facts.py | facts_from_table | 从附注 Table 单元格投影 AmountFact | note_reconciliation |
+| audit_core/extraction/pipeline.py | ExtractionPipeline.run | 旧导航、候选区域、OCR、表格恢复、记录和关系编排 | `LEGACY / BASELINE ONLY` |
+| audit_core/extractor/pipeline.py | GenericExtractionPipeline.run | 读取页面、恢复表格、生成 AmountFact/PendingAmount | app.process |
+| audit_core/facts.py | facts_from_records / facts_from_table | 旧提取记录和附注 Table 的兼容事实投影 | LEGACY / BASELINE ONLY |
 
 ### 5.3 主调用关系
+
+当前生产调用：
+
+~~~text
+GenericExtractionPipeline.run(path/source/meta/pages)
+  -> document_pages()（未传入 pages 时）
+  -> build_table_grids()
+  -> extract_table_facts()
+  -> build_sections()
+  -> GenericExtractionResult(tables/sections/amount_cells/facts/pending_items)
+~~~
+
+旧基线调用（不进入生产链）：
 
 ~~~text
 ExtractionPipeline.run(path, source, meta, pages)
@@ -322,7 +345,7 @@ ExtractionPipeline.run(path, source, meta, pages)
   -> recover_regions()
   -> reconstruct_rows()
   -> extract_records()
-  -> evaluate_relations()  // 当前仍在此调用
+  -> evaluate_relations()  // 旧实现仍在此调用，不属于生产链
   -> facts_from_records()
   -> 返回 pages/catalog/candidate_regions/quality_report/extractions/
       pending_items/relations/navigation/facts/stats
@@ -330,13 +353,13 @@ ExtractionPipeline.run(path, source, meta, pages)
 
 ### 5.4 当前边界
 
-- `run()` 返回的 `facts` 已是显式 `AmountFact` 对象；`app.process()` 落盘前转换为字典。
-- `ExtractionPipeline.run()` 仍调用 `evaluate_relations()`，因此提取模式虽然不输出审核结论，但通用关系计算仍在提取管道内执行。
-- `analysis_engine.py` 和 `report_adapters.py` 仍内含页面发现和旧主表行读取逻辑，尚未全部改造成只消费 `AmountFact`。
+- `GenericExtractionPipeline` 返回的 `facts` 是显式 `AmountFact` 对象，`app.process()` 将其封装为 `FactCollection` 后只交给 DataOrganizer。
+- 旧 `ExtractionPipeline.run()` 虽仍调用 `evaluate_relations()`，但不在生产调用链。
+- `analysis_engine.py` 和 `report_adapters.py` 的旧页面发现和主表行读取逻辑仅保留作回归基线。
 
 ### 5.5 通用表格提取隔离层
 
-2026-11-28 已新增一套与旧兼容链并行的通用提取器：
+2026-11-28 的通用提取器已从隔离能力切换为审核任务的生产事实入口，旧兼容链只保留基线：
 
 | 文件 | 作用 |
 | --- | --- |
@@ -365,189 +388,147 @@ GenericExtractionPipeline.run(pages=pages)
 - `audit_core` 与 `audit_core.extraction` 的公开入口改为惰性加载，避免导入隔离提取器时连带加载审核引擎；
 - 新模块不输出一致/不一致结论；
 - 表头或坐标证据不足时只生成 `PendingAmount`，不按金额顺序猜测期间；
-- `app.process()` 将结果增量写入 `generic_tables`、`generic_statement_sections`、`generic_amount_facts`、`generic_pending_items`，旧 `results` 和审核链保持不变。
+- `app.process()` 将结果写入 `generic_tables`、`generic_statement_sections`、`generic_amount_facts`、`generic_pending_items`，随后构造 `FactCollection` 交给 DataOrganizer；通用失败不回退旧审核链。
 
 ## 6. 数据组织器
 
-### 6.1 目标职责
+### 6.1 当前职责
 
-数据组织器负责：
+阶段 1 的 DataOrganizer 只接受 `FactCollection`，负责：
 
-- 识别附注区域和附注标题；
-- 建立 `NoteNode` 树；
-- 将附注表格转换为 `Table`、`TableColumn`、`TableCell`；
-- 将主表引用绑定到合并或公司口径；
-- 为数字核对器提供候选金额及其来源路径。
+- 用 `FactBook` 按报表、口径、期间、币种、单位和科目建立索引；
+- 从事实分组生成报表目录；
+- 用来源表、表头、注号、页码和置信度约束候选，无法唯一确定时输出 `MULTIPLE_AMOUNT_CANDIDATES`；
+- 执行通用关系、同比变动和主表/附注事实匹配；
+- 生成报表覆盖状态、候选决策和 `UnifiedResultEnvelope`。
 
-它不应使用主表金额来反推或挑选附注候选。
+它不读取 PDF、OCR 原文、旧 `extractions` 或旧 `results`，也不使用目标金额、披露金额或候选金额值来消歧。
 
 ### 6.2 当前实现
 
 | 文件 | 类/函数 | 作用 |
 | --- | --- | --- |
-| audit_core/extraction/regions.py | select_note_pages | 从显式附注标题或报表后区域选择附注页并记录依据 |
-| audit_core/extraction/note_tree.py | build_note_tree | 根据附注标题生成 NoteNode 和父路径 |
-| audit_core/extraction/tables.py | table_from_rows | 生成结构化附注表格 |
-| audit_core/reference_binding.py | bind_references | 使用附注标题证据绑定主表引用口径 |
-| audit_core/candidate_search.py | candidate_decisions | 基于口径、期间、币种、单位、概念和来源筛选候选，不使用目标金额 |
-| note_reconciliation.py | _note_heads | 识别附注标题、层级、范围和续页 |
-| note_reconciliation.py | _note_tables | 恢复附注行和表头 |
-| note_reconciliation.py | _main_note_rows | 恢复主表引用行和金额列 |
-| note_reconciliation.py | analyze | 组织附注并写出 note_regions/note_tree/note_tables/amount_facts |
+| audit_core/organizer/fact_book.py | FactBook / FactKey / FactSelection | 事实索引、唯一选择、多候选原因和 CandidateDecision |
+| audit_core/organizer/catalog.py | build_catalog | 从事实分组生成报表、口径、期间、页范围、币种单位和覆盖目录 |
+| audit_core/organizer/relations.py | load_relation_rules / evaluate_relations | 执行 `config/generic_relation_rules.json`，计算值、披露值、差异、容差和证据事实 ID |
+| audit_core/organizer/movement.py | evaluate_movements | 同报表、同口径、相邻年度唯一事实的同比变动筛查 |
+| audit_core/organizer/notes.py | evaluate_notes | 用主表事实的注号与附注事实匹配，不调用旧附注分析器 |
+| audit_core/organizer/coverage.py | build_coverage | 从事实、目录和检查结果生成覆盖率、未覆盖项和附注引用状态 |
+| audit_core/organizer/pipeline.py | DataOrganizer | 实现 `ResultProducer.produce(context)` 并输出统一 envelope |
+| audit_core/organizer/producer.py | DataOrganizerProducer | 应用层生产入口 |
 
 ### 6.3 主调用关系
 
 ~~~text
-note_reconciliation.analyze(pages, source, meta, terminology, rule_snapshot, presentation_snapshot)
-  -> analysis_engine.discover(pages) 或 report_adapters.discover(pages, profile)
-  -> select_note_pages(pages, sections)
-  -> _note_heads(note_pages)
-  -> build_note_tree(heads)
-  -> _note_tables(head, previous_header)
-  -> table_from_rows(head, rows)
-  -> _main_note_rows(section, columns)
-  -> bind_references(references, columns, indexed)
-  -> candidate_decisions(...)
-  -> facts_from_table(...)
+GenericExtractionPipeline
+  -> GenericExtractionResult(facts, pending_items, diagnostics)
+  -> FactCollection
+  -> FactBook
+       -> build_catalog
+       -> evaluate_relations
+       -> evaluate_notes
+       -> evaluate_movements
+       -> build_coverage
+  -> UnifiedResultEnvelope
+       -> migration/legacy_source_projection.apply_envelope（仅兼容投影）
+       -> QueryService -> ViewModel -> GUI/API/Excel
 ~~~
-
-写入 source 的结构化字段：
-
-- `note_regions`：附注区域及选择依据；
-- `note_tree`：`NoteNode.to_dict()` 列表；
-- `note_tables`：`Table.to_dict()` 列表；
-- `amount_facts`：附注明细投影得到的金额事实；
-- `candidate_decisions`：所有结果中的候选筛选决策摘要。
 
 ### 6.4 当前边界
 
-“勾稽关系2”的组织能力已合入当前版本，但仍由 `note_reconciliation.analyze()` 一次性串联附注组织和附注比较。后续可继续拆成独立的 note organizer 与 note checker，但当前领域对象和序列化契约已稳定。
+旧 `note_reconciliation.analyze()` 及其附注树、附注表格能力仍保留为 `LEGACY / BASELINE ONLY`。阶段 1 的附注匹配只使用 `AmountFact.evidence.note_reference` 和事实语义字段；更完整的附注发现、跨页续表和标题映射属于后续通用提取器完善范围。
 
 ## 7. 数字核对器
 
-### 7.1 职责
+### 7.1 当前职责
 
-数字核对器负责回答：
+阶段 1 的数字核对由 DataOrganizer 内的纯事实模块执行，回答：
 
-- 表内合计是否等于组成项之和；
-- 表内总额是否等于另一列总额；
-- 跨表同一金额是否一致；
-- 主表金额是否与引用附注一致；
-- 附注内部小计是否加总正确；
-- 差异是否在容差内；
-- 证据是否足以自动结论；
-- 是否需要人工复核。
+- 配置的报表关系是否成立；
+- 计算值、披露值、差额和容差；
+- 主表事实与附注事实是否一致；
+- 所需事实是否唯一且完整；
+- 证据能否回溯到一个或多个 `fact_id`。
 
-### 7.2 当前主要实现
+### 7.2 当前生产实现
 
 | 文件 | 类/函数 | 核对类型 | 当前调用关系 |
 | --- | --- | --- | --- |
-| audit_core/extraction/relations.py | evaluate_relations | 通用资产负债表、利润表、现金流量表关系 | ExtractionPipeline.run |
-| analysis_engine.py | analyze | 新华主表规则和附注入口 | app.engine_for_company |
-| report_adapters.py | analyze | 按 `config/report_adapter_rules.json` 执行已知发行人主表规则 | app.engine_for_company |
-| note_reconciliation.py | analyze | 主表与附注、附注内部加总 | app.process |
-| audit_core/note_resolution.py | load_rules | 加载并校验附注别名和行映射 | note_reconciliation |
-| audit_core/note_resolution.py | compare_amounts | 金额、单位、容差、符号和列示规则比较 | note_reconciliation |
-| audit_core/note_resolution.py | resolve_period | 期间、报表类型、币种和单位选择 | note_reconciliation |
-| audit_core/note_resolution.py | candidate_record | 生成附注候选记录 | note_reconciliation |
-| audit_core/presentation_rules.py | load_presentation_rules | 加载列示方向规则快照 | app.process, note_reconciliation |
-| audit_core/presentation_rules.py | select_presentation_rule | 按报表、主表标签和附注标题选规则 | note_reconciliation |
-| audit_core/presentation_rules.py | compare_facts | 比较两个 AmountFact 的期间、单位、方向和容差 | 测试及显式事实路径 |
-| audit_core/facts.py | assess_candidate / resolve_target | 事实级候选检查和目标选择 | 显式事实路径 |
-| audit_core/semantics/relations.py | derive_amount | 带完整性证据和防循环的派生金额 | 显式事实路径 |
-| audit_core/reconciliation/engine.py | build_reconciliation_result | 构造来源级统一审核结果 | app.process |
-| app.py | generic_relation_result | 把通用关系结果转换为工作台结果 | Generic 审核分支 |
+| audit_core/organizer/relations.py | load_relation_rules | 加载并校验不含公司名、固定页码或目标金额的 JSON 规则 | DataOrganizer |
+| audit_core/organizer/relations.py | evaluate_relations | 对同一报表、口径、期间、币种和单位的唯一事实执行关系 | DataOrganizer |
+| audit_core/organizer/notes.py | evaluate_notes | 主表与附注事实的注号/科目/口径/期间匹配 | DataOrganizer |
+| audit_core/organizer/fact_book.py | FactBook.unique | 语义与来源证据约束、多候选拒判 | relations / notes / movement |
+| audit_core/organizer/coverage.py | build_coverage | 检查数、事实数、待确认和未覆盖目录 | DataOrganizer |
+| audit_core/contracts/results.py | CheckResult | 统一检查结果和 `effective_conclusion` | envelope / ViewModel |
+| migration/legacy_source_projection.py | apply_envelope | 只把 envelope 投影为旧 catalog/results/reconciliation_result | app.process |
+
+旧 `analysis_engine.py`、`report_adapters.py`、`note_reconciliation.py`、`audit_core/extraction/relations.py`、`audit_core/note_resolution.py` 和 `app.generic_relation_result` 均标记为 `LEGACY / BASELINE ONLY`，不参与生产事实选择或审核计算。
 
 ### 7.3 主调用关系
 
 ~~~text
 app.process(task_id)
-  -> source status processing
   -> app.extract(path)
-  -> file_diagnostics / metadata
-  -> engine_for_company(company)
-       -> analysis_engine.analyze() 或 report_adapters.analyze()
-  -> note_reconciliation.analyze(..., note_rules, presentation_rules)
-  -> merge catalog and results
-  -> preserve previous reviews
-  -> attach_reconciliation_result(source, results)
+  -> GenericExtractionPipeline.run(pages=pages)
+  -> FactCollection
+  -> DataOrganizerProducer.produce(ProcessingContext(fact_collection=...))
+       -> FactBook
+       -> evaluate_relations(book, generic_relation_rules)
+       -> evaluate_notes(book)
+       -> evaluate_movements(book)
+       -> build_catalog / build_coverage
+       -> UnifiedResultEnvelope
+  -> apply_envelope(source, envelope)
+       -> 兼容投影 catalog/results/reconciliation_result
   -> save_task()
-~~~
-
-通用公司路径：
-
-~~~text
-ExtractionPipeline.run(...)
-  -> evaluate_relations(records, pending, catalog)
-  -> facts_from_records(...)
-  -> generic_relation_result(...)
-  -> note_reconciliation.analyze(...)
-  -> attach_reconciliation_result(source, results)
 ~~~
 
 ### 7.4 规则分层现状
 
-当前仍并存多套规则表达：
+当前生产规则与兼容基线分开：
 
-1. `audit_core/extraction/relations.py`：少量通用关系；
-2. `config/report_adapter_rules.json`：新华保险、中国人寿、友邦保险的独立 discovery、别名和主表规则；
-3. `note_reconciliation.py`：主表引用、附注行匹配和附注内部小计；
-4. `config/presentation_rules.json`：费用发生额与损益影响等列示方向映射；
-5. `config/note_aliases.json`：附注标题、行和等价标签映射；
-6. `config/terminology.default.json`：通用科目、别名和报表适用范围。
+1. `config/generic_relation_rules.json`：生产通用关系，只使用术语概念 ID、符号和容差；
+2. `config/terminology.default.json`：生产事实科目匹配；
+3. `config/generic_table_grammar.json`：生产表格、表头和期间/口径绑定；
+4. `config/report_adapter_rules.json`：`LEGACY / BASELINE ONLY` 的已知发行人规则；
+5. `config/note_aliases.json`、`config/presentation_rules.json`：旧附注与列示方向基线，不在阶段 1 生产调用链。
 
 已改善之处：
 
-- 候选决策现在有显式 `CandidateDecision` 契约；
-- 金额事实统一使用 `AmountFact`；
-- 单位换算统一使用 `audit_core/units.py`；
-- 列示方向规则从代码迁到 JSON；
-- 三家已知发行人的结构化主表规则已迁入独立 JSON adapter registry；
-- 来源级输出统一为 `ReconciliationResult`。
+- DataOrganizer 只消费 `FactCollection`；
+- 所有检查结果都必须携带事实 ID 证据；
+- 多候选时不使用金额值猜测；
+- 规则、同比和附注比较均为纯事实函数；
+- 统一 envelope 直接进入 ViewModel，不再产生第二套 UI 字典。
 
 仍需改善之处：
 
-- 通用关系规则仍位于 `audit_core/extraction/relations.py`，专用适配规则已集中到 JSON；
-- `analysis_engine` 和 `report_adapters` 仍直接读取旧页面结构；
-- 规则执行结果仍先转换为兼容字典，再由 `ReconciliationResult` 包装；
-- 合理性分析仍未拆成独立模块。
+- 通用关系规则覆盖面仍小于旧发行人规则库；
+- 部分正式披露格式仍会产生较多 `PendingAmount`；
+- 完整工作簿语义一致性仍由阶段 3 最终验收。
 
 ## 8. 合理性分析器
 
-### 8.1 职责
+### 8.1 当前职责
 
-合理性分析器负责回答：
+合理性分析负责：
 
-- 同一口径下本年与上年相比变动是否异常；
-- 变动率是否超过阈值；
-- 某些科目是否出现不合理波动；
-- 是否需要人工复核或解释。
-
-它与数字核对器的区别是：
-
-- 数字核对判断“等式是否正确”；
-- 合理性分析判断“数字是否异常、变化是否合理”。
+- 同报表、同口径、同币种和同单位的相邻年度事实比较；
+- 变动率超过 100% 时生成待人工复核结果；
+- 记录本期和上期事实 ID、页码、期间、原值和置信度。
 
 ### 8.2 当前实现
 
 | 文件 | 函数 | 作用 | 当前边界 |
 | --- | --- | --- | --- |
-| report_adapters.py | movement_checks | 相邻年度变动率筛查，阈值严格大于 100%，输出 MOVEMENT_ENGINE 结果 | 合理性分析内嵌在发行适配器 |
-| analysis_engine.py | analyze | 调用 movement_checks | 数字核对和合理性分析共用 analyze 入口 |
-| report_adapters.py | analyze | 调用 movement_checks | 同上 |
-| app.py | analysis_section | 通过 MOVEMENT_ENGINE 把结果显示到合理性分析视图 | UI 分流位于应用服务 |
-| web/app.js | sectionResults, renderRows | 展示数字核对与合理性分析两个视图 | 前端按结果引擎分流 |
+| audit_core/organizer/movement.py | evaluate_movements | 从 `FactBook` 选择相邻年度唯一事实并计算同比 | 只处理主表事实 |
+| audit_core/organizer/movement.py | _movement_check | 生成合理性 `CheckResult` | 证据始终含当前/上期 fact_id |
+| report_adapters.py | movement_checks | 旧发行人变动筛查 | `LEGACY / BASELINE ONLY` |
+| app.py | analysis_section | 兼容旧结果分区判断 | 生产视图已由 `CheckResult.section` 驱动 |
 
 ### 8.3 当前边界
 
-合理性分析没有独立入口，依赖主表分析器已经发现的行和列。因此：
-
-- 如果主表分析器未识别某一节，合理性分析也无法执行；
-- 变动筛查和主表规则共用一个 analyze 返回列表；
-- 无法单独配置合理性阈值、期间规则和指标类型；
-- 尚未直接消费统一 `AmountFact` 快照。
-
-目标仍是拆出独立 `movement.py`，只接收主表章节、列、事实和期间，不读取 PDF。
+合理性分析已不再依赖旧主表分析器发现行和列，但阶段 1 只实现同比变动筛查。占比、趋势、跨期连续性和更细的阈值配置仍属于阶段 3 的通用提取器完善范围。
 
 ## 9. 支撑分区
 
@@ -558,11 +539,11 @@ ExtractionPipeline.run(...)
 | app.py | upload_task_stage | 默认审核模式与显式数据获取模式判定 |
 | app.py | existing_workbench | 检测端口上是否为指定版本的现有工作台 |
 | app.py | create_local_server | 启动服务；同版本复用，端口冲突时回退到空闲端口 |
-| app.py | process | 任务主流程、提取或审核分支、调用 legacy producer |
+| app.py | process | 任务主流程、通用提取、DataOrganizer producer 调用和兼容投影 |
 | app.py | task_metadata | 结果生成版本、历史任务、来源任务信息 |
 | app.py | delete_tasks | 仅删除已完成任务 JSON，不删除上传原文件 |
 | app.py | domain_objects | 从任务字典恢复 AmountFact/CandidateDecision/NoteNode/Table |
-| app.py | attach_reconciliation_result | 调用 LegacyIssuerResultProducer，并写出 envelope 与迁移兼容投影 |
+| app.py | attach_reconciliation_result | `LEGACY / BASELINE ONLY`：旧结果迁移入口 |
 | app.py | Handler.do_POST | 上传、重新提取、重新核对、复核、关闭、重开和清理 |
 | app.py | Handler.do_GET | 任务读取、`/view` ViewModel、附注结构、任务对照、ViewModel 导出和原文下载 |
 | application/query_service.py | QueryService | envelope -> TaskView/ResultListView/DetailView/CoverageView |
@@ -661,7 +642,7 @@ app_ext.js render override
 
 | 文件 | 主要依赖 | 被谁调用 |
 | --- | --- | --- |
-| app.py | analysis_engine, report_adapters, note_reconciliation, report_profiles, audit_core.facts, audit_core.reconciliation, audit_core.task_diff, audit_core.extraction, application, migration, presentation | launcher, desktop, 浏览器 API |
+| app.py | audit_core.extractor, audit_core.organizer, audit_core.facts, audit_core.contracts, audit_core.task_diff, application, migration, presentation；旧分析器仅保留兼容符号 | launcher, desktop, 浏览器 API |
 | audit_core/contracts/results.py | 无 | migration, application, presentation, app |
 | migration/legacy_result_adapter.py | audit_core.contracts.results | app, application |
 | application/query_service.py | contracts.results, migration, presentation.view_models | app `/view`, app export |
@@ -670,14 +651,22 @@ app_ext.js render override
 | presentation/view_models.py | contracts.results | query_service, excel_export, json_export |
 | presentation/excel_export.py | view_models, openpyxl | app.export |
 | presentation/json_export.py | view_models, api_serializer | app JSON export |
-| analysis_engine.py | report_adapters.PROFILES, report_adapters.movement_checks, audit_core.extraction.amounts | app, note_reconciliation |
-| report_adapters.py | report_profiles, config/report_adapter_rules.json | app, analysis_engine, note_reconciliation |
-| note_reconciliation.py | analysis_engine, report_adapters, note_resolution, reference_binding, presentation_rules, candidate_search, regions, note_tree, tables, facts | app |
+| analysis_engine.py | report_adapters.PROFILES, report_adapters.movement_checks, audit_core.extraction.amounts | `LEGACY / BASELINE ONLY` |
+| report_adapters.py | report_profiles, config/report_adapter_rules.json | `LEGACY / BASELINE ONLY` |
+| note_reconciliation.py | analysis_engine, report_adapters, note_resolution, reference_binding, presentation_rules, candidate_search, regions, note_tree, tables, facts | `LEGACY / BASELINE ONLY` |
 | report_profiles.py | config/report_profiles.json | app, report_adapters, note_reconciliation |
-| audit_core/facts.py | units | pipeline, note_reconciliation, app, reconciliation engine |
+| audit_core/facts.py | contracts.document, units | extractor, organizer, app, migration, 旧基线 |
+| audit_core/organizer/fact_book.py | facts | organizer, tests |
+| audit_core/organizer/catalog.py | facts, fact_book | DataOrganizer |
+| audit_core/organizer/relations.py | contracts.results, facts, fact_book, config/generic_relation_rules.json | DataOrganizer |
+| audit_core/organizer/movement.py | contracts.results, facts, fact_book | DataOrganizer |
+| audit_core/organizer/notes.py | contracts.results, facts, fact_book | DataOrganizer |
+| audit_core/organizer/coverage.py | contracts.results, facts | DataOrganizer |
+| audit_core/organizer/pipeline.py | contracts.results, facts, organizer 子模块 | app.process |
+| migration/legacy_source_projection.py | contracts.results, facts, reconciliation.engine | app.process |
 | audit_core/reconciliation/engine.py | facts, models, note_tree, extraction.models | app |
 | audit_core/task_diff.py | 无 | app comparison API |
-| audit_core/extraction/pipeline.py | document, navigation, layout, quality, tables, structure, semantics, relations, models, facts | app, generic 审核路径, 测试 |
+| audit_core/extraction/pipeline.py | document, navigation, layout, quality, tables, structure, semantics, relations, models, facts | `LEGACY / BASELINE ONLY`, 测试 |
 | audit_core/extraction/navigation.py | document, amounts, structure | pipeline |
 | audit_core/extraction/document.py | amounts, methods, tesseract_setup | app.extract, navigation, pipeline |
 | audit_core/extraction/tesseract_setup.py | 标准库 | launcher, desktop, app, document |
@@ -700,14 +689,13 @@ app_ext.js render override
 
 | 模块 | 当前实际职责 | 与四分区的关系 | 后续建议 |
 | --- | --- | --- | --- |
-| audit_core/extraction/pipeline.py | 提取 + evaluate_relations | 1 和 3 重合 | 提取模式只保留事实和结构，关系计算迁至审核层 |
-| analysis_engine.py | 页面发现 + 行读取 + 主表计算 + 合理性 | 1、3、4 重合 | 拆分 extractor adapter 与 rules |
-| report_adapters.py | 页面发现 + 行读取 + 主表计算 + 合理性 | 1、3、4 重合 | 拆分 profile discover 与 rules |
-| note_reconciliation.py | 附注定位 + 表格恢复 + 候选判断 + 比较 | 2 和 3 重合 | 拆成 note organizer 与 note checker |
-| note_resolution.py | 规则加载 + 期间 + 候选 + 比较 | 偏 2/3 | 保留为审核共享契约或继续细拆 |
-| presentation_rules.py | 规则加载 + 列示转换 | 3 | 可保持独立 |
-| app.py process | 编排 + 旧 producer 调用 + 兼容投影写出 | 支撑层仍较大 | 阶段 2B 抽出 task/processing service，process 只编排 |
-| app.attach_reconciliation_result | 调用迁移 producer 并写 envelope/兼容投影 | 迁移桥 | 阶段 2B 切换到 DataOrganizer producer 后退出生产链 |
+| audit_core/extraction/pipeline.py | 旧提取 + evaluate_relations | `LEGACY / BASELINE ONLY` | 不作为生产事实入口 |
+| analysis_engine.py | 页面发现 + 行读取 + 主表计算 + 合理性 | `LEGACY / BASELINE ONLY` | 仅保留回归基线 |
+| report_adapters.py | 页面发现 + 行读取 + 主表计算 + 合理性 | `LEGACY / BASELINE ONLY` | 仅保留回归基线 |
+| note_reconciliation.py | 附注定位 + 表格恢复 + 候选判断 + 比较 | `LEGACY / BASELINE ONLY` | 阶段 3 抽象后退出基线 |
+| audit_core/organizer/pipeline.py | 事实目录 + 关系 + 同比 + 附注 + 覆盖 | 2、3、4 的当前生产实现 | 后续可继续拆成独立服务 |
+| app.py process | 文档读取 + 通用提取 + producer 调用 + 兼容投影 | 支撑层仍较大 | 阶段 2B 抽出 task/processing service |
+| app.attach_reconciliation_result | 旧结果 adapter 迁移桥 | `LEGACY / BASELINE ONLY` | 不在生产调用链 |
 | web/app_ext.js | 按 stage 覆盖原视图 | 展示层控制业务可见性 | 合并为单一状态机，不作为业务分流依据 |
 | app.evaluate, evidence_index | 范表/旧版辅助函数 | 当前主流程未使用 | 标记 legacy 或移除 |
 
@@ -716,50 +704,53 @@ app_ext.js render override
 ~~~text
 audit_core/
   contracts/
-    document.py       PageData, StatementSection, Table, TableCell       // 当前仍在 extraction/models.py
-    facts.py          AmountFact, Period, ReferenceTarget                // 已落地 audit_core/facts.py
+    document.py       DocumentPage, TableGrid, AmountCell, PendingAmount // 已落地
     results.py        CheckResult, ReviewDecision, UnifiedResultEnvelope, ResultProducer // 阶段 2A 已落地
   extractor/
-    reader.py
-    navigation.py
-    layout.py
-    structure.py
-    tables.py
-    quality.py
-    facts_builder.py
-    adapters/
-      xinhua.py
-      china_life.py
-      aia.py
+    reader.py         // 已落地
+    grid.py           // 已落地
+    headers.py        // 已落地
+    sections.py       // 已落地
+    facts.py          // 已落地：AmountFact + PendingAmount
+    pipeline.py       // 已落地：GenericExtractionPipeline
   organizer/
-    note_regions.py     // 已落地 extraction/regions.py
-    note_tree.py        // 已落地 extraction/note_tree.py
-    note_tables.py      // 已落地 extraction/tables.py + models.py
-    reference_binding.py // 已落地 reference_binding.py
+    fact_book.py      // 已落地：语义索引与候选决策
+    catalog.py        // 已落地：事实目录
+    relations.py      // 已落地：通用关系规则执行
+    movement.py       // 已落地：同比变动
+    notes.py          // 已落地：事实级附注匹配
+    coverage.py       // 已落地：覆盖状态
+    pipeline.py       // 已落地：DataOrganizer
+    producer.py       // 已落地：DataOrganizerProducer
+  facts.py            // AmountFact, FactCollection 与旧兼容投影
   reconciliation/
-    candidate_search.py // 已落地 candidate_search.py
-    presentation_rules.py // 已落地 presentation_rules.py
-    main_table_rules.py
-    cross_table_rules.py
-    note_engine.py
-    note_totals.py
-    movement.py
-    engine.py          // 已落地 reconciliation/engine.py
-    diff.py            // 已落地 task_diff.py
+    engine.py         // 兼容 ReconciliationResult 投影
+    diff.py           // 已落地 task_diff.py
   semantics/
-    terminology.py
-    relations.py       // 已落地 semantics/relations.py
+    terminology.py    // 已落地
   application/
-    task_service.py
-    export_service.py
+    query_service.py  // 阶段 2A 已落地
+    review_service.py // 阶段 2A 已落地
+    view_snapshot.py  // 阶段 2A 已落地
+  presentation/
+    view_models.py    // 阶段 2A 已落地
+    excel_export.py   // 阶段 2A 已落地
+    json_export.py    // 阶段 2A 已落地
 ~~~
 
-当前已完成领域对象、附注组织和统一结果层；尚未完成的是发行适配器、主表规则、附注核对逻辑和任务服务的进一步拆层。
+当前已完成统一结果契约、消费者分层、AmountFact 唯一组织入口、通用报表目录、关系、同比、附注事实匹配和覆盖率。尚未完成的是前端彻底拆分、删除生产兼容投影、完整附注发现/跨页续表以及阶段 3 的工作簿语义最终对齐。
 
 ## 13. 每个文件按四分区归类
 
 ### 提取器
 
+- audit_core/contracts/document.py
+- audit_core/extractor/reader.py
+- audit_core/extractor/grid.py
+- audit_core/extractor/headers.py
+- audit_core/extractor/sections.py
+- audit_core/extractor/facts.py
+- audit_core/extractor/pipeline.py
 - audit_core/extraction/document.py
 - audit_core/extraction/navigation.py
 - audit_core/extraction/layout.py
@@ -768,7 +759,7 @@ audit_core/
 - audit_core/extraction/structure.py
 - audit_core/extraction/amounts.py
 - audit_core/extraction/models.py 中 Evidence/CandidateRegion/SourceCell/ExtractionRecord/StatementSection
-- audit_core/extraction/pipeline.py
+- audit_core/extraction/pipeline.py（LEGACY / BASELINE ONLY）
 - audit_core/extraction/semantics.py
 - audit_core/facts.py 的 period_from_label/amount_fact_from_record/facts_from_records
 - audit_core/semantics/terminology.py
@@ -778,16 +769,29 @@ audit_core/
 
 ### 数据组织器
 
+- audit_core/facts.py 的 FactCollection
+- audit_core/organizer/fact_book.py
+- audit_core/organizer/catalog.py
+- audit_core/organizer/relations.py
+- audit_core/organizer/movement.py
+- audit_core/organizer/notes.py
+- audit_core/organizer/coverage.py
+- audit_core/organizer/pipeline.py
+- audit_core/organizer/producer.py
 - audit_core/extraction/regions.py
 - audit_core/extraction/note_tree.py
 - audit_core/extraction/models.py 中 Table/TableColumn/TableCell
 - audit_core/extraction/tables.py 的 table_from_rows
 - audit_core/reference_binding.py
-- note_reconciliation.py 中的 references、_main_note_rows、_note_heads、_note_tables 部分
+- note_reconciliation.py 中的附注组织部分（LEGACY / BASELINE ONLY）
 - report_adapters.py 的 section.columns 和章节组织部分
 
 ### 数字核对器
 
+- audit_core/organizer/relations.py
+- audit_core/organizer/notes.py
+- audit_core/organizer/fact_book.py
+- audit_core/organizer/coverage.py
 - audit_core/extraction/relations.py
 - audit_core/facts.py
 - audit_core/units.py
@@ -797,18 +801,18 @@ audit_core/
 - audit_core/reconciliation/engine.py
 - audit_core/reconciliation/models.py
 - audit_core/note_resolution.py
-- analysis_engine.py 的 CHECKS 和 analyze 计算部分
-- report_adapters.py 的 JSON 规则执行和 analyze 计算部分
-- note_reconciliation.py 的 compare_amounts、resolve_period、candidate_record、内部小计部分
-- app.py generic_relation_result
+- analysis_engine.py 的 CHECKS 和 analyze 计算部分（LEGACY / BASELINE ONLY）
+- report_adapters.py 的 JSON 规则执行和 analyze 计算部分（LEGACY / BASELINE ONLY）
+- note_reconciliation.py 的 compare_amounts、resolve_period、candidate_record、内部小计部分（LEGACY / BASELINE ONLY）
 
 ### 合理性分析器
 
+- audit_core/organizer/movement.py
 - report_adapters.py movement_checks
 - analysis_engine.py 对 movement_checks 的调用
 - app.py analysis_section
 - web/app.js 合理性视图
-- 建议目标：独立 reconciliation/movement.py
+- 上述旧调用均为 `LEGACY / BASELINE ONLY`
 
 ### 支撑层
 
@@ -829,15 +833,24 @@ audit_core/
 
 | 文件 | 行数量级 | 主要职责 |
 | --- | ---: | --- |
-| app.py | 1134 | HTTP、任务、编排、统一结果桥接、服务启动与端口回退、导出 |
-| analysis_engine.py | 156 | 新华主表适配；规则与标题来自 JSON |
-| report_adapters.py | 359 | JSON 适配器加载、已知发行人主表规则和变动筛查 |
-| note_reconciliation.py | 1027 | 附注组织、主表与附注核对 |
+| app.py | 1292 | HTTP、任务、通用提取与 DataOrganizer 编排、兼容投影、服务启动与端口回退、导出 |
+| analysis_engine.py | 156 | LEGACY / BASELINE ONLY：新华主表适配 |
+| report_adapters.py | 359 | LEGACY / BASELINE ONLY：已知发行人主表规则和变动筛查 |
+| note_reconciliation.py | 1027 | LEGACY / BASELINE ONLY：附注组织、主表与附注核对 |
 | report_profiles.py | 108 | 发行人注册与配置 |
 | desktop.py | 82 | 桌面应用 |
 | launcher.py | 99 | 启动与依赖检查 |
 | local_server.py | 48 | 本地 HTTP 服务 |
-| audit_core/facts.py | 266 | 金额事实、目标、期间、候选决策和事实投影 |
+| audit_core/facts.py | 319 | AmountFact、FactCollection、目标、期间、候选决策和兼容事实投影 |
+| audit_core/organizer/fact_book.py | 229 | FactBook 索引、唯一选择和多候选拒判 |
+| audit_core/organizer/catalog.py | 75 | 从事实生成报表目录 |
+| audit_core/organizer/relations.py | 225 | 通用关系规则加载与事实执行 |
+| audit_core/organizer/movement.py | 110 | 同比变动筛查 |
+| audit_core/organizer/notes.py | 113 | 事实级主表/附注匹配 |
+| audit_core/organizer/coverage.py | 68 | 覆盖率和附注引用状态 |
+| audit_core/organizer/pipeline.py | 156 | DataOrganizer ResultProducer |
+| audit_core/organizer/producer.py | 19 | DataOrganizerProducer |
+| migration/legacy_source_projection.py | 36 | envelope 到旧任务字段的兼容投影 |
 | audit_core/units.py | 18 | 金额单位换算族 |
 | audit_core/candidate_search.py | 38 | 候选结构筛选 |
 | audit_core/reference_binding.py | 26 | 附注引用口径绑定 |
@@ -853,10 +866,10 @@ audit_core/
 | audit_core/extraction/models.py | 200 | 提取与附注数据类 |
 | audit_core/extraction/navigation.py | 661 | 目录导航与页差 |
 | audit_core/extraction/note_tree.py | 95 | NoteNode 与附注树 |
-| audit_core/extraction/pipeline.py | 294 | 提取流水线 |
+| audit_core/extraction/pipeline.py | 294 | LEGACY / BASELINE ONLY：旧提取流水线 |
 | audit_core/extraction/quality.py | 34 | 质量评估 |
 | audit_core/extraction/regions.py | 43 | 附注区域选择 |
-| audit_core/extraction/relations.py | 135 | 通用关系 |
+| audit_core/extraction/relations.py | 135 | LEGACY / BASELINE ONLY：旧通用关系 |
 | audit_core/extraction/semantics.py | 38 | 科目匹配包装 |
 | audit_core/extraction/structure.py | 181 | 报表结构与行候选 |
 | audit_core/extraction/tables.py | 90 | 行单元格恢复与结构化附注表 |
@@ -881,6 +894,8 @@ audit_core/
 | --- | --- |
 | config/report_profiles.json | 发行人配置 |
 | config/terminology.default.json | 默认术语 |
+| config/generic_table_grammar.json | 通用表格语法 |
+| config/generic_relation_rules.json | 生产通用关系规则 |
 | config/note_aliases.json | 附注别名和行映射 |
 | config/presentation_rules.json | 列示方向规则 |
 | config/report_adapter_rules.json | 已知发行人独立适配定义和主表规则 |
@@ -908,18 +923,22 @@ audit_core/
 - ReviewDecision 独立保存、原始结论不变、复核状态恢复；
 - GUI 不读取 `file.results`；
 - Excel 从 ViewModel 生成并保持 14 张工作表；
-- 中国人寿 2024/2025 真实样本闭环：2024 年 272 条、2025 年 190 条，结果数量、顺序、ID、结论、金额和证据数一致。
+- 阶段 1 `FactCollection`、`FactBook`、多候选拒判、来源约束、关系容差、同比、附注匹配和 ResultProducer 接口；
+- `app.process()` 集成测试确认旧分析器、旧提取流水线和旧适配入口未被调用；
+- 阶段 1 结果经 QueryService ViewModel 与 Excel 消费链闭环；
+- 中国人寿 2024/2025 真实样本阶段 1 门槛通过，全部检查结果均可回溯到 `fact_id`；
+- 阶段 2A 基线仍保留：旧分析器经适配器生成的 2024/2025 工作簿语义快照为 272/190 条、14 张工作表。
 
-最近完整回归结果：`103` 项测试通过，`1` 项因本机缺少 Tesseract 按既有条件跳过。
+最近完整回归结果：`121` 项测试通过，耗时约 601 秒。
 
-真实样本验收输出：2024/2025 工作簿均为 14 张表；2024 数字核对 123 行、合理性 70 行；2025 数字核对 112 行、合理性 45 行。
+阶段 1 真实样本输出：2024 年 253 条事实、6 个主表目录、43 条检查结果；2025 年 161 条事实、6 个主表目录、27 条检查结果。阶段 2A 的旧工作簿语义快照继续作为阶段 3 的最终裁判。
 
 常用检查命令：
 
 ~~~powershell
 python -m unittest tests.test_startup -v
 python -m unittest discover -s tests -q
-python -m compileall -q app.py analysis_engine.py note_reconciliation.py report_adapters.py audit_core tests
+python -m compileall -q app.py audit_core application migration presentation tests
 node --check web/api_client.js
 node --check web/app.js
 node --check web/app_ext.js
@@ -933,12 +952,10 @@ launcher/desktop/local_server
   -> app.Handler
        -> app.process
             -> app.extract -> extract_document
-            -> ExtractionPipeline 或 analysis_engine/report_adapters
-            -> facts_from_records / facts_from_table
-            -> note_reconciliation（regions + NoteNode + Table + compare）
-            -> evaluate_relations / movement_checks
-            -> LegacyResultAdapter -> UnifiedResultEnvelope
-            -> envelope 派生的 catalog/results/reconciliation_result 兼容投影
+            -> GenericExtractionPipeline
+            -> AmountFact + FactCollection
+            -> DataOrganizer -> UnifiedResultEnvelope
+            -> legacy_source_projection（仅旧字段兼容投影）
             -> save_task
        -> QueryService -> Task/Result/Detail ViewModel
        -> /api/tasks/{id}/view
@@ -947,4 +964,4 @@ launcher/desktop/local_server
        -> web/api_client.js -> web/app.js + web/app_ext.js
 ~~~
 
-阶段 2A 已冻结统一结果与 ViewModel 契约，旧发行人 producer 只能经迁移适配器进入展示链。阶段 2B 将把 DataOrganizer 实现为同一 ResultProducer，并把前端彻底拆分为 api_client/task_store/selectors/renderers，删除生产链兼容投影。
+阶段 2A 已冻结统一结果与 ViewModel 契约，阶段 1 已让 DataOrganizer 成为生产 producer，并保证所有检查结果可追溯到 AmountFact。阶段 2B 将把前端彻底拆分为 api_client/task_store/selectors/renderers，并将任务与处理编排移出 app.py；阶段 3 再完成旧工作簿语义对齐和通用提取质量提升。
