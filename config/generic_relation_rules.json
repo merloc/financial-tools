@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "rules_version": "2026.11.28",
+  "description": "跨发行人通用财务报表关系；规则只使用术语概念 ID，不包含公司名、固定页码或目标金额",
+  "rules": [
+    {
+      "id": "GEN-BS01",
+      "statement": "资产负债表",
+      "target": "bs-assets-total",
+      "operands": [
+        {"concept": "bs-liabilities-total", "sign": 1},
+        {"concept": "bs-equity-total", "sign": 1}
+      ],
+      "description": "资产总计 = 负债合计 + 股东权益合计",
+      "formula_display": "负债合计 + 股东权益合计",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-BS02",
+      "statement": "资产负债表",
+      "target": "bs-liabilities-equity",
+      "operands": [
+        {"concept": "bs-liabilities-total", "sign": 1},
+        {"concept": "bs-equity-total", "sign": 1}
+      ],
+      "description": "负债及股东权益总计 = 负债合计 + 股东权益合计",
+      "formula_display": "负债合计 + 股东权益合计",
+      "tolerance": "1"
+    },
+    {
+      "id": "GEN-BS03",
+      "statement": "资产负债表",
+      "target": "bs-assets-total",
+      "operands": [
+        {"concept": "bs-liabilities-equity", "sign": 1}
+      ],
+      "description": "资产总计与负债及股东权益总计同口径相等",
+      "formula_display": "负债及股东权益总计",
+      "tolerance": "0"
+    },
+    {
+      "id": "GEN-CF01",
+      "statement": "现金流量表",
+      "target": "cf-ending-cash",
+      "operands": [
+        {"concept": "cf-beginning-cash", "sign": 1},
+        {"concept": "cf-cash-net-change", "sign": 1}
+      ],
+      "description": "年末现金及现金等价物余额 = 年初余额 + 本年净增加额",
+      "formula_display": "年初现金及现金等价物余额 + 现金及现金等价物净增加额",
+      "tolerance": "1"
+    }
+  ]
+}

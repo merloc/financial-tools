@@ -291,6 +291,7 @@ class UnifiedResultEnvelope:
     coverage: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     reviews: list[ReviewDecision] = field(default_factory=list)
+    candidate_decisions: list[dict[str, Any]] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     schema_version: int = RESULT_SCHEMA_VERSION
 
@@ -330,6 +331,7 @@ class UnifiedResultEnvelope:
             "coverage": dict(self.coverage),
             "diagnostics": dict(self.diagnostics),
             "reviews": [review.to_dict() for review in self.reviews],
+            "candidate_decisions": list(self.candidate_decisions),
             "metadata": dict(self.metadata),
         }
 
@@ -344,6 +346,7 @@ class UnifiedResultEnvelope:
             coverage=dict(data.get("coverage") or {}),
             diagnostics=dict(data.get("diagnostics") or {}),
             reviews=list(data.get("reviews") or []),
+            candidate_decisions=list(data.get("candidate_decisions") or []),
             metadata=dict(data.get("metadata") or {}),
         )
 
@@ -360,6 +363,7 @@ class ProcessingContext:
     note_catalog: list[dict[str, Any]] = field(default_factory=list)
     note_checks: list[dict[str, Any]] = field(default_factory=list)
     facts: list[dict[str, Any]] = field(default_factory=list)
+    fact_collection: Any = None
     coverage: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)

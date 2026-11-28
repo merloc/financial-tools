@@ -1,0 +1,156 @@
+"""Fact-only DataOrganizer implementing the shared ResultProducer boundary."""
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any, Iterable
+
+from audit_core.contracts.results import (
+    CheckResult,
+    ProcessingContext,
+    ResultProducer,
+    ReviewDecision,
+    UnifiedResultEnvelope,
+)
+from audit_core.facts import AmountFact, CandidateDecision, FactCollection
+
+from .catalog import build_catalog
+from .coverage import build_coverage
+from .fact_book import FactBook
+from .movement import evaluate_movements
+from .notes import evaluate_notes
+from .relations import evaluate_relations, load_relation_rules
+
+ORGANIZER_VERSION = "data-organizer-phase1"
+
+
+def _source_ref(source: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(source.get("id") or ""),
+        "name": str(source.get("name") or ""),
+        "company": str(source.get("company") or ""),
+        "year": str(source.get("year") or ""),
+        "status": str(source.get("status") or ""),
+        "sha256": str(source.get("sha256") or (source.get("diagnostics") or {}).get("input", {}).get("sha256") or ""),
+        "pages": source.get("pages"),
+        "stored": source.get("stored"),
+        "error": source.get("error", ""),
+        "analysis_warning": source.get("analysis_warning", ""),
+    }
+
+
+def _dedupe_decisions(decisions: Iterable[CandidateDecision]) -> list[dict[str, Any]]:
+    unique: dict[tuple[str, tuple[str, ...], bool], CandidateDecision] = {}
+    for decision in decisions:
+        marker = (decision.fact_id, tuple(decision.reasons), decision.selected)
+        unique.setdefault(marker, decision)
+    return [unique[key].to_dict() for key in sorted(unique)]
+
+
+def _review_list(context: ProcessingContext, checks: list[CheckResult]) -> list[ReviewDecision]:
+    reviews: dict[str, ReviewDecision] = {}
+    for item in context.previous_reviews:
+        review = item if isinstance(item, ReviewDecision) else ReviewDecision.from_dict(item)
+        reviews[review.result_key] = review
+    for item in context.source.get("review_decisions") or []:
+        if isinstance(item, dict):
+            review = ReviewDecision.from_dict(item)
+            reviews[review.result_key] = review
+    for check in checks:
+        review = reviews.get(check.key)
+        if review is not None:
+            check.review = review
+    return list(reviews.values())
+
+
+class DataOrganizer:
+    """Organize extracted facts into reports, checks, notes and coverage."""
+
+    version = ORGANIZER_VERSION
+
+    def __init__(self, terminology: Any = None, *, rules_path: str | None = None,
+                 movement_threshold: Decimal = Decimal("1")):
+        self.terminology = terminology
+        self.rules, self.rules_meta = load_relation_rules(rules_path)
+        self.movement_threshold = movement_threshold
+
+    def run(self, collection: FactCollection, *, task_id: str, source: dict[str, Any],
+            stage: str = "reconciliation", diagnostics: dict[str, Any] | None = None,
+            metadata: dict[str, Any] | None = None,
+            previous_reviews: Iterable[ReviewDecision | dict[str, Any]] = ()) -> UnifiedResultEnvelope:
+        if not isinstance(collection, FactCollection):
+            collection = FactCollection.from_dict(dict(collection or {}))
+        book = FactBook(collection)
+        source_id = str(source.get("id") or "")
+        source_name = str(source.get("name") or "")
+        checks: list[CheckResult] = []
+        candidate_decisions: list[CandidateDecision] = []
+        if stage != "extraction":
+            relation_checks, relation_decisions = evaluate_relations(
+                book, self.rules, source_id=source_id, source_name=source_name)
+            movement_checks, movement_decisions = evaluate_movements(
+                book, source_id=source_id, source_name=source_name,
+                threshold=self.movement_threshold)
+            note_checks, note_decisions = evaluate_notes(
+                book, source_id=source_id, source_name=source_name)
+            checks = [*relation_checks, *note_checks, *movement_checks]
+            candidate_decisions = [*relation_decisions, *note_decisions, *movement_decisions]
+        catalog = build_catalog(collection.facts, checks=checks)
+        coverage = build_coverage(collection, catalog, checks)
+        reviews = _review_list(ProcessingContext(
+            task_id=task_id,
+            source=source,
+            previous_reviews=previous_reviews,
+        ), checks)
+        organizer_diagnostics = {
+            "producer": "data_organizer",
+            "version": self.version,
+            "stage": stage,
+            "fact_count": len(collection.facts),
+            "pending_count": len(collection.pending),
+            "check_count": len(checks),
+            "numeric_check_count": sum(check.kind == "numeric_reconciliation" for check in checks),
+            "note_check_count": sum(check.kind == "note_reconciliation" for check in checks),
+            "movement_check_count": sum(check.kind == "reasonableness" for check in checks),
+            "candidate_decision_count": len(candidate_decisions),
+            "rules": self.rules_meta,
+            "boundary": "FACT_ONLY; no PDF, OCR or legacy extraction record was read",
+        }
+        final_diagnostics = dict(diagnostics if diagnostics is not None else collection.diagnostics)
+        final_diagnostics["organizer"] = organizer_diagnostics
+        final_metadata = {
+            "stage": stage,
+            "producer": "data_organizer",
+            "organizer_version": self.version,
+            "rules_version": self.rules_meta.get("rules_version", ""),
+            **dict(metadata or {}),
+        }
+        return UnifiedResultEnvelope(
+            source=_source_ref(source),
+            catalog=catalog,
+            facts=[fact.to_dict() for fact in collection.facts],
+            checks=checks,
+            coverage=coverage,
+            diagnostics=final_diagnostics,
+            reviews=reviews,
+            candidate_decisions=_dedupe_decisions(candidate_decisions),
+            metadata=final_metadata,
+        )
+
+    def produce(self, context: ProcessingContext) -> UnifiedResultEnvelope:
+        collection = context.fact_collection
+        if collection is None:
+            collection = FactCollection(facts=context.facts,
+                                        diagnostics=context.diagnostics)
+        return self.run(
+            collection,
+            task_id=context.task_id,
+            source=context.source,
+            stage=context.stage,
+            diagnostics=context.diagnostics,
+            metadata=context.metadata,
+            previous_reviews=context.previous_reviews,
+        )
+
+
+__all__ = ["DataOrganizer", "ORGANIZER_VERSION", "ResultProducer"]
+

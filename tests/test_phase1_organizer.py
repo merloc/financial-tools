@@ -1,0 +1,176 @@
+import ast
+import json
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from audit_core.contracts.results import ProcessingContext, ResultProducer
+from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.organizer import DataOrganizerProducer, FactBook
+from audit_core.organizer.notes import evaluate_notes
+from audit_core.organizer.relations import evaluate_relations, load_relation_rules
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fact(concept, value, *, statement="资产负债表", period_year="2024", scope="合并",
+         raw_label=None, note_reference="", fact_id=None, page=10,
+         source_type="PRIMARY_STATEMENT", table_id="T"):
+    as_of = f"{period_year}-12-31"
+    period = Period("flow", start_date=f"{period_year}-01-01", end_date=as_of) if statement in {
+        "利润表", "现金流量表", "收入表", "全面收入表"
+    } else Period("as_of", as_of=as_of)
+    return AmountFact(
+        id=fact_id or f"{concept}-{scope}-{period_year}-{table_id}",
+        document_sha256="hash",
+        raw_amount=str(value),
+        value=Decimal(str(value)),
+        page=page,
+        location=f"table:{table_id}:row:1",
+        entity="issuer",
+        scope=scope,
+        concept_id=concept,
+        period=period,
+        measure_role="reported_amount",
+        currency="人民币",
+        unit="百万元",
+        source_type=source_type,
+        source_path=(table_id, "row:1"),
+        method="pdf-text",
+        confidence=0.9,
+        evidence={
+            "raw_label": raw_label or concept,
+            "standard_label": raw_label or concept,
+            "statement_type": statement,
+            "table_id": table_id,
+            "table_title": f"{statement}表",
+            "row_index": 1,
+            "column_index": 1,
+            "column_headers": [f"{period_year}年"],
+            "restatement": "unknown",
+            "note_reference": note_reference,
+            "bbox": [0, 0, 10, 10],
+            "source_text": f"{raw_label or concept} {value}",
+            "page_method": "pdf-text",
+        },
+    )
+
+
+class Phase1FactBookTests(unittest.TestCase):
+    def test_fact_collection_roundtrip_and_indexes(self):
+        cash = fact("cash", 10)
+        collection = FactCollection([cash], pending=[], diagnostics={"pipeline": "test"})
+        restored = FactCollection.from_dict(collection.to_dict())
+        self.assertEqual("10", restored.facts[0].to_dict()["value"])
+
+        book = FactBook(restored)
+        self.assertEqual(1, len(book.by_statement["资产负债表"]))
+        self.assertEqual(1, len(book.by_scope["合并"]))
+        self.assertEqual(1, len(book.by_concept["cash"]))
+        selection = book.unique(book.key_for(cash))
+        self.assertEqual("CONFIRMED", selection.reason_code)
+        self.assertEqual(cash.id, selection.fact.id)
+
+    def test_multiple_candidates_are_rejected_without_value_selection(self):
+        first = fact("cash", 10, table_id="A", fact_id="A")
+        second = fact("cash", 999, table_id="B", fact_id="B")
+        book = FactBook(FactCollection([first, second]))
+        selection = book.unique(book.key_for(first))
+        self.assertEqual("MULTIPLE_AMOUNT_CANDIDATES", selection.reason_code)
+        self.assertIsNone(selection.fact)
+        self.assertEqual({first.id, second.id}, {item.id for item in selection.candidates})
+        self.assertTrue(all(not decision.selected for decision in selection.decisions))
+
+    def test_source_constraint_resolves_only_without_value_comparison(self):
+        first = fact("cash", 10, table_id="A", fact_id="A")
+        second = fact("cash", 999, table_id="B", fact_id="B")
+        book = FactBook(FactCollection([first, second]))
+        selection = book.unique(book.key_for(first), source_table_id="B")
+        self.assertEqual(second.id, selection.fact.id)
+
+
+class Phase1RelationTests(unittest.TestCase):
+    def test_configured_relation_uses_fact_ids_and_tolerance(self):
+        facts = [
+            fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),
+            fact("bs-equity-total", 40), fact("bs-liabilities-equity", 100),
+        ]
+        rules, metadata = load_relation_rules()
+        checks, decisions = evaluate_relations(FactBook(FactCollection(facts)), rules,
+                                               source_id="src", source_name="sample.pdf")
+        self.assertTrue(metadata["sha256"])
+        self.assertEqual(3, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertIn("100", {item["value"] for item in checks[0].evidence})
+        self.assertTrue(checks[0].metadata["evidence_fact_ids"])
+        self.assertTrue(decisions)
+
+    def test_missing_operand_is_explicit_not_guessed(self):
+        facts = [fact("bs-assets-total", 100)]
+        rules, _ = load_relation_rules()
+        checks, _ = evaluate_relations(FactBook(FactCollection(facts)), rules,
+                                       source_id="src", source_name="sample.pdf")
+        self.assertEqual("无法核对", checks[0].conclusion)
+        self.assertEqual("EVIDENCE_INCOMPLETE", checks[0].resolution_status)
+        self.assertIn("bs-liabilities-total:NOT_FOUND_AMOUNT",
+                      checks[0].metadata["missing_reasons"])
+
+    def test_rule_file_is_schema_valid_and_issuer_neutral(self):
+        text = (ROOT / "config" / "generic_relation_rules.json").read_text(encoding="utf-8")
+        data = json.loads(text)
+        self.assertEqual(1, data["schema_version"])
+        for issuer in ("中国人寿", "新华保险", "友邦保险", "中国人保"):
+            self.assertNotIn(issuer, text)
+
+
+class Phase1NoteAndProducerTests(unittest.TestCase):
+    def test_note_match_and_missing_note_use_only_fact_metadata(self):
+        main = fact("bs-cash", 50, note_reference="8", fact_id="main-cash", table_id="MAIN")
+        note = fact("bs-cash", 50, statement="附注", note_reference="8",
+                    source_type="CITED_NOTE", fact_id="note-cash", table_id="NOTE")
+        checks, decisions = evaluate_notes(FactBook(FactCollection([main, note])),
+                                           source_id="src", source_name="sample.pdf")
+        self.assertEqual(1, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertEqual({"main-cash", "note-cash"}, set(checks[0].metadata["evidence_fact_ids"]))
+        self.assertIn("note-cash", {decision.fact_id for decision in decisions})
+
+        missing_checks, _ = evaluate_notes(FactBook(FactCollection([main])),
+                                           source_id="src", source_name="sample.pdf")
+        self.assertEqual("无法核对", missing_checks[0].conclusion)
+        self.assertEqual("NOT_FOUND_AMOUNT", missing_checks[0].resolution_status)
+
+    def test_data_organizer_implements_result_producer_without_reading_pdf(self):
+        facts = [fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),
+                 fact("bs-equity-total", 40), fact("bs-liabilities-equity", 100)]
+        producer = DataOrganizerProducer()
+        self.assertIsInstance(producer, ResultProducer)
+        envelope = producer.produce(ProcessingContext(
+            task_id="task", source={"id": "src", "name": "sample.pdf", "status": "done"},
+            stage="reconciliation",
+            fact_collection=FactCollection(facts, diagnostics={"pipeline_version": "generic"}),
+            metadata={"application_version": "test"},
+        ))
+        self.assertEqual("data_organizer", envelope.metadata["producer"])
+        self.assertGreaterEqual(len(envelope.checks), 3)
+        self.assertTrue(all(check.evidence for check in envelope.checks))
+        self.assertEqual(len(facts), envelope.coverage["fact_count"])
+        self.assertEqual("FACT_ONLY; no PDF, OCR or legacy extraction record was read",
+                         envelope.diagnostics["organizer"]["boundary"])
+
+        forbidden = {"fitz", "pymupdf", "audit_core.extraction", "analysis_engine",
+                     "report_adapters", "note_reconciliation"}
+        imported = set()
+        for path in (ROOT / "audit_core" / "organizer").glob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module)
+        self.assertFalse(forbidden & imported, forbidden & imported)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

@@ -1,11 +1,22 @@
 """Project recovered table cells into AmountFact or explicit pending evidence."""
 from __future__ import annotations
 
-from audit_core.facts import AmountFact, Period
+import re
+
+from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 
 from audit_core.contracts.document import AmountCell, PendingAmount, TableGrid
 
 LOW_CONFIDENCE_THRESHOLD = 0.75
+
+_CHINESE_NUMERALS = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
+    "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12, "十三": 13,
+    "十四": 14, "十五": 15, "十六": 16, "十七": 17, "十八": 18,
+    "十九": 19, "二十": 20, "二十一": 21, "二十二": 22, "二十三": 23,
+    "二十四": 24, "二十五": 25, "二十六": 26, "二十七": 27, "二十八": 28,
+    "二十九": 29, "三十": 30,
+}
 
 
 def _period_object(period):
@@ -18,6 +29,15 @@ def _period_object(period):
         return Period("flow", start_date=f"{year}-01-01", end_date=f"{year}-12-31",
                       restatement=restatement)
     return Period("unknown", restatement=restatement)
+
+
+def _note_reference(table: TableGrid) -> str:
+    text = str(table.title or "")
+    digit = re.search(r"(?<!\d)(\d{1,2})(?=[、.．])", text)
+    if digit:
+        return digit.group(1)
+    chinese = re.search(r"^\s*(二?十[一二三四五六七八九]?|十[一二三四五六七八九]?|[一二三四五六七八九])\s*[、.．]", text)
+    return str(_CHINESE_NUMERALS.get(chinese.group(1), "")) if chinese else ""
 
 
 def _match_concept(terminology, label, statement, industry):
@@ -99,12 +119,16 @@ def amount_cells_from_table(table, terminology=None, industry=""):
     return cells, pending
 
 
-def facts_from_cells(cells, document_sha256, entity=""):
+def facts_from_cells(cells, document_sha256, entity="", tables=None):
+    table_by_id = {table.id: table for table in (tables or [])}
     facts = []
     for cell in cells:
         if cell.status != "bound" or cell.value is None:
             continue
+        table = table_by_id.get(cell.table_id)
         period = _period_object(cell.period)
+        statement_type = table.statement_type if table else "未识别表格"
+        note_reference = _note_reference(table) if table else ""
         facts.append(AmountFact(
             id=f"GFACT-{cell.table_id}-{cell.row}-{cell.column}",
             document_sha256=document_sha256,
@@ -124,8 +148,23 @@ def facts_from_cells(cells, document_sha256, entity=""):
             method=cell.method,
             confidence=cell.confidence,
             evidence={
-                "label": cell.label, "bbox": cell.bbox,
-                "period": cell.period, "concept_name": cell.concept_name,
+                "raw_label": cell.label,
+                "standard_label": cell.concept_name,
+                "statement_type": statement_type,
+                "table_id": cell.table_id,
+                "table_title": table.title if table else "",
+                "row_index": cell.row,
+                "column_index": cell.column,
+                "column_headers": list(table.columns[cell.column].header_texts)
+                if table and 0 <= cell.column < len(table.columns) else [],
+                "restatement": str((cell.period or {}).get("restatement") or "unknown"),
+                "note_reference": note_reference,
+                "bbox": cell.bbox,
+                "source_text": f"{cell.label} {cell.raw_amount}".strip(),
+                "page_method": table.source_method if table else cell.method,
+                "label": cell.label,
+                "period": cell.period,
+                "concept_name": cell.concept_name,
             },
         ))
     return facts
@@ -140,5 +179,5 @@ def extract_table_facts(tables, terminology, document_sha256, entity="", industr
         )
         amount_cells.extend(table_cells)
         pending.extend(table_pending)
-    facts = facts_from_cells(amount_cells, document_sha256, entity)
+    facts = facts_from_cells(amount_cells, document_sha256, entity, tables)
     return amount_cells, facts, pending

@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from typing import Any, Iterable
 
+from .contracts.document import PendingAmount
+
 from .units import units_convertible
 
 
@@ -13,6 +15,13 @@ SCHEMA_VERSION = 2
 MATCH = "MATCH"
 UNKNOWN = "UNKNOWN"
 CONFLICT = "CONFLICT"
+
+MAIN_STATEMENTS = {"资产负债表", "利润表", "现金流量表", "收入表", "全面收入表", "股东权益变动表"}
+FACT_EVIDENCE_KEYS = (
+    "raw_label", "standard_label", "statement_type", "table_id", "table_title",
+    "row_index", "column_index", "column_headers", "restatement", "note_reference",
+    "bbox", "source_text", "page_method",
+)
 
 
 @dataclass(frozen=True)
@@ -101,6 +110,50 @@ class AmountFact:
             method=str(data.get("method") or ""),
             confidence=float(data.get("confidence") or 0),
             evidence=dict(data.get("evidence") or {}),
+        )
+
+
+@dataclass
+class FactCollection:
+    """The only fact input accepted by the DataOrganizer.
+
+    Bound physical cells become ``AmountFact`` objects.  Values that cannot be
+    tied to a complete semantic cell binding remain ``PendingAmount`` evidence
+    and are never promoted by later business logic.
+    """
+
+    facts: list[AmountFact] = field(default_factory=list)
+    pending: list[PendingAmount] = field(default_factory=list)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.facts = [item if isinstance(item, AmountFact) else AmountFact.from_dict(item)
+                      for item in self.facts]
+        self.pending = [item if isinstance(item, PendingAmount) else PendingAmount.from_dict(item)
+                        for item in self.pending]
+        self.diagnostics = dict(self.diagnostics)
+
+    @classmethod
+    def from_generic_result(cls, result: Any) -> "FactCollection":
+        return cls(
+            facts=list(getattr(result, "facts", []) or []),
+            pending=list(getattr(result, "pending_items", []) or []),
+            diagnostics=dict(getattr(result, "diagnostics", {}) or {}),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "facts": [fact.to_dict() for fact in self.facts],
+            "pending": [item.to_dict() for item in self.pending],
+            "diagnostics": dict(self.diagnostics),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FactCollection":
+        return cls(
+            facts=list(data.get("facts") or []),
+            pending=list(data.get("pending") or []),
+            diagnostics=dict(data.get("diagnostics") or {}),
         )
 
 
