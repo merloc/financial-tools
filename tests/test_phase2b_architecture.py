@@ -1,0 +1,124 @@
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+import app
+
+
+def extraction_task(task_id="f" * 32):
+    envelope = {
+        "schema_version": 1,
+        "source": {"id": "source", "name": "sample.pdf", "status": "done"},
+        "catalog": [{"name": "资产负债表", "pages": [1], "periods": ["2024"],
+                     "scopes": ["合并"], "currency": "人民币", "unit": "百万元"}],
+        "facts": [],
+        "checks": [],
+        "coverage": {},
+        "diagnostics": {},
+        "reviews": [],
+        "candidate_decisions": [],
+        "metadata": {"producer": "data_organizer"},
+    }
+    return {
+        "id": task_id,
+        "created": "2026-11-28T12:00:00+08:00",
+        "updated": "2026-11-28T12:01:00+08:00",
+        "status": "complete",
+        "stage": "extraction",
+        "generated_version": app.APP_VERSION,
+        "files": [{
+            "id": "source",
+            "name": "sample.pdf",
+            "company": "测试发行人",
+            "year": "2024",
+            "status": "done",
+            "pages": 1,
+            "result_envelope": envelope,
+            "review_decisions": [],
+            "generic_tables": [{"id": "GT-1", "statement_type": "资产负债表"}],
+            "generic_amount_cells": [{
+                "table_id": "GT-1", "row": 2, "column": 0,
+                "label": "货币资金", "raw_amount": "100", "value": "100",
+                "page": 1, "period": {"year": "2024"}, "scope": "合并",
+                "currency": "人民币", "unit": "百万元",
+                "concept_id": "bs-cash", "concept_name": "货币资金",
+                "method": "pdf-text", "confidence": 0.95,
+                "status": "bound", "reasons": [],
+            }],
+            "quality_report": {"pages_read": 1},
+            "candidate_regions": [],
+            "navigation": {"targets": []},
+        }],
+    }
+
+
+class Phase2BArchitectureTests(unittest.TestCase):
+    def test_browser_modules_are_served_and_no_monkey_patch_files_exist(self):
+        root = app.ROOT / "web"
+        self.assertFalse((root / "app.js").exists())
+        self.assertFalse((root / "app_ext.js").exists())
+        self.assertFalse((root / "config_status.js").exists())
+        server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            for path in ("/main.js", "/task_store.js", "/renderers/result_table.js"):
+                with urlopen(base + path) as response:
+                    payload = response.read().decode("utf-8")
+                self.assertIn("import", payload if path != "/main.js" else payload)
+                self.assertTrue(response.headers.get_content_type().startswith("text/") or
+                                response.headers.get_content_type() == "application/javascript")
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
+    def test_extraction_view_and_confirmation_use_independent_review_storage(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
+            task = extraction_task()
+            app.save_task(task)
+            server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            try:
+                with urlopen(base + f"/api/tasks/{task['id']}/view/extractions") as response:
+                    view = json.load(response)
+                self.assertEqual(1, len(view["records"]))
+                record = view["records"][0]
+                self.assertEqual("货币资金", record["rawSubject"])
+                self.assertEqual("资产负债表", record["statement"])
+                self.assertEqual("source:GT-1-2-0", record["key"])
+                request = Request(
+                    base + f"/api/tasks/{task['id']}/extractions/{quote(record['id'], safe='')}/confirm",
+                    data=json.dumps({
+                        "decision": "confirmed",
+                        "reviewer": "审核员",
+                        "reason": "金额与原文一致",
+                        "standard_concept": "货币资金",
+                    }).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(request) as response:
+                    saved = json.load(response)
+                self.assertEqual("confirmed", saved["status"])
+                persisted = app.get_task(task["id"])
+                source = persisted["files"][0]
+                self.assertEqual("confirmed", source["extraction_reviews"][0]["decision"])
+                self.assertNotIn("results", source)
+                self.assertNotIn("catalog", source)
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

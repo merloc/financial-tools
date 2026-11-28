@@ -155,17 +155,29 @@ class Phase2AQueryTests(unittest.TestCase):
             self.assertTrue(loaded["view_snapshot"])
             self.assertEqual([task["id"]], [item["id"] for item in summaries])
 
-    def test_frontend_only_reads_task_view_results(self):
+    def test_frontend_modules_read_view_models_without_monkey_patching(self):
         root = app.ROOT / "web"
-        app_js = (root / "app.js").read_text(encoding="utf-8")
-        ext_js = (root / "app_ext.js").read_text(encoding="utf-8")
-        config_js = (root / "config_status.js").read_text(encoding="utf-8")
-        for source in (app_js, ext_js, config_js):
-            self.assertNotIn("file.results", source)
-        self.assertIn("/api/tasks/${id}/view", app_js)
-        self.assertIn("view.results", app_js)
-        self.assertIn("view.stage === 'extraction' ? await api('/api/tasks/' + id) : {}", app_js)
-        self.assertIn("resultItems()", ext_js)
+        index = (root / "index.html").read_text(encoding="utf-8")
+        modules = [
+            "api_client.js", "task_store.js", "selectors.js", "utils.js", "main.js",
+            "renderers/task_list.js", "renderers/result_table.js",
+            "renderers/detail_panel.js", "renderers/review_form.js",
+            "renderers/extraction_view.js",
+        ]
+        source = "\n".join((root / path).read_text(encoding="utf-8") for path in modules)
+        self.assertIn('<script type="module" src="/main.js"></script>', index)
+        self.assertNotIn("app.js", index)
+        self.assertNotIn("app_ext.js", index)
+        self.assertNotIn("config_status.js", index)
+        self.assertNotIn("file.results", source)
+        self.assertNotIn("window.fetch", source)
+        self.assertNotIn("render = function", source)
+        self.assertNotIn("renderRows =", source)
+        self.assertNotIn("detail = async function", source)
+        self.assertIn("/api/tasks/${id}/view", (root / "task_store.js").read_text(encoding="utf-8"))
+        self.assertIn("task?.results", (root / "selectors.js").read_text(encoding="utf-8"))
+        self.assertIn("loadExtractionView", source)
+        self.assertIn("resultItems(state.task)", source)
 
 
 class Phase2AApiTests(unittest.TestCase):

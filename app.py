@@ -46,6 +46,7 @@ from application.processing_service import (
     project_extraction_metadata,
     runtime_diagnostics,
 )
+from application.extraction_service import ExtractionService
 from application.query_service import QueryService
 from application.review_service import ReviewService
 from application.task_service import (
@@ -633,9 +634,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parsed.path in ("/", "/index.html"):
                 return self.respond(200, (ROOT / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if parsed.path in ("/app.js", "/app_ext.js", "/api_client.js", "/config_status.js", "/style.css", "/catalog.css", "/config.css"):
-                typ = "text/javascript; charset=utf-8" if parsed.path.endswith(".js") else "text/css; charset=utf-8"
-                return self.respond(200, (ROOT / "web" / parsed.path[1:]).read_bytes(), typ)
+            web_root = (ROOT / "web").resolve()
+            static_path = (web_root / parsed.path.lstrip("/")).resolve()
+            if (
+                parsed.path.endswith((".js", ".css"))
+                and static_path.is_relative_to(web_root)
+                and static_path.is_file()
+            ):
+                content_type = mimetypes.guess_type(static_path.name)[0] or "application/octet-stream"
+                if content_type.startswith("text/") or content_type in ("application/javascript", "text/javascript"):
+                    content_type += "; charset=utf-8"
+                return self.respond(200, static_path.read_bytes(), content_type)
             if parts == ["api", "rules"]:
                 return self.respond(200, RULES)
             if parts == ["api", "health"]:
@@ -658,7 +667,12 @@ class Handler(BaseHTTPRequestHandler):
                     for task in sorted(tasks, key=lambda item: item.get("created") or "", reverse=True)
                 ])
             if len(parts) >= 3 and parts[:2] == ["api", "tasks"]:
-                task = get_view_task(parts[2]) if len(parts) > 3 and parts[3] == "view" else get_task(parts[2])
+                use_view_snapshot = (
+                    len(parts) > 3
+                    and parts[3] == "view"
+                    and not (len(parts) > 4 and parts[4] == "extractions")
+                )
+                task = get_view_task(parts[2]) if use_view_snapshot else get_task(parts[2])
                 if len(parts) == 3 or parts[3] == "export":
                     for source in task.get("files", []):
                         for region in source.get("candidate_regions", []):
@@ -684,13 +698,21 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, [item.to_dict() for item in service.coverage(task)])
                     if len(parts) == 5 and parts[4] == "reviews":
                         return self.respond(200, service.reviews(task))
+                    if len(parts) == 5 and parts[4] == "extractions":
+                        extraction_service = ExtractionService(current_version=APP_VERSION)
+                        return self.respond(200, extraction_service.task_view(task).to_dict())
                     if len(parts) == 6 and parts[4] == "results":
                         return self.respond(200, service.detail(task, parts[5]).to_dict())
+                    if len(parts) == 6 and parts[4] == "extractions":
+                        extraction_service = ExtractionService(current_version=APP_VERSION)
+                        return self.respond(200, extraction_service.detail(task, parts[5]))
                     raise FileNotFoundError("视图接口不存在")
                 if parts[3] == "extractions":
-                    return self.respond(200, extraction_records(task))
+                    extraction_service = ExtractionService(current_version=APP_VERSION)
+                    return self.respond(200, extraction_service.records(task, query))
                 if parts[3] == "pending":
-                    return self.respond(200, extraction_records(task, pending=True))
+                    extraction_service = ExtractionService(current_version=APP_VERSION)
+                    return self.respond(200, extraction_service.records(task, query, pending=True))
                 if parts[3] == "diagnostics":
                     body = diagnostic_log(task).encode("utf-8")
                     return self.respond(200, body, "text/plain; charset=utf-8", "annual_report_diagnostics.txt")
@@ -814,32 +836,26 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "extractions" and parts[5] == "confirm":
                 task = get_task(parts[2])
                 request = json.loads(body)
-                decision = request.get("decision", "confirmed")
-                if decision not in ("confirmed", "rejected"):
-                    raise ValueError("确认决定必须为 confirmed 或 rejected")
-                reviewer = str(request.get("reviewer", "")).strip()
-                reason = str(request.get("reason", "")).strip()
-                if not reviewer or not reason:
-                    raise ValueError("复核人和原因不能为空")
                 allowed = ("standard_concept", "period", "scope", "currency", "unit")
                 changes = {key: str(request[key]).strip() for key in allowed if key in request}
+                extraction_service = ExtractionService(
+                    current_version=APP_VERSION, timestamp=now()
+                )
                 for source in task.get("files", []):
-                    for collection in (source.get("extractions", []), source.get("pending_items", [])):
-                        for record in collection:
-                            if record.get("id") != parts[4]:
-                                continue
-                            before = {key: record.get(key) for key in changes}
-                            record["review"] = {"decision": decision, "before": before, "after": changes, "reason": reason, "reviewer": reviewer, "time": now()}
-                            record["status"] = decision
-                            record["pending_reasons"] = record.get("pending_reasons", [])
-                            task["extraction_stats"] = {
-                                "records": sum(len(item.get("extractions", [])) for item in task.get("files", [])),
-                                "pending": sum(len(extraction_records({"files": [item]}, pending=True)) for item in task.get("files", [])),
-                                "files": len(task.get("files", [])),
-                            }
-                            task["updated"] = now()
-                            save_task(task)
-                            return self.respond(200, record)
+                    try:
+                        record = extraction_service.save_confirmation(
+                            source,
+                            record_id=parts[4],
+                            decision=request.get("decision", "confirmed"),
+                            reviewer=request.get("reviewer", ""),
+                            reason=request.get("reason", ""),
+                            changes=changes,
+                        )
+                    except FileNotFoundError:
+                        continue
+                    task["updated"] = now()
+                    save_task(task)
+                    return self.respond(200, record)
                 raise FileNotFoundError("提取记录不存在")
             if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "results" and parts[5] == "review":
                 task = get_task(parts[2])
