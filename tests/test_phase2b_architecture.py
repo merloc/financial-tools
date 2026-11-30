@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -61,6 +62,29 @@ def extraction_task(task_id="f" * 32):
 
 
 class Phase2BArchitectureTests(unittest.TestCase):
+    def test_new_envelope_paths_do_not_import_migration_adapters(self):
+        probe = subprocess.run(
+            [
+                sys.executable, "-c",
+                "import sys, application.processing_service;"
+                "from application.query_service import QueryService;"
+                "from application.review_service import ReviewService;"
+                "source={'id':'s','name':'x','result_envelope':{"
+                "'schema_version':1,'source':{'id':'s','name':'x'},"
+                "'catalog':[],'facts':[],'checks':[],'coverage':{},'diagnostics':{},"
+                "'reviews':[],'candidate_decisions':[],'metadata':{}}};"
+                "assert QueryService().envelope_for_source(source).source_id == 's';"
+                "assert ReviewService().envelope_for_source(source).source_id == 's';"
+                "loaded=[m for m in sys.modules if m == 'migration' or m.startswith('migration.')];"
+                "raise SystemExit(1 if loaded else 0)",
+            ],
+            cwd=app.ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(0, probe.returncode, probe.stderr)
+
     def test_runtime_diagnostics_adapter_accepts_zero_arguments(self):
         service = app._processing_service()
         diagnostics = service.runtime_diagnostics_fn()

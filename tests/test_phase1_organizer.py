@@ -353,7 +353,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                 "id": task_id, "created": "2026-11-28", "updated": "2026-11-28",
                 "status": "processing", "stage": "reconciliation",
                 "files": [{"id": "source", "name": "sample.pdf", "stored": "source.pdf",
-                           "status": "queued", "results": []}],
+                           "status": "queued"}],
                 "generated_version": app.APP_VERSION,
             }
             extract_mock = Mock(return_value=synthetic_pages())
@@ -362,7 +362,9 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                  patch.object(app, "extract", extract_mock), \
                  patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
                  patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
-                 patch.object(app, "runtime_diagnostics", return_value={}):
+                 patch.object(app, "runtime_diagnostics", return_value={}), \
+                 patch("application.review_service.ReviewService.legacy_reviews",
+                       side_effect=AssertionError("new task touched legacy review reader")):
                 app.save_task(task)
                 app._processing_service(Phase1Terminology()).process(task_id)
 

@@ -45,7 +45,6 @@ from application.task_service import (
     task_metadata as _task_metadata,
 )
 from local_server import LocalHTTPServer, save_port
-from migration.legacy_source_projection import project_legacy_task
 from presentation.extraction_export import export_task_extraction
 from presentation.rule_catalog import load_rules
 
@@ -136,6 +135,13 @@ def set_task_closed(task_id, closed):
 
 def task_metadata(task):
     return _task_metadata(task, APP_VERSION)
+
+
+def _project_legacy_task(task, **kwargs):
+    """Load the old-task projection only when a compatibility route is used."""
+    from migration.legacy_source_projection import project_legacy_task
+
+    return project_legacy_task(task, **kwargs)
 
 
 def delete_tasks(task_ids):
@@ -254,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                             if "display_name" not in region:
                                 region["display_name"] = region_name(region)
                 if len(parts) == 3:
-                    task = project_legacy_task(
+                    task = _project_legacy_task(
                         task,
                         acquisition=task.get("stage") == "extraction",
                         generated_version=APP_VERSION,
@@ -305,13 +311,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not parent:
                         raise ValueError("任务没有来源任务")
                     try:
-                        earlier = project_legacy_task(
+                        earlier = _project_legacy_task(
                             get_task(parent), generated_version=APP_VERSION
                         )
                     except FileNotFoundError:
                         return self.respond(200, {"old_task_id": parent, "new_task_id": task["id"],
                                                   "status": "parent_deleted"})
-                    current = project_legacy_task(task, generated_version=APP_VERSION)
+                    current = _project_legacy_task(task, generated_version=APP_VERSION)
                     return self.respond(200, compare_tasks(earlier, current),
                                         "application/json; charset=utf-8", "annual_task_comparison.json")
                 if parts[3] == "export":

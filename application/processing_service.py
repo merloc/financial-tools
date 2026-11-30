@@ -19,7 +19,7 @@ from time import perf_counter
 from typing import Any, Callable
 
 
-from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelope
+from audit_core.contracts.results import ProcessingContext, ReviewDecision, UnifiedResultEnvelope
 from audit_core.extraction.document import tesseract_runtime
 from audit_core.extraction.layout import region_name
 from audit_core.extraction.methods import OCR_METHODS
@@ -328,8 +328,17 @@ class ProcessingService:
             envelope_payload = source.get("result_envelope")
             if envelope_payload:
                 previous_reviews = list(UnifiedResultEnvelope.from_dict(envelope_payload).reviews)
-            else:
+            elif source.get("review_decisions"):
+                previous_reviews = [
+                    ReviewDecision.from_dict(item)
+                    for item in source.get("review_decisions") or []
+                    if isinstance(item, dict)
+                ]
+            elif source.get("results") or source.get("reconciliation_result"):
+                # Partially migrated/old tasks only. New tasks have neither key
+                # and therefore never load the compatibility reader.
                 from application.review_service import ReviewService
+
                 previous_reviews = ReviewService().legacy_reviews(source)
             source_started = perf_counter()
             timings: dict[str, float] = {}

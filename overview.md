@@ -32,7 +32,7 @@
 | 工厂/依赖注入可替换性 | 7/10 | 处理链有多种可注入工厂和函数；但默认实现仍是模块级直接导入，尚未统一装配。 |
 | 功能分区与职责内聚 | 8/10 | 提取、组织、数字核对、合理性分析、展示和导出分区清楚；应用层仍承担较多支撑职责。 |
 | 贯穿式文件控制 | 5/10 | `app.py` 和 `processing_service.py` 仍横跨过多职责，是后续最值得重构的两处。 |
-| 生产/遗留代码隔离 | 8/10 | 旧分析链和旧提取流水线已删除，仅保留旧任务读取所需的兼容适配器、投影和 DTO。 |
+| 生产/遗留代码隔离 | 9/10 | 旧分析链和旧提取流水线已删除；新任务路径不再加载或调用迁移适配器，兼容逻辑仅在无 envelope 的旧任务分支惰性进入。 |
 | 架构测试可执行性 | 7/10 | 已有静态断言和导入边界测试，但部分测试依赖字符串匹配，不能持续阻止路由膨胀或新的跨层依赖。 |
 | **综合** | **约 7.5/10** | **架构已脱离原始单体脚本形态；下一步重点不是增加抽象层，而是收紧组合根、拆分处理枢纽并修正展示层依赖。** |
 
@@ -56,7 +56,7 @@
 | `presentation/` | 8 | 877 | ViewModel、API 序列化、Excel/JSON 导出 |
 | `migration/` | 3 | 277 | 旧结果适配与旧任务兼容投影 |
 | `web/` | 10 | 875 | 前端 API 客户端、状态、选择器、渲染器 |
-| `tests/` | 17 | 2,658 | 117 个测试方法 |
+| `tests/` | 17 | 2,684 | 118 个测试方法 |
 
 行数只用于识别复杂度热点，不代表代码质量或业务价值。
 
@@ -67,13 +67,13 @@
 | 层 | 入口/模块 | 核心职责 | 允许依赖 | 不应承担 |
 | --- | --- | --- | --- | --- |
 | 进程与传输入口 | `launcher.py`、`desktop.py`、`local_server.py`、`app.py` | 依赖检查、OCR 准备、端口占用处理、HTTP 服务、静态文件、路由装配 | application、presentation、migration 的公开入口 | 业务规则、表格解析、结果计算、批量修改任务业务状态 |
-| 应用编排 | `application/*.py` | 建任务、处理任务、查询/复核、导出、诊断、提取确认 | audit_core、presentation、migration 兼容边界 | HTML/DOM、低层 OCR 实现、发行人选型规则 |
+| 应用编排 | `application/*.py` | 建任务、处理任务、查询/复核、导出、诊断、提取确认 | audit_core、presentation；migration 仅限旧任务兼容分支惰性加载 | HTML/DOM、低层 OCR 实现、发行人选型规则 |
 | 契约与领域模型 | `audit_core/contracts/`、`audit_core/facts.py` | 输入输出契约、事实、期间、候选决策、处理上下文 | 标准库和自身基础工具 | HTTP、文件系统任务状态、GUI |
 | 文档提取 | `audit_core/extraction/` 的生产子模块、`audit_core/extractor/` | 读取 PDF/DOCX、页面恢复、OCR、表头绑定、表格恢复、`AmountFact` 生成 | 契约、配置、术语、OCR 工具 | 数字勾稽结论、合理性结论、Excel |
 | 数据组织与核对 | `audit_core/organizer/` | 事实去重/选择、目录、关系、附注、同比、覆盖状态、统一 envelope | `FactCollection/FactBook`、规则配置、结果契约 | 重新解析 PDF/OCR、读取旧 `results` |
 | 复核 | `application/review_service.py`、`ReviewDecision` | 人工决定独立保存与恢复 | envelope、任务存储 | 改写原始结论、证据或金额 |
 | 展示与导出 | `presentation/`、`web/` | ViewModel、API JSON、Excel/JSON、页面渲染 | ViewModel、稳定 API | 生产结果字典、解析逻辑、规则判定 |
-| 兼容与迁移 | `migration/`、顶层旧分析器 | 旧任务读取、旧结果适配、历史基线对照 | audit_core、旧顶层模块 | 被新任务生产链调用 |
+| 兼容与迁移 | `migration/` | 旧任务读取、旧结果适配、旧接口投影 | audit_core 合约与兼容 DTO | 被新任务生产或展示路径调用 |
 | 配置资源 | `config/*.json` | 术语、表头语法、通用关系、附注别名、展示规则、发行人注册表 | 只读加载 | 在代码中复制整份配置内容 |
 
 ### 2.2 生产主调用链
@@ -141,6 +141,21 @@ launcher.py / desktop.py
 - `audit_core/extraction/layout.py`、`structure.py`：仍有生产调用点，继续保留；
 - `report_profiles.py`：只保留公司识别与币种/单位默认值，不再解析或加载旧分析器。
 
+兼容层为什么不直接删除：
+
+- 已存在旧版本任务 JSON 可能没有 `result_envelope`，删除 adapter 会导致旧任务无法查看、导出或复核；
+- 旧 `/api/tasks/{id}` 客户端仍可能需要 `catalog`、`results` 和 `reconciliation_result` 字段；
+- 因此兼容能力保留，但必须满足两条规则：**只在旧任务/旧接口分支惰性加载；新任务生产链不得调用**。
+
+当前实现已按该规则收紧：
+
+- `application/processing_service.py` 新任务直接从 canonical review/envelope 读取，不调用 `legacy_reviews()`；
+- `QueryService` 和 `ReviewService` 仅在缺少 `result_envelope` 时局部导入并构造 `LegacyResultAdapter`；
+- `application/__init__.py` 改为懒加载，不因导入处理服务而连带加载查询/复核模块；
+- `app.py` 仅在旧任务接口或任务对照接口实际请求时加载 `project_legacy_task()`。
+
+如果产品明确不再需要旧任务和旧 API，兼容层可以作为独立后续清理项整体删除；在此之前删除会牺牲历史任务可读性。
+
 ## 3. 模块工厂化审阅
 
 ### 3.1 本文所称“模块工厂化”
@@ -190,9 +205,9 @@ launcher.py / desktop.py
    - `presentation/extraction_export.py` 直接导入 `application.extraction_service.ExtractionService`。
    - 同时 `application/*` 又依赖 `presentation/*`，形成概念上的双向依赖。应改为导出函数接收 ViewModel/records，或由应用服务组装后调用导出器。
 
-6. **兼容适配器仍在生产读路径**
-   - `QueryService` 和 `ReviewService` 直接导入 `LegacyResultAdapter`。
-   - 这是为旧任务兼容而保留的合理过渡，但应在命名和构造上明确为“compatibility repository/adapter”，而不是普通业务依赖。
+6. **兼容适配器仍位于查询/复核服务内部**
+   - `QueryService` 和 `ReviewService` 只在缺少 `result_envelope` 时局部导入 `LegacyResultAdapter`；带 envelope 的新任务不会进入该分支。
+   - 兼容边界已经惰性化，但后续仍可抽成显式 `CompatibilityReader` 注入，进一步提升职责分离。
 
 ### 3.4 工厂化结论
 
@@ -232,7 +247,7 @@ launcher.py / desktop.py
 | Organizer 与核对器 | `organizer/pipeline.py` 同时组织和执行四类核对 | 新增核对器需修改中心文件 | 引入 `CheckEvaluator` 有序注册表，但不要让规则实现散落。 |
 | Presentation 与 application | `extraction_export.py` 依赖 `ExtractionService` | 层次方向反转，导出难独立复用 | 导出器改接收 ViewModel/记录集合。 |
 | 生产与兼容命名 | `audit_core/extraction` 与 `audit_core/extractor` 同时存在，前者保留文档读取基础模块和兼容 DTO | 目录命名仍有歧义，但旧流水线已删除 | 后续可把生产读取基础模块统一迁入 `audit_core/document/`，兼容 DTO 留在 migration 边界。 |
-| 生产与兼容 | `QueryService`/`ReviewService` 直接依赖 legacy adapter | 兼容逻辑渗透到普通查询服务 | 通过显式 compatibility 接口注入，并集中在任务读取边界。 |
+| 生产与兼容 | `QueryService`/`ReviewService` 内部保留无 envelope 时的惰性 legacy fallback | 新任务不执行适配，但兼容逻辑仍在普通服务文件中 | 后续可抽成显式 `CompatibilityReader`，或按产品决策整体删除旧任务支持。 |
 
 ### 4.3 分区结论
 
@@ -268,8 +283,10 @@ launcher.py / desktop.py
 静态 AST 扫描得到的主要包依赖：
 
 ```text
-app          -> application, audit_core, migration, presentation
-application  -> audit_core, migration, presentation
+app          -> application, audit_core, presentation
+app          -. 旧接口请求时惰性加载 .-> migration
+application  -> audit_core, presentation
+application  -. 无 envelope 时惰性加载 .-> migration
 audit_core   -> audit_core（仅内部依赖；组织器不导入 PDF/OCR）
 presentation -> application（仅 extraction_export）, audit_core（view_models）
 migration    -> audit_core
@@ -349,8 +366,8 @@ migration
    - 避免新增规则时继续改 `DataOrganizer.run()` 固定拼接逻辑。
 
 2. **兼容适配器接口化**
-   - `QueryService`/`ReviewService` 通过显式 `CompatibilityReader` 注入 `LegacyResultAdapter`。
-   - 新 envelope 任务不经过任何 legacy 适配代码。
+   - 当前已保证新 envelope 任务不经过 legacy 适配代码；下一步可把无 envelope fallback 抽成显式 `CompatibilityReader`。
+   - 这样普通查询/复核服务文件中不再出现 migration 导入。
 
 3. **已完成：旧分析链清理**
    - 旧顶层分析器、旧提取流水线、旧附注事实生产器和历史方案文档已删除。
@@ -497,7 +514,7 @@ for file in web/*.js web/renderers/*.js; do node --input-type=module --check < "
 git diff --check
 ```
 
-最近一次审阅运行（2026-11-30，清理后）：`117` 项测试全部通过（`8.849s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
+最近一次审阅运行（2026-11-30，清理后）：`118` 项测试全部通过（`9.698s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
 
 按模块快速验证：
 

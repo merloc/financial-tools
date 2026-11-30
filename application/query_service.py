@@ -5,7 +5,6 @@ import re
 from typing import Any, Iterable
 
 from audit_core.contracts.results import ReviewDecision, UnifiedResultEnvelope
-from migration.legacy_result_adapter import LegacyResultAdapter
 from presentation.view_models import (
     CoverageView,
     DetailView,
@@ -56,7 +55,6 @@ class QueryService:
 
     def __init__(self, *, current_version: str = "") -> None:
         self.current_version = current_version
-        self.adapter = LegacyResultAdapter()
 
     def envelope_for_source(self, source: dict[str, Any]) -> UnifiedResultEnvelope:
         payload = source.get("result_envelope")
@@ -74,7 +72,11 @@ class QueryService:
                 except KeyError:
                     continue
             return envelope
-        return self.adapter.adapt(
+        # Compatibility is lazy: canonical envelopes never load or instantiate
+        # the legacy adapter.
+        from migration.legacy_result_adapter import LegacyResultAdapter
+
+        return LegacyResultAdapter().adapt(
             source=source,
             previous_reviews=[ReviewDecision.from_dict(item)
                               for item in source.get("review_decisions") or []

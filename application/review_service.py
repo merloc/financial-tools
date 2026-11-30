@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from audit_core.contracts.results import CheckResult, ReviewDecision, UnifiedResultEnvelope
-from migration.legacy_result_adapter import LegacyResultAdapter
 
 
 VALID_DECISIONS = {"一致", "不一致", "已解释/待确认", "待人工复核"}
@@ -35,6 +34,10 @@ class ReviewService:
         payload = source.get("result_envelope")
         if payload:
             return UnifiedResultEnvelope.from_dict(payload)
+
+        # Only old tasks without a canonical envelope enter the migration path.
+        from migration.legacy_result_adapter import LegacyResultAdapter
+
         return LegacyResultAdapter().adapt(source=source)
 
     def _now(self) -> str:
