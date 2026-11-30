@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app
 from application.query_service import QueryService
@@ -385,9 +385,10 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                            "status": "queued", "results": []}],
                 "generated_version": app.APP_VERSION,
             }
+            extract_mock = Mock(return_value=synthetic_pages())
             with patch.object(app, "FILES", files_dir), \
                  patch.object(app, "TASKS", tasks_dir), \
-                 patch.object(app, "extract", return_value=synthetic_pages()), \
+                 patch.object(app, "extract", extract_mock), \
                  patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
                  patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
                  patch.object(app, "runtime_diagnostics", return_value={}):
@@ -403,6 +404,9 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             persisted = json.loads((tasks_dir / f"{task_id}.json").read_text(encoding="utf-8"))
             source = persisted["files"][0]
             self.assertEqual("done", source["status"])
+            self.assertEqual(100, source["progress"]["percent"])
+            self.assertEqual("done", source["progress"]["stage"])
+            self.assertIn("progress_callback", extract_mock.call_args.kwargs)
             self.assertEqual("data_organizer", source["result_envelope"]["metadata"]["producer"])
             self.assertEqual("data_organizer", source["result_envelope"]["diagnostics"]["organizer"]["producer"])
             self.assertGreaterEqual(len(source["result_envelope"]["facts"]), 4)
@@ -424,6 +428,8 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             self.assertNotIn("candidate_decisions", source)
             view = QueryService(current_version=app.APP_VERSION).task_view(persisted)
             self.assertEqual(len(source["result_envelope"]["checks"]), len(view.results))
+            self.assertEqual("done", view.sources[0].status)
+            self.assertEqual(100, view.sources[0].progress["percent"])
             book = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(persisted, "full", {})))
             self.assertIn("数字核对", book.sheetnames)
             self.assertIn("合理性分析", book.sheetnames)

@@ -30,6 +30,27 @@ def _safe_int(value: Any) -> int | None:
         return None
 
 
+def _source_progress(source: dict[str, Any], status: str) -> dict[str, Any]:
+    progress = dict(source.get("progress") or {})
+    if progress:
+        try:
+            progress["percent"] = max(0, min(100, int(progress.get("percent") or 0)))
+        except (TypeError, ValueError):
+            progress["percent"] = 0
+        return progress
+    terminal = status in ("done", "failed", "unsupported")
+    labels = {
+        "done": "解析完成", "failed": "解析失败", "unsupported": "暂不支持",
+        "processing": "准备解析", "queued": "等待解析",
+    }
+    return {
+        "percent": 100 if terminal else 0,
+        "stage": status or "queued",
+        "label": labels.get(status, "等待解析"),
+        "updated": "",
+    }
+
+
 class QueryService:
     """Build stable task/list/detail views without reading producer results."""
 
@@ -134,21 +155,25 @@ class QueryService:
         items, numbers = self._numbered_items(task, envelopes=envelopes)
         sources: list[SourceView] = []
         coverage: list[CoverageView] = []
-        for envelope in envelopes:
-            source = envelope.source
+        runtime_sources = list(task.get("files") or [])
+        for index, envelope in enumerate(envelopes):
+            envelope_source = envelope.source
+            source = runtime_sources[index] if index < len(runtime_sources) else envelope_source
+            status = str(source.get("status") or envelope_source.get("status") or "")
             sources.append(SourceView(
                 id=envelope.source_id,
-                name=str(source.get("name") or ""),
-                status=str(source.get("status") or ""),
-                company=str(source.get("company") or ""),
-                year=str(source.get("year") or ""),
-                pages=_safe_int(source.get("pages")),
-                error=str(source.get("error") or ""),
-                sha256=str(source.get("sha256") or ""),
-                analysisWarning=str(source.get("analysis_warning") or ""),
+                name=str(source.get("name") or envelope_source.get("name") or ""),
+                status=status,
+                company=str(source.get("company") or envelope_source.get("company") or ""),
+                year=str(source.get("year") or envelope_source.get("year") or ""),
+                pages=_safe_int(source.get("pages") or envelope_source.get("pages")),
+                error=str(source.get("error") or envelope_source.get("error") or ""),
+                sha256=str(source.get("sha256") or envelope_source.get("sha256") or ""),
+                analysisWarning=str(source.get("analysis_warning") or envelope_source.get("analysis_warning") or ""),
                 catalog=list(envelope.catalog),
                 coverage=dict(envelope.coverage),
-                diagnostics=dict(envelope.diagnostics),
+                diagnostics=dict(source.get("diagnostics") or envelope.diagnostics),
+                progress=_source_progress(source, status),
             ))
             coverage.append(CoverageView.from_envelope(envelope))
         by_section: dict[str, int] = {}

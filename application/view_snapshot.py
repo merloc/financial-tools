@@ -24,7 +24,7 @@ _SOURCE_VIEW_FIELDS = (
     "unreadable_pages", "profile_currency", "profile_unit", "error",
     "analysis_warning", "sha256", "catalog", "diagnostics", "coverage",
     "result_envelope", "review_decisions", "navigation", "quality_report",
-    "note_regions", "note_tree", "note_tables",
+    "note_regions", "note_tree", "note_tables", "progress",
 )
 
 
@@ -52,7 +52,7 @@ def task_summary(task: dict[str, Any]) -> dict[str, Any]:
         "warnings": list(task.get("warnings") or []),
         "terminology_version": task.get("terminology_version"),
         "has_reviews": reviews,
-        "files": [{key: source.get(key) for key in ("id", "name", "status", "company", "year", "error")}
+        "files": [{key: source.get(key) for key in ("id", "name", "status", "company", "year", "error", "progress")}
                   for source in files],
         "generated_version": task.get("generated_version") or "未知",
         "parent_task_id": task.get("parent_task_id"),

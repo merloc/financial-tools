@@ -105,6 +105,9 @@ function renderReconciliation() {
     ['无法提取', counts['无法提取'] || 0],
   ].map(([label, value]) => `<div class="metric"><small>${label}</small><b>${value}</b></div>`).join('');
   elements.files.innerHTML = task.sources.map(source => {
+    const progress = source.progress || {};
+    const terminal = ['done', 'failed', 'unsupported'].includes(source.status);
+    const percent = terminal ? 100 : Math.max(0, Math.min(100, Number(progress.percent) || 0));
     const status = source.status === 'done'
       ? `已解析 ${source.pages || ''} 页`
       : source.status === 'failed'
@@ -112,7 +115,13 @@ function renderReconciliation() {
         : source.status === 'unsupported'
           ? '暂未适配'
           : source.status === 'processing' ? '解析中' : '等待中';
-    return `<span class="file-pill ${['failed', 'unsupported'].includes(source.status) ? 'failed' : ''}" title="${esc(source.error || '')}">${esc(source.name)} · ${esc(status)}</span>`;
+    return `<span class="file-pill ${['failed', 'unsupported'].includes(source.status) ? 'failed' : ''}" title="${esc(source.error || progress.label || '')}">
+      <span>${esc(source.name)} · ${esc(status)}</span>
+      <span class="file-progress" aria-label="解析进度 ${percent}%">
+        <span class="file-progress-value">${percent}%</span>
+        <span class="file-progress-track"><span class="file-progress-fill" style="width:${percent}%"></span></span>
+      </span>
+    </span>`;
   }).join('');
   renderTaskCatalog(elements.catalog, task);
   const selectedCategory = elements.category.value;

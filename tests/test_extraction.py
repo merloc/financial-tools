@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import app
+import pymupdf as fitz
 from migration import legacy_baseline
 from presentation.extraction_export import export_task_extraction
 from docx import Document
@@ -31,6 +32,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExtractionTests(unittest.TestCase):
+    def test_pdf_extraction_reports_page_level_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "progress.pdf"
+            document = fitz.open()
+            for _ in range(3):
+                page = document.new_page()
+                page.insert_text((72, 72), "Annual financial table 2024 " * 8)
+            document.save(path)
+            document.close()
+            calls = []
+            pages = extract_document(path, progress_callback=lambda done, total: calls.append((done, total)))
+        self.assertEqual(3, len(pages))
+        self.assertEqual([(1, 3), (2, 3), (3, 3)], calls)
+
     def test_repeated_image_signatures_skip_duplicate_ocr_regions(self):
         candidates = [
             ("first", (100, 50, 80, 3, 8, "png")),
@@ -342,6 +357,8 @@ class ExtractionTests(unittest.TestCase):
                         self.fail(exc.read().decode("utf-8"))
                     task = app.get_task(task_id)
                     self.assertEqual("reconciliation", task["stage"])
+                    self.assertEqual(0, task["files"][0]["progress"]["percent"])
+                    self.assertEqual("queued", task["files"][0]["progress"]["stage"])
                     extraction_request = Request(
                         f"http://127.0.0.1:{server.server_address[1]}/api/tasks?mode=extraction",
                         data=body, method="POST",

@@ -13,10 +13,13 @@ export function renderTaskList(container, titleElement, toggleElement, tasks, op
       : item.status === 'partial'
         ? '部分文件未完成'
         : '已完成';
+    const progress = item.files.length
+      ? Math.round(item.files.reduce((sum, file) => sum + Math.max(0, Math.min(100, Number(file.progress?.percent) || 0)), 0) / item.files.length)
+      : 0;
     return `<div class="task-row ${item.closed ? 'closed' : ''}">
       <button class="task ${item.id === current ? 'active' : ''}" data-id="${item.id}">
         <strong>${esc(item.files.map(file => file.name).join('、'))}</strong>
-        <small>${esc((item.created || '').slice(0, 10))} · ${item.files.length} 个文件 · ${status} · 结果 ${esc(item.generated_version || '未知')}${item.historical ? ' · 历史结果' : ''}</small>
+        <small>${esc((item.created || '').slice(0, 10))} · ${item.files.length} 个文件 · ${status}${item.status === 'processing' ? ` · ${progress}%` : ''} · 结果 ${esc(item.generated_version || '未知')}${item.historical ? ' · 历史结果' : ''}</small>
       </button>
       ${item.status === 'processing' && !item.closed ? '' : `<button class="task-action" data-task-action="${action}" data-id="${item.id}" title="${item.closed ? '重新打开分析' : '关闭分析'}" aria-label="${item.closed ? '重新打开分析' : '关闭分析'}">${item.closed ? '↶' : '×'}</button>`}
     </div>`;

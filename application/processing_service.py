@@ -32,7 +32,7 @@ from audit_core.presentation_rules import load_presentation_rules
 from migration.legacy_note_fact_producer import produce_note_facts
 from report_profiles import detect_company, money_defaults_for_company
 
-from application.task_service import TaskService
+from application.task_service import TaskService, default_progress
 
 
 def persist_envelope(
@@ -159,22 +159,23 @@ def metadata(filename: str, pages: list[dict[str, Any]]) -> dict[str, Any]:
 
 def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
     """Persist generic output once; keep a small manifest instead of a full copy."""
-    payload = result.to_dict()
-    payload.pop("pages", None)
-    source["generic_tables"] = payload["tables"]
-    source["generic_statement_sections"] = payload["sections"]
-    source["generic_amount_cells"] = payload["amount_cells"]
+    tables = [table.to_dict() for table in result.tables]
+    sections = [section.to_dict() for section in result.sections]
+    amount_cells = [cell.to_dict() for cell in result.amount_cells]
+    source["generic_tables"] = tables
+    source["generic_statement_sections"] = sections
+    source["generic_amount_cells"] = amount_cells
     # Facts and pending amounts live once in the canonical envelope/FactCollection.
     # Generic geometry metadata remains as extraction evidence for the explicit view.
     source["generic_extraction"] = {
-        "pipeline_version": payload.get("pipeline_version"),
-        "diagnostics": payload.get("diagnostics", {}),
+        "pipeline_version": result.diagnostics.get("pipeline_version"),
+        "diagnostics": result.diagnostics,
         "counts": {
-            "tables": len(payload["tables"]),
-            "sections": len(payload["sections"]),
-            "amount_cells": len(payload["amount_cells"]),
-            "facts": len(payload["facts"]),
-            "pending_items": len(payload["pending_items"]),
+            "tables": len(tables),
+            "sections": len(sections),
+            "amount_cells": len(amount_cells),
+            "facts": len(result.facts),
+            "pending_items": len(result.pending_items),
         },
     }
     source["diagnostics"]["generic_extraction"] = {
@@ -297,6 +298,9 @@ class ProcessingService:
             if source["status"] != "queued":
                 continue
             source["status"] = "processing"
+            source["progress"] = default_progress(
+                percent=3, stage="preparing", label="准备解析", updated=self.now_fn()
+            )
             task["updated"] = self.now_fn()
             self.task_service.save(task)
             source["diagnostics"] = {"input": {"extension": Path(source["stored"]).suffix.lower()}}
@@ -310,13 +314,38 @@ class ProcessingService:
                 previous_reviews = ReviewService().legacy_reviews(source)
             source_started = perf_counter()
             timings: dict[str, float] = {}
+            progress_state = {"last_saved": perf_counter(), "last_percent": 3}
+
+            def update_progress(percent, stage, label, *, force=False):
+                percent = max(0, min(100, int(percent)))
+                source["progress"] = default_progress(
+                    percent=percent, stage=stage, label=label, updated=self.now_fn()
+                )
+                now_monotonic = perf_counter()
+                if (
+                    force
+                    or percent - progress_state["last_percent"] >= 5
+                    or now_monotonic - progress_state["last_saved"] >= 3.0
+                ):
+                    task["updated"] = self.now_fn()
+                    self.task_service.save(task)
+                    progress_state.update(last_saved=now_monotonic, last_percent=percent)
+
+            def document_progress(done, total):
+                total = max(1, int(total or 0))
+                percent = 5 + int(60 * min(done, total) / total)
+                update_progress(
+                    percent, "document_extraction",
+                    f"解析 PDF 页 {done}/{total}",
+                )
             try:
                 input_path = self.files_dir / source["stored"]
                 source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
                 stage_started = perf_counter()
-                pages = self.extract_fn(input_path)
+                pages = self.extract_fn(input_path, progress_callback=document_progress)
                 source["diagnostics"]["input"] = self.file_diagnostics_fn(input_path, pages)
                 timings["document_extraction_seconds"] = round(perf_counter() - stage_started, 3)
+                update_progress(65, "document_extraction", "文档解析完成", force=True)
                 source["sha256"] = source["diagnostics"]["input"].get("sha256")
                 meta = self.metadata_fn(source["name"], pages)
                 source.update(meta)
@@ -325,6 +354,7 @@ class ProcessingService:
                 attach_generic_extraction(source, generic)
                 project_extraction_metadata(source, generic)
                 timings["generic_extraction_seconds"] = round(perf_counter() - stage_started, 3)
+                update_progress(75, "generic_extraction", "主表事实提取完成", force=True)
                 note_facts: list[Any] = []
                 note_fact_diagnostics: dict[str, Any] = {}
                 if not extraction_mode:
@@ -340,6 +370,7 @@ class ProcessingService:
                     )
                     timings["note_fact_production_seconds"] = round(perf_counter() - stage_started, 3)
                     source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
+                    update_progress(88, "note_facts", "附注事实生产完成", force=True)
                 collection = FactCollection(
                     facts=[*generic.facts, *note_facts],
                     pending=list(generic.pending_items),
@@ -362,6 +393,7 @@ class ProcessingService:
                 persist_envelope(source, envelope, generated_version=self.application_version)
                 timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
                 source["status"] = "done"
+                update_progress(100, "done", "解析完成", force=True)
                 if not extraction_mode and not envelope.checks:
                     source["analysis_warning"] = (
                         "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
@@ -400,6 +432,7 @@ class ProcessingService:
             except Exception as exc:
                 source["status"] = "failed"
                 source["error"] = str(exc)[:500]
+                update_progress(100, "failed", "解析失败", force=True)
                 source["diagnostics"]["error"] = source["error"]
                 timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
                 source["diagnostics"]["timings"] = timings

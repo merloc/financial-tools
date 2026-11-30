@@ -191,6 +191,7 @@ class SourceView:
     catalog: list[dict[str, Any]]
     coverage: dict[str, Any]
     diagnostics: dict[str, Any]
+    progress: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -206,6 +207,7 @@ class SourceView:
             "catalog": list(self.catalog),
             "coverage": dict(self.coverage),
             "diagnostics": dict(self.diagnostics),
+            "progress": dict(self.progress),
         }
 
 

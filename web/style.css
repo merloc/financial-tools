@@ -7,3 +7,10 @@
 .cleanup-item strong, .cleanup-item small { display: block; overflow-wrap: anywhere; }
 .aside-actions #cleanupTasks { font-size: 12px; line-height: 20px; padding: 4px 8px; }
 .cleanup-dialog > p, .cleanup-dialog > label, .cleanup-dialog > .actions, .cleanup-dialog > .cleanup-list { margin-left: 28px; margin-right: 28px; }
+
+.file-pill{display:inline-flex;align-items:center;gap:9px}
+.file-progress{display:inline-flex;align-items:center;gap:6px}
+.file-progress-value{min-width:30px;text-align:right;font-variant-numeric:tabular-nums}
+.file-progress-track{width:72px;height:5px;border-radius:99px;background:#cfdcda;overflow:hidden}
+.file-progress-fill{display:block;height:100%;background:#25887e;border-radius:99px;transition:width .25s ease}
+.file-pill.failed .file-progress-fill{background:#c05a50}

@@ -5,11 +5,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import app
+from application.query_service import QueryService
 
 
 def extraction_task(task_id="f" * 32):
@@ -60,6 +61,37 @@ def extraction_task(task_id="f" * 32):
 
 
 class Phase2BArchitectureTests(unittest.TestCase):
+    def test_runtime_diagnostics_adapter_accepts_zero_arguments(self):
+        service = app._processing_service()
+        diagnostics = service.runtime_diagnostics_fn()
+        self.assertEqual(app.APP_VERSION, diagnostics["application_version"])
+
+    def test_background_startup_failure_marks_task_terminal(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(app, "TASKS", Path(directory)), \
+                patch.object(app, "traceback") as traceback_module:
+            task_id = "9" * 32
+            app.save_task({
+                "id": task_id,
+                "created": "2026-11-30T10:00:00+08:00",
+                "updated": "2026-11-30T10:00:00+08:00",
+                "status": "processing",
+                "files": [{
+                    "id": "source", "name": "sample.pdf", "stored": "sample.pdf",
+                    "status": "queued",
+                    "progress": {"percent": 0, "stage": "queued", "label": "等待解析"},
+                }],
+            })
+            traceback_module.print_exc = Mock()
+            with patch.object(app, "_processing_service", return_value=Mock(
+                    process=Mock(side_effect=RuntimeError("startup failed")))):
+                app._run_processing(task_id, object())
+            saved = app.get_task(task_id)
+            self.assertEqual("partial", saved["status"])
+            self.assertEqual("failed", saved["files"][0]["status"])
+            self.assertEqual(100, saved["files"][0]["progress"]["percent"])
+            self.assertEqual("failed", saved["files"][0]["progress"]["stage"])
+
     def test_app_is_http_composition_root_not_business_orchestration(self):
         source = (app.ROOT / "app.py").read_text(encoding="utf-8")
         for forbidden in (
@@ -86,6 +118,10 @@ class Phase2BArchitectureTests(unittest.TestCase):
         self.assertFalse((root / "app.js").exists())
         self.assertFalse((root / "app_ext.js").exists())
         self.assertFalse((root / "config_status.js").exists())
+        main_source = (root / "main.js").read_text(encoding="utf-8")
+        style_source = (root / "style.css").read_text(encoding="utf-8")
+        self.assertIn("file-progress-fill", main_source)
+        self.assertIn(".file-progress-fill", style_source)
         server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -172,6 +208,27 @@ class Phase2BArchitectureTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 worker.join(timeout=2)
+
+    def test_source_view_prefers_current_task_status_and_progress_over_stale_envelope(self):
+        envelope = {
+            "schema_version": 1,
+            "source": {"id": "source", "name": "sample.pdf", "status": "processing"},
+            "catalog": [], "facts": [], "checks": [], "coverage": {},
+            "diagnostics": {}, "reviews": [], "candidate_decisions": [], "metadata": {},
+        }
+        task = {
+            "id": "a" * 32, "status": "complete", "stage": "reconciliation",
+            "created": "2026-11-30T10:00:00+08:00", "updated": "2026-11-30T10:01:00+08:00",
+            "files": [{
+                "id": "source", "name": "sample.pdf", "status": "done",
+                "progress": {"percent": 100, "stage": "done", "label": "解析完成"},
+                "result_envelope": envelope,
+            }],
+        }
+        view = QueryService(current_version=app.APP_VERSION).task_view(task)
+        self.assertEqual("done", view.sources[0].status)
+        self.assertEqual(100, view.sources[0].progress["percent"])
+        self.assertEqual("done", view.sources[0].progress["stage"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import mimetypes
 import os
 import sys
 import threading
+import traceback
 import uuid
 from email.parser import BytesParser
 from email.policy import default
@@ -153,17 +154,37 @@ def _processing_service(terminology=None):
         extract_fn=extract,
         file_diagnostics_fn=file_diagnostics,
         metadata_fn=metadata,
-        runtime_diagnostics_fn=runtime_diagnostics,
+        runtime_diagnostics_fn=lambda: runtime_diagnostics(APP_VERSION),
         now_fn=now,
     )
 
 
 def _launch_processing(task_id, terminology):
-    threading.Thread(
-        target=_processing_service(terminology).process,
-        args=(task_id,),
-        daemon=True,
-    ).start()
+    threading.Thread(target=_run_processing, args=(task_id, terminology), daemon=True).start()
+
+
+def _run_processing(task_id, terminology):
+    """Run processing and guarantee that startup failures leave a terminal state."""
+    try:
+        _processing_service(terminology).process(task_id)
+    except Exception as exc:
+        task = get_task(task_id)
+        message = str(exc)[:500]
+        for source in task.get("files", []):
+            if source.get("status") in ("queued", "processing"):
+                source["status"] = "failed"
+                source["error"] = message
+                source.setdefault("diagnostics", {})["error"] = message
+                source["progress"] = {
+                    "percent": 100,
+                    "stage": "failed",
+                    "label": "解析失败",
+                    "updated": now(),
+                }
+        task["status"] = "partial"
+        task["updated"] = now()
+        save_task(task)
+        traceback.print_exc()
 
 
 class Handler(BaseHTTPRequestHandler):

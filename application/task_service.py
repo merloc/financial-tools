@@ -35,6 +35,16 @@ def task_metadata(task: dict[str, Any], current_version: str) -> dict[str, Any]:
     }
 
 
+def default_progress(*, percent: int = 0, stage: str = "queued",
+                     label: str = "等待解析", updated: str = "") -> dict[str, Any]:
+    return {
+        "percent": max(0, min(100, int(percent))),
+        "stage": str(stage),
+        "label": str(label),
+        "updated": str(updated),
+    }
+
+
 def _atomic_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + ".tmp")
@@ -214,6 +224,8 @@ class TaskService:
         pipeline_version: str = "",
     ) -> dict[str, Any]:
         timestamp = self._now()
+        for source in files:
+            source.setdefault("progress", default_progress(updated=timestamp))
         task = {
             "id": uuid.uuid4().hex,
             "created": timestamp,

@@ -169,10 +169,11 @@ def _visual_tables(page):
     return [{"horizontal": len(horizontal), "vertical": len(vertical)}] if len(horizontal) >= 3 and len(vertical) >= 2 else []
 
 
-def extract_pdf(path: Path):
+def extract_pdf(path: Path, progress_callback=None):
     pages = []
     seen_region_images = set()
     with fitz.open(path) as document:
+        total_pages = len(document)
         for index, page in enumerate(document):
             page_dict = page.get_text("dict", sort=True)
             raw = page.get_text("text", sort=False)
@@ -220,6 +221,8 @@ def extract_pdf(path: Path):
                 "width": page.rect.width, "height": page.rect.height,
                 "visual_tables": _visual_tables(page), "source_version": "pymupdf",
             })
+            if progress_callback is not None:
+                progress_callback(index + 1, total_pages)
     return pages
 
 
@@ -257,12 +260,15 @@ def extract_docx(path: Path):
     return nodes
 
 
-def extract_document(path: Path):
+def extract_document(path: Path, progress_callback=None):
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf(path)
+        return extract_pdf(path, progress_callback=progress_callback)
     if suffix == ".docx":
-        return extract_docx(path)
+        pages = extract_docx(path)
+        if progress_callback is not None:
+            progress_callback(1, 1)
+        return pages
     if suffix == ".doc":
         office = shutil.which("soffice") or shutil.which("libreoffice")
         if not office:
@@ -273,7 +279,10 @@ def extract_document(path: Path):
             converted = output / (path.stem + ".docx")
             if process.returncode or not converted.exists():
                 raise RuntimeError("DOC 转换失败: " + process.stderr.decode(errors="replace")[:300])
-            return extract_docx(converted)
+            pages = extract_docx(converted)
+            if progress_callback is not None:
+                progress_callback(1, 1)
+            return pages
     raise ValueError("仅支持 PDF、DOCX、DOC")
 
 
