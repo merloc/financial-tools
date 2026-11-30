@@ -59,7 +59,7 @@ class QueryService:
     def envelope_for_source(self, source: dict[str, Any]) -> UnifiedResultEnvelope:
         payload = source.get("result_envelope")
         if not payload:
-            raise ValueError("任务缺少 canonical result_envelope")
+            return self._pending_envelope(source)
         envelope = UnifiedResultEnvelope.from_dict(payload)
         decisions = [
             ReviewDecision.from_dict(item)
@@ -72,6 +72,32 @@ class QueryService:
             except KeyError:
                 continue
         return envelope
+
+    @staticmethod
+    def _pending_envelope(source: dict[str, Any]) -> UnifiedResultEnvelope:
+        """Represent a source whose processing result is not available yet."""
+        status = str(source.get("status") or "queued")
+        warning = str(source.get("analysis_warning") or "")
+        if not warning:
+            if status in {"queued", "processing"}:
+                warning = "处理结果尚未生成，请等待任务完成。"
+            else:
+                warning = "任务结果文件不完整，无法显示核对结果。"
+        return UnifiedResultEnvelope(
+            source={
+                "id": str(source.get("id") or ""),
+                "name": str(source.get("name") or ""),
+                "company": str(source.get("company") or ""),
+                "year": str(source.get("year") or ""),
+                "status": status,
+                "pages": source.get("pages"),
+                "stored": source.get("stored"),
+                "error": str(source.get("error") or ""),
+                "analysis_warning": warning,
+            },
+            diagnostics={"result_state": "pending" if status in {"queued", "processing"} else "missing"},
+            metadata={"producer": "view_placeholder"},
+        )
 
     def envelopes_for_task(self, task: dict[str, Any]) -> list[UnifiedResultEnvelope]:
         return [self.envelope_for_source(source) for source in task.get("files", [])]

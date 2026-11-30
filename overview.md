@@ -4,7 +4,7 @@
 - 当前版本：`1.0.18`
 - 文档范围：`financial-tools` 生产代码、前端、配置资源和测试。
 - 文档定位：记录当前代码事实、模块边界、审阅结论和后续重构优先级。
-- 状态原则：任务只使用 canonical `result_envelope`；查询、复核、展示、导出和重跑只接受 canonical 结果。
+- 状态原则：任务持久化只使用 canonical `result_envelope`；结果尚未生成时，查询层只生成不落盘的待处理视图。
 
 ## 1. 结论摘要
 
@@ -43,11 +43,11 @@
 | --- | ---: | ---: | --- |
 | Git 跟踪文件 | 113 | — | 含 78 个 Python、10 个 JavaScript、7 个 JSON |
 | 根目录入口与注册表 | 5 | 807 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
-| `application/` | 9 | 1,685 | 任务、处理、查询、复核、提取、导出、诊断服务 |
+| `application/` | 9 | 1,711 | 任务、处理、查询、复核、提取、导出、诊断服务 |
 | `audit_core/` | 39 | 7,325 | 契约、读取、提取、事实、组织器、规则和术语 |
 | `presentation/` | 8 | 877 | ViewModel、API 序列化、Excel/JSON 导出 |
 | `web/` | 10 | 871 | API 客户端、状态、选择器、渲染器 |
-| `tests/` | 16 | 2,611 | 110 个测试方法 |
+| `tests/` | 16 | 2,626 | 111 个测试方法 |
 
 行数只用于识别复杂度热点，不代表代码质量或业务价值。
 
@@ -107,7 +107,7 @@ launcher.py / desktop.py
 ### 2.4 单一结果状态
 
 - 生产任务只写 `source["result_envelope"]` 和独立的 `source["review_decisions"]`。
-- 查询服务在缺少 `result_envelope` 时直接报错，不回退到其他结果字段。
+- 查询服务在缺少 `result_envelope` 时返回不落盘的待处理/缺失占位视图，不回退到其他结果字段。
 - 复核服务只读取和改写 canonical envelope。
 - Excel、JSON、诊断日志和前端均从 envelope/ViewModel 派生。
 - 重跑任务从来源任务的 canonical envelope 中复制独立复核决定。
@@ -222,7 +222,7 @@ audit_core
 1. `audit_core/organizer/*` 不得导入 `fitz`、`pymupdf` 或文档读取模块；
 2. `audit_core/*` 不得导入 application、presentation、web 或 app；
 3. `presentation/*` 不得导入 application；
-4. 查询、复核、导出和诊断必须要求 `result_envelope`；
+4. 复核必须要求已生成 `result_envelope`；查询可为处理中任务生成只读占位视图；
 5. `app.py` 不得新增核心业务函数。
 
 ## 7. 重构优先级
@@ -355,7 +355,7 @@ audit_core
 2. GUI、API 和 Excel 的最终消费对象是 ViewModel。
 3. 事实、候选决策和核对结果只存在于 `result_envelope`。
 4. 复核决定独立保存在 `review_decisions`。
-5. 缺少 `result_envelope` 的任务直接报错，不进行结果字段回退。
+5. 缺少 `result_envelope` 的处理中任务显示进度与提示；已完成但缺 envelope 的任务显示“结果文件不完整”，不进行字段回退。
 
 ## 10. 验证与维护
 
@@ -368,7 +368,7 @@ for file in web/*.js web/renderers/*.js; do node --input-type=module --check < "
 git diff --check
 ```
 
-最近一次审阅运行（2026-11-30）：`110` 项测试全部通过（`8.866s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
+最近一次审阅运行（2026-11-30）：`111` 项测试全部通过（`9.564s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
 
 ### 10.2 文档维护规则
 

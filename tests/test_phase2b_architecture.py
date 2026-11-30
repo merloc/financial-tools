@@ -208,6 +208,21 @@ class Phase2BArchitectureTests(unittest.TestCase):
                 server.server_close()
                 worker.join(timeout=2)
 
+    def test_processing_source_without_envelope_returns_progress_view(self):
+        task = {
+            "id": "c" * 32, "status": "processing", "stage": "reconciliation",
+            "created": "2026-11-30T16:40:00+08:00", "updated": "2026-11-30T16:40:01+08:00",
+            "files": [{
+                "id": "source", "name": "processing.pdf", "status": "processing",
+                "progress": {"percent": 42, "stage": "document_extraction", "label": "解析 PDF 页 3/8"},
+            }],
+        }
+        view = QueryService(current_version=app.APP_VERSION).task_view(task)
+        self.assertEqual("processing", view.sources[0].status)
+        self.assertEqual(42, view.sources[0].progress["percent"])
+        self.assertEqual(0, len(view.results))
+        self.assertIn("尚未生成", view.sources[0].analysisWarning)
+
     def test_source_view_prefers_current_task_status_and_progress_over_stale_envelope(self):
         envelope = {
             "schema_version": 1,
