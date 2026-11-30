@@ -131,19 +131,20 @@ def export_workbook(task: dict[str, Any], view: TaskView, details: list[DetailVi
         return output.getvalue()
     if selected_section != "reasonableness":
         note_rows = [row for row in rows if row.get("resolution_status")]
-        if note_rows:
-            sheet("解析诊断", ["文件", "编号", "检查内容", "口径期间", "解析状态", "原因代码", "勾稽结论", "说明", "建议操作", "复核选中候选"],
-                  [(r["source_name"], r["id"], r["description"], r["scope"], r["resolution_status"],
-                    r.get("reason_code"), r.get("reconciliation_status"), r.get("template_note"),
-                    r.get("suggested_action"), (r.get("review") or {}).get("candidate_id")) for r in note_rows])
-            sheet("候选金额", ["文件", "编号", "候选编号", "PDF页码", "表名", "原始科目", "原文金额", "规范值",
-                             "期间", "口径", "币种", "单位", "金额列", "列含义", "表头", "表头页",
-                             "金额坐标", "来源类型", "匹配依据", "排除原因"],
-                  [(r["source_name"], r["id"], c.get("id"), c.get("page"), c.get("table"), c.get("label"), c.get("raw_amount"),
-                    c.get("value"), c.get("period"), c.get("scope"), c.get("currency"), c.get("unit"), c.get("column"),
-                    c.get("column_semantics"), " / ".join(c.get("headers") or []), c.get("header_page"), c.get("bbox"),
-                    c.get("source_type"), c.get("match_basis"), c.get("rejection"))
-                   for r in note_rows for c in r.get("candidates", [])])
+        # Full workbook semantics require these sheets even when the current
+        # task has no unresolved notes or candidate decisions.
+        sheet("解析诊断", ["文件", "编号", "检查内容", "口径期间", "解析状态", "原因代码", "勾稽结论", "说明", "建议操作", "复核选中候选"],
+              [(r["source_name"], r["id"], r["description"], r["scope"], r["resolution_status"],
+                r.get("reason_code"), r.get("reconciliation_status"), r.get("template_note"),
+                r.get("suggested_action"), (r.get("review") or {}).get("candidate_id")) for r in note_rows])
+        sheet("候选金额", ["文件", "编号", "候选编号", "PDF页码", "表名", "原始科目", "原文金额", "规范值",
+                         "期间", "口径", "币种", "单位", "金额列", "列含义", "表头", "表头页",
+                         "金额坐标", "来源类型", "匹配依据", "排除原因"],
+              [(r["source_name"], r["id"], c.get("id"), c.get("page"), c.get("table"), c.get("label"), c.get("raw_amount"),
+                c.get("value"), c.get("period"), c.get("scope"), c.get("currency"), c.get("unit"), c.get("column"),
+                c.get("column_semantics"), " / ".join(c.get("headers") or []), c.get("header_page"), c.get("bbox"),
+                c.get("source_type"), c.get("match_basis"), c.get("rejection"))
+               for r in note_rows for c in r.get("candidates", [])])
         sheet("数字核对", ["文件", "规则", "类别", "口径期间", "币种", "金额单位", "检查内容", "计算公式", "计算值", "披露值", "差异", "结论", "严重度", "证据数", "复核结论", "复核原因", "复核人", "复核时间"], [
             (r["source_name"], r["id"], r["category"], r["scope"], _money_defaults(r, defaults)[0], _money_defaults(r, defaults)[1],
              r["description"], r["formula"], r["calculated"], r.get("disclosed"), r["arithmetic_difference"], r["status"],

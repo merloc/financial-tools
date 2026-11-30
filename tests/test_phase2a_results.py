@@ -251,6 +251,16 @@ class Phase2AExcelTests(unittest.TestCase):
         self.assertEqual(expected_numeric, numeric)
         self.assertEqual(1, len([row for row in book["合理性分析"].iter_rows(min_row=2)]))
 
+    def test_full_workbook_keeps_fourteen_sheets_when_note_evidence_is_empty(self):
+        task = sample_task("d" * 32)
+        task["files"][0]["results"] = [item for item in task["files"][0]["results"]
+                                       if item["id"] != "NOTE-1"]
+        data = app.EXPORT_SERVICE.export_xlsx(task, "full", {})
+        book = load_workbook(io.BytesIO(data))
+        self.assertEqual(14, len(book.sheetnames))
+        for name in ("解析诊断", "候选金额", "数字核对", "合理性分析"):
+            self.assertIn(name, book.sheetnames)
+
 
 if __name__ == "__main__":
     unittest.main()
