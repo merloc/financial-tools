@@ -293,13 +293,16 @@ function setupCleanup() {
   const backdrop = $('cleanupBackdrop');
   const list = $('cleanupList');
   const report = $('cleanupReport');
-  const eligible = item => item.status !== 'processing' && item.status !== 'queued'
-    && item.files.every(file => !['processing', 'queued'].includes(file.status));
   async function show(message = '') {
-    const entries = (await loadTaskSummaries()).filter(eligible);
+    const entries = await loadTaskSummaries();
     report.textContent = message;
     $('cleanupAll').checked = false;
-    list.innerHTML = entries.map(item => `<label class="cleanup-item"><input type="checkbox" value="${item.id}"><span><strong>${esc(item.files.map(file => file.name).join('、'))}</strong><small>${esc(item.created)} · ${item.closed ? '已关闭' : '已完成'} · ${item.has_reviews ? '含人工复核' : '无人工复核'}</small></span></label>`).join('') || '<p class="muted">没有可清理的历史任务</p>';
+    list.innerHTML = entries.map(item => {
+      const status = item.status === 'processing' || item.status === 'queued'
+        ? '处理中（已中断任务可删除）'
+        : item.closed ? '已关闭' : '已完成';
+      return `<label class="cleanup-item"><input type="checkbox" value="${item.id}"><span><strong>${esc(item.files.map(file => file.name).join('、'))}</strong><small>${esc(item.created)} · ${status} · ${item.has_reviews ? '含人工复核' : '无人工复核'}</small></span></label>`;
+    }).join('') || '<p class="muted">没有可清理的历史任务</p>';
     $('confirmCleanup').disabled = !entries.length;
     backdrop.hidden = false;
   }

@@ -15,19 +15,23 @@ from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 
 
 class TaskManagementTests(unittest.TestCase):
-    def test_cleanup_deletes_only_completed_task_json(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
+    def test_cleanup_deletes_finished_and_orphaned_tasks_but_protects_active_tasks(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)), \
+                patch.object(app, "ACTIVE_TASKS", {"b" * 32}):
             done_id = "a" * 32
-            busy_id = "b" * 32
+            active_id = "b" * 32
+            orphan_id = "d" * 32
             missing_id = "c" * 32
             app.save_task({"id": done_id, "status": "complete", "files": [{"status": "done"}]})
-            app.save_task({"id": busy_id, "status": "processing", "files": [{"status": "processing"}]})
-            report = app.delete_tasks([done_id, busy_id, missing_id, "../outside"])
-            self.assertEqual([done_id], report["deleted"])
-            self.assertEqual({busy_id, missing_id}, {item["id"] for item in report["skipped"]})
+            app.save_task({"id": active_id, "status": "processing", "files": [{"status": "processing"}]})
+            app.save_task({"id": orphan_id, "status": "processing", "files": [{"status": "processing"}]})
+            report = app.delete_tasks([done_id, active_id, orphan_id, missing_id, "../outside"])
+            self.assertEqual([done_id, orphan_id], report["deleted"])
+            self.assertEqual({active_id, missing_id}, {item["id"] for item in report["skipped"]})
             self.assertEqual(["../outside"], [item["id"] for item in report["failed"]])
             self.assertFalse((Path(directory) / (done_id + ".json")).exists())
-            self.assertTrue((Path(directory) / (busy_id + ".json")).exists())
+            self.assertFalse((Path(directory) / (orphan_id + ".json")).exists())
+            self.assertTrue((Path(directory) / (active_id + ".json")).exists())
 
     def test_filtered_export_keeps_original_result_number(self):
         self.assertEqual("未知", app.task_metadata({"created": "2024-01-01"})["generated_version"])
@@ -60,10 +64,10 @@ class TaskManagementTests(unittest.TestCase):
             )
             app.save_task({
                 "id": task_id, "created": "2026-11-25", "updated": "2026-11-25",
-                "status": "complete",
+                "status": "processing",
                 "files": [{
-                    "id": "source", "name": "report.pdf", "status": "done",
-                    "result_envelope": envelope.to_dict(),
+                    "id": "source", "name": "report.pdf", "status": "processing",
+                    "progress": {"percent": 7, "stage": "document_extraction", "label": "解析中"},
                 }],
             })
             server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)

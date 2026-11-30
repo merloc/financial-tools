@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR, task_summary, view_snapshot
 
@@ -157,8 +157,12 @@ class TaskService:
         self.save(task)
         return task
 
-    def delete(self, task_ids: Any) -> dict[str, Any]:
-        """Delete only completed task JSON files; never touch uploaded sources."""
+    def delete(self, task_ids: Any, *, active_task_ids: Iterable[str] = ()) -> dict[str, Any]:
+        """Delete selected tasks; protect tasks still running in this process.
+
+        Uploaded source files are never removed.
+        """
+        active = set(active_task_ids)
         if not isinstance(task_ids, list) or len(task_ids) > 10000 or any(
             not isinstance(item, str) for item in task_ids
         ):
@@ -175,10 +179,11 @@ class TaskService:
                         report["skipped"].append({"id": task_id, "reason": "任务不存在"})
                         continue
                     task = read_json(path)
-                    if task.get("status") in ("queued", "processing") or any(
+                    processing = task.get("status") in ("queued", "processing") or any(
                         source.get("status") in ("queued", "processing")
                         for source in task.get("files", [])
-                    ):
+                    )
+                    if processing and task_id in active:
                         report["skipped"].append({"id": task_id, "reason": "任务仍在处理"})
                         continue
                     path.unlink()

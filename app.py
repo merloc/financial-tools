@@ -60,6 +60,7 @@ FILES = DATA / "files"
 TASKS = DATA / "tasks"
 TEMPLATE = ROOT / "样板" / "新华保险_2025年度_勾稽底稿.xlsx"
 LOCK = threading.RLock()
+ACTIVE_TASKS = set()
 MAX_UPLOAD = 100 * 1024 * 1024
 DEFAULT_TASK_STAGE = "reconciliation"
 ACQUISITION_MODES = {"extraction", "data", "data-only"}
@@ -140,7 +141,9 @@ def task_metadata(task):
 
 
 def delete_tasks(task_ids):
-    return _task_service().delete(task_ids)
+    with LOCK:
+        active = set(ACTIVE_TASKS)
+    return _task_service().delete(task_ids, active_task_ids=active)
 
 
 def _processing_service(terminology=None):
@@ -161,31 +164,37 @@ def _processing_service(terminology=None):
 
 
 def _launch_processing(task_id, terminology):
+    with LOCK:
+        ACTIVE_TASKS.add(task_id)
     threading.Thread(target=_run_processing, args=(task_id, terminology), daemon=True).start()
 
 
 def _run_processing(task_id, terminology):
     """Run processing and guarantee that startup failures leave a terminal state."""
     try:
-        _processing_service(terminology).process(task_id)
-    except Exception as exc:
-        task = get_task(task_id)
-        message = str(exc)[:500]
-        for source in task.get("files", []):
-            if source.get("status") in ("queued", "processing"):
-                source["status"] = "failed"
-                source["error"] = message
-                source.setdefault("diagnostics", {})["error"] = message
-                source["progress"] = {
-                    "percent": 100,
-                    "stage": "failed",
-                    "label": "解析失败",
-                    "updated": now(),
-                }
-        task["status"] = "partial"
-        task["updated"] = now()
-        save_task(task)
-        traceback.print_exc()
+        try:
+            _processing_service(terminology).process(task_id)
+        except Exception as exc:
+            task = get_task(task_id)
+            message = str(exc)[:500]
+            for source in task.get("files", []):
+                if source.get("status") in ("queued", "processing"):
+                    source["status"] = "failed"
+                    source["error"] = message
+                    source.setdefault("diagnostics", {})["error"] = message
+                    source["progress"] = {
+                        "percent": 100,
+                        "stage": "failed",
+                        "label": "解析失败",
+                        "updated": now(),
+                    }
+            task["status"] = "partial"
+            task["updated"] = now()
+            save_task(task)
+            traceback.print_exc()
+    finally:
+        with LOCK:
+            ACTIVE_TASKS.discard(task_id)
 
 
 class Handler(BaseHTTPRequestHandler):

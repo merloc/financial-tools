@@ -42,12 +42,12 @@
 | 范围 | 文件数 | 行数 | 说明 |
 | --- | ---: | ---: | --- |
 | Git 跟踪文件 | 113 | — | 含 78 个 Python、10 个 JavaScript、7 个 JSON |
-| 根目录入口与注册表 | 5 | 807 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
-| `application/` | 9 | 1,711 | 任务、处理、查询、复核、提取、导出、诊断服务 |
+| 根目录入口与注册表 | 5 | 816 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
+| `application/` | 9 | 1,716 | 任务、处理、查询、复核、提取、导出、诊断服务 |
 | `audit_core/` | 39 | 7,325 | 契约、读取、提取、事实、组织器、规则和术语 |
 | `presentation/` | 8 | 877 | ViewModel、API 序列化、Excel/JSON 导出 |
-| `web/` | 10 | 871 | API 客户端、状态、选择器、渲染器 |
-| `tests/` | 16 | 2,626 | 111 个测试方法 |
+| `web/` | 10 | 874 | API 客户端、状态、选择器、渲染器 |
+| `tests/` | 16 | 2,632 | 111 个测试方法 |
 
 行数只用于识别复杂度热点，不代表代码质量或业务价值。
 
@@ -180,9 +180,9 @@ launcher.py / desktop.py
 
 | 文件 | 规模 | 横跨职责 | 判断 | 优先级 |
 | --- | ---: | --- | --- | --- |
-| `app.py` | 454 行 | 启动、端口、静态资源、HTTP 路由、服务装配、部分任务操作 | 传输层组合根型枢纽 | P1 |
+| `app.py` | 463 行 | 启动、端口、静态资源、HTTP 路由、服务装配、部分任务操作 | 传输层组合根型枢纽 | P1 |
 | `application/processing_service.py` | 541 行 | 文档、事实、组织器、进度、持久化、诊断、投影、统计、失败处理 | 业务全流程枢纽 | P1 |
-| `web/main.js` | 393 行 | 前端状态机、页面切换、事件绑定、任务操作 | 前端主状态枢纽；业务规则已下沉 | P3 |
+| `web/main.js` | 396 行 | 前端状态机、页面切换、事件绑定、任务操作 | 前端主状态枢纽；业务规则已下沉 | P3 |
 
 判断：
 
@@ -261,7 +261,7 @@ audit_core
 | 路径 | 角色 |
 | --- | --- |
 | `launcher.py`、`desktop.py`、`local_server.py`、`app.py` | 启动、桌面壳、本地服务和 HTTP 组合根 |
-| `application/task_service.py` | 任务生命周期、索引/视图 sidecar、关闭/重开、清理、重跑 |
+| `application/task_service.py` | 任务生命周期、索引/视图 sidecar、关闭/重开、清理、重跑；保护活动任务并允许清理孤儿处理中任务 |
 | `application/processing_service.py` | 任务处理编排和 canonical envelope 持久化 |
 | `application/query_service.py` | envelope 查询与 ViewModel |
 | `application/review_service.py` | 独立 `ReviewDecision` |
@@ -368,7 +368,7 @@ for file in web/*.js web/renderers/*.js; do node --input-type=module --check < "
 git diff --check
 ```
 
-最近一次审阅运行（2026-11-30）：`111` 项测试全部通过（`9.564s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
+最近一次审阅运行（2026-11-30）：`111` 项测试全部通过（`8.739s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
 
 ### 10.2 文档维护规则
 

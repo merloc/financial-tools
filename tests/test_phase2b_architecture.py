@@ -69,6 +69,7 @@ class Phase2BArchitectureTests(unittest.TestCase):
     def test_background_startup_failure_marks_task_terminal(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(app, "TASKS", Path(directory)), \
+                patch.object(app, "ACTIVE_TASKS", {"9" * 32}), \
                 patch.object(app, "traceback") as traceback_module:
             task_id = "9" * 32
             app.save_task({
@@ -91,6 +92,7 @@ class Phase2BArchitectureTests(unittest.TestCase):
             self.assertEqual("failed", saved["files"][0]["status"])
             self.assertEqual(100, saved["files"][0]["progress"]["percent"])
             self.assertEqual("failed", saved["files"][0]["progress"]["stage"])
+            self.assertNotIn(task_id, app.ACTIVE_TASKS)
 
     def test_app_is_http_composition_root_not_business_orchestration(self):
         source = (app.ROOT / "app.py").read_text(encoding="utf-8")
