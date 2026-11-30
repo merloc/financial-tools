@@ -194,7 +194,7 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
         if any(item is None for item in components):
             continue
         component_facts = [item for item in components if item is not None]
-        if any(item.measure_role != "note_subtotal" for item in component_facts):
+        if any(item.measure_role not in {"note_detail", "note_subtotal"} for item in component_facts):
             continue
         calculated = sum((item.value for item in component_facts), Decimal(0))
         difference = calculated - total.value

@@ -264,7 +264,7 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             or "附注" in normalize_text(text) or "附註" in normalize_text(text)
             for text in column.header_texts
         )
-        if note_header and not any(YEAR_RE.search(text) for text in column.header_texts):
+        if note_header and not column.period.get("year"):
             column.role = "note_reference"
             column.period = {}
             column.scope = "reference"

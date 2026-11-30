@@ -214,12 +214,43 @@ def _is_date_header_line(line, amounts):
     return bool(numeric) and max(numeric) <= 31
 
 
+def _is_split_date_header(line, amounts):
+    compact = normalize_text(line.text)
+    if not amounts or not re.search(r"月|日|號|号", compact):
+        return False
+    if any(char for char in compact if "\u3400" <= char <= "\u9fff" and char not in "年月日號号"):
+        return False
+    values = []
+    for token in amounts:
+        try:
+            values.append(abs(float(str(token.get("raw") or "0").replace(",", ""))))
+        except ValueError:
+            return False
+    return bool(values) and max(values) <= 31
+
+
+def _is_note_header_line(line, amounts):
+    compact = normalize_text(line.text)
+    if not amounts or not any(marker in compact for marker in ("附注", "附註", "注释", "註釋")):
+        return False
+    values = []
+    for token in amounts:
+        try:
+            values.append(abs(float(str(token.get("raw") or "0").replace(",", ""))))
+        except ValueError:
+            return False
+    return bool(values) and max(values) <= 99 and any(
+        marker in compact for marker in ("资产", "資產", "负债", "負債", "权益", "權益", "项目", "項目")
+    )
+
+
 def _data_groups(lines):
     groups = []
     previous_label_line = None
     for line in lines:
         amounts = _line_amount_tokens(line)
-        if amounts and _is_date_header_line(line, amounts):
+        if amounts and (_is_date_header_line(line, amounts) or _is_split_date_header(line, amounts)
+                        or _is_note_header_line(line, amounts)):
             previous_label_line = None
             continue
         if not amounts:

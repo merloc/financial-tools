@@ -30,7 +30,7 @@ from audit_core.facts import FactCollection
 from audit_core.note_resolution import load_rules as load_note_rules
 from audit_core.organizer import DataOrganizerProducer
 from audit_core.presentation_rules import load_presentation_rules
-from migration.legacy_note_fact_producer import produce_note_facts
+from audit_core.extractor.notes import extract_note_facts
 from report_profiles import detect_company, money_defaults_for_company
 
 from application.task_service import TaskService, default_progress
@@ -287,7 +287,7 @@ class ProcessingService:
         self.runtime_diagnostics_fn = runtime_diagnostics_fn or (
             lambda: runtime_diagnostics(application_version)
         )
-        self.note_fact_producer = note_fact_producer or produce_note_facts
+        self.note_fact_producer = note_fact_producer or extract_note_facts
         self.generic_pipeline_factory = generic_pipeline_factory or GenericExtractionPipeline
         self.producer_factory = producer_factory or DataOrganizerProducer
         self.now_fn = now_fn or (lambda: task_service._now())
@@ -386,23 +386,34 @@ class ProcessingService:
                 note_fact_diagnostics: dict[str, Any] = {}
                 if not extraction_mode:
                     stage_started = perf_counter()
+                    main_facts = [
+                        fact for fact in generic.facts
+                        if str(fact.evidence.get("statement_type") or "") not in {"附注"}
+                    ]
                     note_facts, note_fact_diagnostics = self.note_fact_producer(
                         pages=pages,
                         source=source,
                         meta=meta,
                         terminology=terminology,
-                        main_facts=generic.facts,
+                        main_facts=main_facts,
                         note_rules=note_rules,
                         presentation_rules=presentation_rules,
                     )
                     timings["note_fact_production_seconds"] = round(perf_counter() - stage_started, 3)
                     source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
                     update_progress(88, "note_facts", "附注事实生产完成", force=True)
+                main_facts = [
+                    fact for fact in generic.facts
+                    if str(fact.evidence.get("statement_type") or "") not in {"附注"}
+                ]
+                note_pending = list(note_fact_diagnostics.get("pending_items") or [])
                 collection = FactCollection(
-                    facts=[*generic.facts, *note_facts],
-                    pending=list(generic.pending_items),
+                    facts=[*main_facts, *note_facts],
+                    pending=[*generic.pending_items, *note_pending],
                     diagnostics={
                         **dict(generic.diagnostics),
+                        "main_fact_count": len(main_facts),
+                        "note_pending_count": len(note_pending),
                         "note_fact_producer": note_fact_diagnostics,
                     },
                 )

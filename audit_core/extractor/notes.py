@@ -1,0 +1,597 @@
+"""Issuer-neutral financial-note discovery and AmountFact generation.
+
+This module reconstructs note tables from the same document/page contracts used
+by the primary-statement extractor.  It does not call the legacy issuer
+analysers.  Main-statement note references are matched only through fact
+metadata: note number, concept, scope, period, currency and unit.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
+from decimal import Decimal
+from typing import Any, Iterable
+
+from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
+from audit_core.extraction.amounts import detect_currency_unit
+
+from .facts import _match_concept, _period_object, row_note_reference
+from .grid import _inherit_continuation_headers, _make_grid, visual_lines
+from .grammar import load_grammar
+from .headers import normalize_text
+from .reader import coerce_pages
+
+NOTE_STATEMENT = "附注"
+TOTAL_LABELS = {"合计", "总计", "合計", "總計"}
+SUBTOTAL_LABELS = {"小计", "小計"}
+NET_VALUE_LABELS = {"净值", "淨值", "账面价值", "賬面價值"}
+SCOPE_HEADING = re.compile(
+    r"^(?:[一二三四五六七八九十百]+[、.．]|\d{1,2}[、.．])?\s*"
+    r"(合并|合併|公司|母公司|本公司).{0,30}?(?:附注|附註|注释|註釋)(?:[（(]续[）)])?$"
+)
+PARENT_HEADING = re.compile(r"^(?:附注|附註)?\s*(\d{1,2})\s*[.．、]\s*(.+)$")
+CHILD_HEADING = re.compile(r"^[（(](\d{1,2})[）)]\s*(.+)$")
+NOTE_NUMBER_ONLY = re.compile(r"^(\d{1,2})\s*[.．、]?$")
+CHINESE_NUMERALS = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
+    "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12, "十三": 13,
+    "十四": 14, "十五": 15, "十六": 16, "十七": 17, "十八": 18,
+    "十九": 19, "二十": 20,
+}
+
+
+@dataclass
+class NoteHead:
+    reference: str
+    title: str
+    scope: str
+    page: int | None
+    start: int
+    lines: list[Any]
+    parent_reference: str = ""
+    parent_title: str = ""
+    continuation: bool = False
+    scope_basis: str = ""
+    source_method: str = ""
+    source_confidence: float = 0.0
+
+
+def _compact(value):
+    value = unicodedata.normalize("NFKC", str(value or ""))
+    return re.sub(r"[\s\u1160\uffa0\ufff0\u200b]+", "", value)
+
+
+def _normalized_scope(value):
+    if value in {"公司", "母公司", "本公司"}:
+        return "母公司"
+    if value in {"合并", "合併"}:
+        return "合并"
+    return "unknown"
+
+
+def _scope_from_line(line):
+    text = _compact(line)
+    match = SCOPE_HEADING.fullmatch(text)
+    if not match:
+        return ""
+    return _normalized_scope(match.group(1))
+
+
+def _heading(line):
+    text = _compact(line)
+    if not text or "财务报表附注" in text or "財務報表附註" in text:
+        return None
+    if "年度" in text or "年报" in text or "年報" in text or "第十二节" in text:
+        return None
+    match = PARENT_HEADING.fullmatch(text)
+    if match:
+        title = match.group(2).strip("：: ")
+        if title and not title.startswith(("注", "註")):
+            return int(match.group(1)), title, "parent"
+    match = CHILD_HEADING.fullmatch(text)
+    if match:
+        title = match.group(2).strip("：: ")
+        if title:
+            return int(match.group(1)), title, "child"
+    match = NOTE_NUMBER_ONLY.fullmatch(text)
+    if match:
+        return int(match.group(1)), "", "number_only"
+    return None
+
+
+def _main_scopes(main_facts):
+    return {
+        str(fact.scope) for fact in main_facts
+        if str(fact.evidence.get("statement_type") or "") in MAIN_STATEMENTS
+        and str(fact.scope or "unknown") != "unknown"
+    }
+
+
+def discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown") -> list[NoteHead]:
+    """Split note pages at explicit note headings without company branching."""
+    heads: list[NoteHead] = []
+    scope = fallback_scope
+    parent_reference = ""
+    parent_title = ""
+    pending_number = None
+    previous_head: NoteHead | None = None
+    for number in sorted(note_page_numbers):
+        page = next((item for item in pages if item.page_number == number), None)
+        if page is None:
+            continue
+        lines = visual_lines(page, load_grammar()[0])
+        if not lines:
+            continue
+        page_scope = scope
+        heading_starts = []
+        for index, line in enumerate(lines):
+            explicit_scope = _scope_from_line(line.text)
+            if explicit_scope:
+                page_scope = explicit_scope
+                pending_number = None
+                parent_reference = ""
+                parent_title = ""
+                continue
+            parsed = _heading(line.text)
+            if parsed is None and pending_number is not None:
+                title = _compact(line.text)
+                if title and not re.search(r"20\d{2}|单位|單位|项目|項目", title):
+                    parsed = (pending_number, title, "parent")
+                    pending_number = None
+            if not parsed:
+                continue
+            note_number, title, kind = parsed
+            if kind == "number_only" or not title:
+                pending_number = note_number
+                continue
+            if kind == "child" and parent_reference:
+                reference = parent_reference
+                parent_label = parent_title
+            else:
+                reference = str(note_number)
+                parent_reference = reference
+                parent_title = title
+                parent_label = ""
+            continuation = any(marker in line.text for marker in ("续", "續"))
+            heading_starts.append((index, reference, title, parent_label, continuation))
+        if not heading_starts:
+            if previous_head is not None and previous_head.page is not None and number == previous_head.page + 1:
+                heads.append(NoteHead(
+                    reference=previous_head.reference, title=previous_head.title,
+                    scope=page_scope, page=number, start=0, lines=list(lines),
+                    parent_reference=previous_head.parent_reference,
+                    parent_title=previous_head.parent_title, continuation=True,
+                    scope_basis="page_continuation", source_method=page.method,
+                    source_confidence=float(page.confidence or 0),
+                ))
+            continue
+        for offset, (start, reference, title, parent_label, continuation) in enumerate(heading_starts):
+            end = heading_starts[offset + 1][0] if offset + 1 < len(heading_starts) else len(lines)
+            head = NoteHead(
+                reference=reference, title=title, scope=page_scope,
+                page=number, start=start, lines=list(lines[start:end]),
+                parent_reference=reference if parent_label else "",
+                parent_title=parent_label,
+                continuation=continuation,
+                scope_basis="explicit_scope_heading" if page_scope != "unknown" else "fallback",
+                source_method=page.method, source_confidence=float(page.confidence or 0),
+            )
+            heads.append(head)
+            previous_head = head
+    return heads
+
+
+def _relaxed_note_grammar(grammar):
+    relaxed = copy.deepcopy(grammar)
+    relaxed["table_signals"].update({
+        "min_rows": 1,
+        "min_data_columns": 1,
+        "min_aligned_columns": 1,
+        "min_row_support": 1,
+        "min_numeric_ratio": 0.08,
+    })
+    return relaxed
+
+
+def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", default_unit=""):
+    relaxed = _relaxed_note_grammar(grammar)
+    page_text = page.raw or page.text or ""
+    context = "\n".join([page_text[:220], head.title])
+    table, reason = _make_grid(
+        head.lines, head.page, head.source_method or page.method, relaxed,
+        supplied_title=head.title, supplied_statement=NOTE_STATEMENT,
+        context_text=context, width=page.width,
+    )
+    if table is None:
+        return None, reason
+    identity = f"{head.scope}:{head.reference}:{head.page}:{head.start}:{head.title}"
+    table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    table.title = head.title
+    table.statement_type = NOTE_STATEMENT
+    table.scope = head.scope if head.scope != "unknown" else table.scope
+    context_currency, context_unit = detect_currency_unit(context)
+    table.currency = table.currency or context_currency or default_currency
+    table.unit = table.unit or context_unit or default_unit
+    for column in table.columns:
+        if table.scope != "unknown":
+            column.scope = table.scope
+        column.currency = column.currency or table.currency
+        column.unit = column.unit or table.unit
+        column.reasons = [
+            reason for reason in column.reasons
+            if not (reason == "scope_unbound" and column.scope != "unknown")
+            and not (reason == "currency_unbound" and column.currency)
+            and not (reason == "unit_unbound" and column.unit)
+        ]
+        if column.period.get("year"):
+            column.status = "header_bound" if not column.reasons else "header_pending"
+    table.evidence[0].update({
+        "note_reference": head.reference,
+        "note_child_reference": head.parent_reference if head.parent_title else "",
+        "note_title": head.title,
+        "scope_basis": head.scope_basis,
+        "continuation": head.continuation,
+        "table_signature": normalize_text(f"{head.scope}:{head.reference}:{head.title}"),
+    })
+    return table, ""
+
+
+def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scope="unknown",
+                        default_currency="", default_unit="") -> tuple[list[Any], list[NoteHead], dict[str, Any]]:
+    grammar = grammar or load_grammar()[0]
+    pages = coerce_pages(pages)
+    heads = discover_note_heads(pages, note_page_numbers, fallback_scope=fallback_scope)
+    page_by_number = {page.page_number: page for page in pages}
+    tables, rejected = [], []
+    for head in heads:
+        page = page_by_number.get(head.page)
+        if page is None:
+            rejected.append({"page": head.page, "reference": head.reference, "reason": "page_missing"})
+            continue
+        table, reason = _note_table_from_head(
+            head, page, grammar, default_currency=default_currency, default_unit=default_unit
+        )
+        if table is None:
+            rejected.append({"page": head.page, "reference": head.reference, "reason": reason})
+            continue
+        tables.append(table)
+    by_signature: dict[tuple[str, str, str], Any] = {}
+    for table in tables:
+        signature = (
+            str(table.evidence[0].get("note_reference") or ""),
+            " ".join(table.evidence[0].get("scope_basis", "").split()),
+            normalize_text(table.title),
+        )
+        previous = by_signature.get(signature)
+        if previous is not None and previous.page is not None and table.page == previous.page + 1:
+            table.continuation_of = previous.id
+            table.evidence[0]["continuation_link"] = {
+                "parent_table_id": previous.id,
+                "note_reference": signature[0],
+                "table_signature": signature[2],
+            }
+            _inherit_continuation_headers(table, previous)
+        by_signature[signature] = table
+    diagnostics = {
+        "producer": "generic_note_extractor",
+        "note_head_count": len(heads),
+        "note_table_count": len(tables),
+        "rejected_heads": rejected,
+        "multi_table_note_pages": sorted({
+            table.page for table in tables
+            if sum(item.page == table.page for item in tables) > 1
+        }),
+        "scope_counts": dict(Counter(table.scope for table in tables)),
+        "boundary": "GENERIC NOTE TABLES ONLY; no legacy issuer analyzer was called",
+    }
+    return tables, heads, diagnostics
+
+
+def _term(terminology, label):
+    if terminology is None or not label:
+        return "", "", ""
+    try:
+        matches = terminology.match(label)
+    except (AttributeError, TypeError, ValueError):
+        return "", "", ""
+    if len(matches) != 1:
+        return "", "", ""
+    winner = matches[0]
+    return str(winner.get("id") or ""), str(winner.get("standard_name") or ""), str(
+        winner.get("match_basis") or "terminology"
+    )
+
+
+def _main_fallback(main_facts, note_reference, scope):
+    candidates = {
+        (fact.concept_id, str(fact.evidence.get("standard_label") or ""))
+        for fact in main_facts
+        if str(fact.evidence.get("note_reference") or "") == note_reference
+        and str(fact.scope or "unknown") == scope
+        and fact.concept_id
+    }
+    return next(iter(candidates)) if len(candidates) == 1 else ("", "")
+
+
+def _note_role(label):
+    compact = _compact(label)
+    if compact in TOTAL_LABELS or compact in NET_VALUE_LABELS:
+        return "note_total"
+    if compact in SUBTOTAL_LABELS:
+        return "note_subtotal"
+    return "note_detail"
+
+
+def _period_key(fact):
+    period = fact.period
+    return (period.kind, period.as_of, period.start_date, period.end_date, period.restatement)
+
+
+def _link_main_facts(note_facts, main_facts):
+    index = defaultdict(list)
+    for main in main_facts:
+        statement = str(main.evidence.get("statement_type") or "")
+        note_reference = str(main.evidence.get("note_reference") or "")
+        if statement not in MAIN_STATEMENTS or not note_reference:
+            continue
+        key = (note_reference, str(main.scope or "unknown"), main.concept_id,
+               _period_key(main), str(main.currency or ""), str(main.unit or ""))
+        index[key].append(main)
+    # One physical note total is selected per semantic main-fact key.  Selection
+    # is by document position (earliest evidence), never by amount proximity.
+    totals_by_key = defaultdict(list)
+    for total in note_facts:
+        if total.measure_role != "note_total":
+            continue
+        reference = str(total.evidence.get("note_reference") or "")
+        key = (reference, str(total.scope or "unknown"), total.concept_id,
+               _period_key(total), str(total.currency or ""), str(total.unit or ""))
+        if key in index:
+            totals_by_key[key].append(total)
+    linked = 0
+    for key, totals in totals_by_key.items():
+        candidates = index[key]
+        if len(candidates) != 1:
+            continue
+        main = candidates[0]
+        total = min(totals, key=lambda item: (
+            item.page if item.page is not None else 10**9,
+            int(item.evidence.get("row_index") or 0),
+            int(item.evidence.get("column_index") or 0),
+        ))
+        multiplier = Decimal("1")
+        if main.value * total.value < 0:
+            multiplier = Decimal("-1")
+        links = list(total.evidence.get("note_links") or [])
+        links.append({
+            "main_fact_id": main.id,
+            "source_multiplier": str(multiplier),
+            "presentation_rule": "generic_opposite_sign" if multiplier != 1 else "",
+        })
+        total.evidence["note_links"] = links
+        linked += 1
+    return linked
+
+
+def _attach_internal_components(note_facts, tables):
+    by_table = defaultdict(list)
+    for fact in note_facts:
+        by_table[str(fact.evidence.get("table_id") or "")].append(fact)
+    groups = 0
+    for table in tables:
+        facts = by_table.get(table.id, [])
+        by_column = defaultdict(list)
+        for fact in facts:
+            by_column[int(fact.evidence.get("column_index") or 0)].append(fact)
+        for column_facts in by_column.values():
+            column_facts.sort(key=lambda item: int(item.evidence.get("row_index") or 0))
+            components = []
+            for offset, fact in enumerate(column_facts):
+                if fact.measure_role == "note_detail":
+                    components.append(fact.id)
+                elif fact.measure_role in {"note_subtotal", "note_total"} and len(components) >= 2:
+                    fact.evidence["component_fact_ids"] = list(components)
+                    groups += 1
+                    components = []
+                elif fact.measure_role in {"note_subtotal", "note_total"}:
+                    components = []
+    return groups
+
+
+def _pending_from_cell(table, cell, reasons):
+    return {
+        "table_id": table.id,
+        "page": cell.page,
+        "row": cell.row,
+        "column": cell.column,
+        "label": cell.label,
+        "raw_amount": cell.raw_amount,
+        "reasons": list(dict.fromkeys(reasons)),
+        "bbox": cell.bbox,
+        "method": cell.method,
+        "confidence": cell.confidence,
+        "evidence": {
+            "table_title": table.title,
+            "note_reference": table.evidence[0].get("note_reference"),
+            "statement_type": NOTE_STATEMENT,
+        },
+    }
+
+
+def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unknown",
+                           document_sha256="") -> tuple[list[AmountFact], list[dict[str, Any]], dict[str, Any]]:
+    from .facts import amount_cells_from_table
+
+    note_facts: list[AmountFact] = []
+    pending: list[dict[str, Any]] = []
+    title_concepts = {}
+    for table in tables:
+        title_ids = {
+            _term(terminology, text)[:2]
+            for text in (table.title, table.evidence[0].get("parent_title") or "")
+            if text
+        }
+        title_ids.discard(("", ""))
+        title_concept = next(iter(title_ids)) if len(title_ids) == 1 else ("", "")
+        if not title_concept[0]:
+            title_concept = _main_fallback(
+                main_facts, str(table.evidence[0].get("note_reference") or ""), table.scope
+            )
+        title_concepts[table.id] = title_concept
+        row_by_index = {row.index: row for row in table.rows}
+        table_cells, _ = amount_cells_from_table(table, terminology, profile_hints=None)
+        for cell in table_cells:
+            row = row_by_index.get(cell.row)
+            role = _note_role(row.label if row is not None else cell.label)
+            concept_id, concept_name, basis = cell.concept_id, cell.concept_name, cell.concept_match_basis
+            if role in {"note_total", "note_subtotal"} and title_concept[0]:
+                concept_id, concept_name = title_concept[0], title_concept[1] or title_concept[0]
+                basis = "note_title"
+            reasons = list(cell.reasons)
+            if role in {"note_total", "note_subtotal"} and title_concept[0]:
+                reasons = [reason for reason in reasons if reason != "concept_unknown"]
+            if not concept_id:
+                concept_id = f"note_raw:{normalize_text(cell.label)}"
+                reasons = [reason for reason in reasons if reason != "concept_unknown"]
+                basis = "raw_label"
+            if not cell.period.get("year"):
+                reasons.append("period_unbound")
+            if cell.scope in {"", "unknown"}:
+                reasons.append("scope_unbound")
+            if not cell.currency:
+                reasons.append("currency_unbound")
+            if not cell.unit:
+                reasons.append("unit_unbound")
+            if cell.value is None or any(reason in reasons for reason in (
+                "period_unbound", "scope_unbound", "currency_unbound", "unit_unbound",
+                "invalid_amount", "concept_ambiguous",
+            )):
+                pending.append(_pending_from_cell(table, cell, reasons))
+                continue
+            note_reference = str(table.evidence[0].get("note_reference") or "")
+            period = _period_object(cell.period)
+            fact = AmountFact(
+                id=f"NFACT-{table.id}-{cell.row}-{cell.column}",
+                document_sha256=document_sha256,
+                raw_amount=cell.raw_amount,
+                value=cell.value,
+                page=cell.page,
+                location=f"note-table:{table.id}:row:{cell.row}:column:{cell.column}",
+                entity=entity or "unknown",
+                scope=cell.scope,
+                concept_id=concept_id,
+                period=period,
+                measure_role=role,
+                currency=cell.currency,
+                unit=cell.unit,
+                source_type="CITED_NOTE",
+                source_path=(note_reference,) if note_reference else (),
+                method=cell.method,
+                confidence=cell.confidence,
+                evidence={
+                    "raw_label": cell.label,
+                    "standard_label": concept_name,
+                    "statement_type": NOTE_STATEMENT,
+                    "table_id": table.id,
+                    "table_title": table.title,
+                    "row_index": cell.row,
+                    "column_index": cell.column,
+                    "column_headers": list(table.columns[cell.column].header_texts)
+                    if 0 <= cell.column < len(table.columns) else [],
+                    "period": cell.period,
+                    "restatement": str(cell.period.get("restatement") or "unknown"),
+                    "note_reference": note_reference,
+                    "note_child_reference": table.evidence[0].get("note_child_reference", ""),
+                    "bbox": cell.bbox,
+                    "source_text": f"{cell.label} {cell.raw_amount}".strip(),
+                    "page_method": table.source_method,
+                    "concept_match_basis": basis,
+                    "row_level": cell.row_level,
+                    "parent_row": cell.parent_row,
+                    "parent_label": cell.parent_label,
+                },
+            )
+            note_facts.append(fact)
+    linked = _link_main_facts(note_facts, main_facts)
+    internal_groups = _attach_internal_components(note_facts, tables)
+    diagnostics = {
+        "producer": "generic_note_extractor",
+        "note_table_count": len(tables),
+        "note_fact_count": len(note_facts),
+        "note_detail_count": sum(fact.measure_role == "note_detail" for fact in note_facts),
+        "note_subtotal_count": sum(fact.measure_role == "note_subtotal" for fact in note_facts),
+        "note_total_count": sum(fact.measure_role == "note_total" for fact in note_facts),
+        "linked_main_fact_count": linked,
+        "internal_component_group_count": internal_groups,
+        "pending_count": len(pending),
+        "boundary": "GENERIC NOTE FACTS ONLY; matching uses metadata and never target amounts",
+    }
+    return note_facts, pending, diagnostics
+
+
+def _first_scope_page(pages):
+    for page in pages:
+        text = str(page.raw or page.text or "")
+        for line in text.splitlines():
+            if _scope_from_line(line):
+                return page.page_number
+    return None
+
+
+def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
+                       main_facts=(), meta=None, source=None, terminology=None,
+                       note_rules=None, presentation_rules=None) -> tuple[list[AmountFact], dict[str, Any]]:
+    """Compatibility entry point for the production processing service."""
+    meta = meta or {}
+    source = source or {}
+    pages = coerce_pages(pages)
+    if note_page_numbers is None:
+        note_page_numbers = []
+        for page in pages:
+            text = str(page.raw if hasattr(page, "raw") else page.get("raw") or "")
+            if any(marker in text for marker in ("财务报表附注", "財務報表附註", "财务报表项目附注")):
+                note_page_numbers.append(
+                    page.page_number if hasattr(page, "page_number") else page.get("page")
+                )
+    note_page_numbers = [number for number in note_page_numbers if number is not None]
+    first_scope_page = _first_scope_page(pages)
+    if first_scope_page is not None:
+        note_page_numbers = [number for number in note_page_numbers if number >= first_scope_page]
+    scope_candidates = _main_scopes(main_facts)
+    fallback_scope = next(iter(scope_candidates)) if len(scope_candidates) == 1 else "unknown"
+    tables, heads, table_diagnostics = extract_note_tables(
+        pages, note_page_numbers, fallback_scope=fallback_scope,
+        default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
+        default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
+    )
+    entity = str(meta.get("company") or source.get("company") or "unknown")
+    document_sha256 = str(
+        source.get("sha256")
+        or (source.get("diagnostics") or {}).get("input", {}).get("sha256")
+        or ""
+    )
+    facts, pending, fact_diagnostics = facts_from_note_tables(
+        tables, list(main_facts), terminology, entity=entity,
+        document_sha256=document_sha256,
+    )
+    diagnostics = {
+        **table_diagnostics,
+        **fact_diagnostics,
+        "first_scope_page": first_scope_page,
+        "note_pages_considered": len(note_page_numbers),
+        "pending_items": pending,
+    }
+    return facts, diagnostics
+
+
+__all__ = [
+    "NoteHead",
+    "discover_note_heads",
+    "extract_note_facts",
+    "extract_note_tables",
+    "facts_from_note_tables",
+]
