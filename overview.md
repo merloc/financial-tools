@@ -3,7 +3,7 @@
 - 审阅日期：2026-11-30
 - 当前版本：`1.0.18`
 - 文档范围：`financial-tools` 工作区生产代码、兼容迁移代码、前端与配置资源；测试、年报样本、范表和产出数据只作为验证依据，不计入功能主体。
-- 文档定位：记录**当前代码事实、模块边界、审阅结论和后续重构优先级**。阶段 1/2A/2B/3 的实施过程和验收明细保留在对应阶段方案文档中，本文不再重复历史流水账。
+- 文档定位：记录**当前代码事实、模块边界、审阅结论和后续重构优先级**。已完成的阶段方案文档已清理，历史过程以 Git 提交记录为准；本文只描述当前实现。
 - 审阅方法：静态检查目录结构、AST 导入关系、模块规模、调用链、工厂/注入点、生产与遗留代码隔离情况，并运行现有自动测试。
 
 ## 1. 结论摘要
@@ -18,8 +18,8 @@
 
 补充判断：
 
-- `note_reconciliation.py` 虽然仍有 `1029` 行，但已退出生产主链，只作为遗留迁移/回归入口，不应再被视为“贯穿始终的程序文件”。
-- `analysis_engine.py`、`report_adapters.py` 和 `note_reconciliation.py` 仍与生产模块放在同一顶层目录，容易让读者误判为现行实现，这是目录治理问题，不是当前生产调用链问题。
+- 旧主表分析器、旧发行人适配器、旧附注分析器和旧提取流水线已从工作区删除，不再作为生产或测试入口。
+- 2026-11-30 已清理 13 份已完成的历史方案/临时验证文档，根目录只保留 `README.md`、`overview.md`、`AGENTS.md` 和 `客户源码交付说明.md` 四份 Markdown。
 - `web/main.js` 有 `397` 行，是前端状态与页面切换枢纽，但业务规则已经下沉到 API/ViewModel，风险明显低于后端的两个枢纽。
 
 ### 1.2 审阅评分
@@ -32,9 +32,9 @@
 | 工厂/依赖注入可替换性 | 7/10 | 处理链有多种可注入工厂和函数；但默认实现仍是模块级直接导入，尚未统一装配。 |
 | 功能分区与职责内聚 | 8/10 | 提取、组织、数字核对、合理性分析、展示和导出分区清楚；应用层仍承担较多支撑职责。 |
 | 贯穿式文件控制 | 5/10 | `app.py` 和 `processing_service.py` 仍横跨过多职责，是后续最值得重构的两处。 |
-| 生产/遗留代码隔离 | 6/10 | 遗留分析器已不进入生产处理，但仍占用顶层命名空间，且 `migration` 适配器被生产查询/复核服务直接依赖。 |
+| 生产/遗留代码隔离 | 8/10 | 旧分析链和旧提取流水线已删除，仅保留旧任务读取所需的兼容适配器、投影和 DTO。 |
 | 架构测试可执行性 | 7/10 | 已有静态断言和导入边界测试，但部分测试依赖字符串匹配，不能持续阻止路由膨胀或新的跨层依赖。 |
-| **综合** | **约 7/10** | **架构已脱离原始单体脚本形态，可继续演进；下一步重点不是增加抽象层，而是收紧组合根、拆分处理枢纽、隔离遗留代码。** |
+| **综合** | **约 7.5/10** | **架构已脱离原始单体脚本形态；下一步重点不是增加抽象层，而是收紧组合根、拆分处理枢纽并修正展示层依赖。** |
 
 ### 1.3 最值得保留的设计
 
@@ -49,14 +49,14 @@
 
 | 范围 | 文件数 | 行数 | 说明 |
 | --- | ---: | ---: | --- |
-| Git 跟踪文件 | 151 | — | 含 102 个 Python、10 个 JavaScript、8 个 JSON、3 个 Markdown |
-| 根入口与遗留模块 | 5 个 Python | 2,145 | `app.py`、`analysis_engine.py`、`note_reconciliation.py`、`report_adapters.py`、`report_profiles.py` |
+| Git 跟踪文件 | 122 | — | 含 87 个 Python、10 个 JavaScript、7 个 JSON |
+| 根目录入口与注册表 | 5 | 845 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
 | `application/` | 9 | 1,751 | 任务、处理、查询、复核、提取、导出、诊断服务 |
-| `audit_core/` | 52 | 8,483 | 契约、读取、提取、事实、组织器、规则、术语及遗留兼容模块 |
+| `audit_core/` | 44 | 7,778 | 契约、读取、提取、事实、组织器、规则、术语及兼容 DTO |
 | `presentation/` | 8 | 877 | ViewModel、API 序列化、Excel/JSON 导出 |
-| `migration/` | 5 | 960 | 旧结果适配、旧附注事实生产、旧任务投影和基线比较 |
+| `migration/` | 3 | 277 | 旧结果适配与旧任务兼容投影 |
 | `web/` | 10 | 875 | 前端 API 客户端、状态、选择器、渲染器 |
-| `tests/` | 19 | 3,264 | 155 个测试方法 |
+| `tests/` | 17 | 2,658 | 117 个测试方法 |
 
 行数只用于识别复杂度热点，不代表代码质量或业务价值。
 
@@ -123,24 +123,23 @@ launcher.py / desktop.py
 | `TaskView`、`ResultListView`、`DetailView` | `presentation/view_models.py` | GUI、API、Excel 的最终消费 DTO |
 | `ExtractionTaskView`、`ExtractionRecordView` | `presentation/extraction_view.py` | 高级提取视图的稳定 DTO |
 
-### 2.4 生产与遗留边界
+### 2.4 生产与兼容边界
 
-生产链当前不调用以下旧分析入口：
+2026-11-30 清理后，以下旧实现已从工作区删除：
 
-- `analysis_engine.analyze()`
-- `report_adapters.analyze()`
-- `note_reconciliation.analyze()`
-- `audit_core/extraction/pipeline.ExtractionPipeline.run()`
-- `migration/legacy_note_fact_producer.py`
+- 顶层 `analysis_engine.py`、`report_adapters.py`、`note_reconciliation.py`；
+- `audit_core/extraction/pipeline.py` 及其专用的旧候选、质量、语义、表格和关系模块；
+- `audit_core/candidate_search.py`、`audit_core/reference_binding.py`；
+- `migration/legacy_baseline.py`、`migration/legacy_note_fact_producer.py`；
+- `config/report_adapter_rules.json`。
 
-这些模块仅用于：
+当前只保留旧任务读取所需的兼容边界：
 
-- 旧任务读取与兼容投影；
-- 历史规则/结果基线；
-- 迁移对比测试；
-- 旧接口回归验证。
-
-需要注意：`report_profiles.py` 仍是生产依赖，因为它同时提供公司识别和币种/单位默认值；同一文件中的 `analyzer_for_company()` 则只服务于遗留分析链。**注册表能力是生产的，旧分析器解析是兼容的，二者应在后续拆分。**
+- `migration/legacy_result_adapter.py`：旧结果字典 -> `UnifiedResultEnvelope`；
+- `migration/legacy_source_projection.py`：`UnifiedResultEnvelope` -> 旧接口字段；
+- `audit_core/reconciliation/`、`audit_core/extraction/models.py`、`audit_core/extraction/note_tree.py`：旧接口兼容 DTO/投影；
+- `audit_core/extraction/layout.py`、`structure.py`：仍有生产调用点，继续保留；
+- `report_profiles.py`：只保留公司识别与币种/单位默认值，不再解析或加载旧分析器。
 
 ## 3. 模块工厂化审阅
 
@@ -232,7 +231,7 @@ launcher.py / desktop.py
 | 附注提取与组织语义 | `extractor/notes.py` 已把附注事实链接回主表事实 | 提取层包含部分组织语义，边界略模糊 | 保留现有稳定输出；可把主表↔附注链接的最终选择上收到 organizer。 |
 | Organizer 与核对器 | `organizer/pipeline.py` 同时组织和执行四类核对 | 新增核对器需修改中心文件 | 引入 `CheckEvaluator` 有序注册表，但不要让规则实现散落。 |
 | Presentation 与 application | `extraction_export.py` 依赖 `ExtractionService` | 层次方向反转，导出难独立复用 | 导出器改接收 ViewModel/记录集合。 |
-| 生产与遗留命名 | `audit_core/extraction` 与 `audit_core/extractor` 同时存在，前者还混合遗留/生产基础模块 | 新人容易进错目录；清理时容易误删生产依赖 | 文档持续标注；后续把遗留流水线移入 `legacy/` 或兼容包。 |
+| 生产与兼容命名 | `audit_core/extraction` 与 `audit_core/extractor` 同时存在，前者保留文档读取基础模块和兼容 DTO | 目录命名仍有歧义，但旧流水线已删除 | 后续可把生产读取基础模块统一迁入 `audit_core/document/`，兼容 DTO 留在 migration 边界。 |
 | 生产与兼容 | `QueryService`/`ReviewService` 直接依赖 legacy adapter | 兼容逻辑渗透到普通查询服务 | 通过显式 compatibility 接口注入，并集中在任务读取边界。 |
 
 ### 4.3 分区结论
@@ -241,8 +240,8 @@ launcher.py / desktop.py
 
 - 提取、事实、组织、核对、复核和展示之间的输出契约比较稳定；
 - 应用编排层和传输层尚未完全分开；
-- 遗留模块退出生产链后没有退出源码主目录；
-- 兼容迁移不是单向离线过程，而是仍参与每次旧任务查询。
+- 旧分析链已删除，目录治理的主要问题只剩 `audit_core/extraction` 与 `audit_core/extractor` 命名近似；
+- 兼容迁移仍参与旧任务查询，但范围已收窄到 adapter、projection 和兼容 DTO。
 
 ## 5. 贯穿式程序文件审计
 
@@ -252,19 +251,15 @@ launcher.py / desktop.py
 | --- | ---: | --- | --- | --- |
 | `app.py` | 492 行 | 启动、端口、静态资源、HTTP 路由、服务装配、旧任务投影、复核保存 | **仍是传输层组合根型枢纽**；业务逻辑已大部分下沉，但路由层仍直接执行业务动作 | P1 |
 | `application/processing_service.py` | 549 行 | 文档预处理、主表事实、附注事实、`FactCollection`、组织器、进度、持久化、诊断、提取投影、统计、失败处理 | **仍是业务全流程枢纽**；编排职责合理，但支撑职责过多 | P1 |
-| `report_profiles.py` | 108 行 | 公司识别、币种/单位默认值、旧分析器解析 | 生产 + 遗留双用途桥接；生产只需要注册表能力 | P2 |
+| `report_profiles.py` | 86 行 | 公司识别、币种/单位默认值 | 单职责注册表，旧分析器解析已清理 | P3 |
 | `web/main.js` | 397 行 | 前端状态机、页面切换、事件绑定、任务操作、视图协调 | 前端主状态枢纽，业务规则已不在前端；可继续按页面/控制器拆分 | P3 |
-| `note_reconciliation.py` | 1029 行 | 旧附注定位、候选、比较、结果字典 | **遗留/基线模块，不是现行贯穿文件**；代码规模大且仍在顶层目录 | P2 |
-| `analysis_engine.py` | 156 行 | 旧主表发现和规则 | 遗留/基线模块 | P2 |
-| `report_adapters.py` | 360 行 | 旧发行人格式发现、规则适配、同比 | 遗留/基线模块 | P2 |
-| `audit_core/extraction/pipeline.py` | 294 行 | 旧文档提取流水线 | 遗留/基线模块，与 `audit_core/extractor/` 并存 | P2 |
 
 ### 5.2 判断
 
 - **没有单一程序文件承担全部业务。**
 - **但 `app.py` 仍让所有层在同一个入口汇合。** 组合根汇合是必要的，问题在于它同时承担路由控制器和部分用例编排。
 - **`processing_service.py` 仍是新生产链的纵向中心。** 纵向编排本身不应消失，但应被拆成“流程协调器 + 可替换协作者”。
-- **真正的“全栈遗留文件”是 `note_reconciliation.py` 一类旧模块，不是当前生产主链文件。** 它们已不在生产调用中，但目录上和现行实现并列，增加了认知成本。
+- **旧全栈分析文件已于 2026-11-30 删除。** 当前残留的兼容代码只服务于旧任务读取和旧接口投影，不参与新任务生产。
 
 ## 6. 依赖方向与边界规则
 
@@ -304,10 +299,10 @@ migration
 
 应增加基于 AST 的架构测试，至少覆盖：
 
-1. `audit_core/organizer/*` 不得导入 `fitz`、`pymupdf`、`audit_core.extraction.document`、`analysis_engine`；
+1. `audit_core/organizer/*` 不得导入 `fitz`、`pymupdf`、`audit_core.extraction.document` 或任何旧分析模块；
 2. `audit_core/*` 不得导入 `application`、`presentation`、`migration`、`app`；
 3. `presentation/*` 不得导入 `application/*`；
-4. 新生产链模块不得导入顶层 `analysis_engine`、`report_adapters`、`note_reconciliation`；
+4. 不得重新引入已删除的顶层旧分析器和旧提取流水线；
 5. `app.py` 不得新增核心业务函数或直接计算核对结果；
 6. HTTP 路由模块应限制对 `TaskService` 内部结构的读写，只调用应用用例。
 
@@ -322,12 +317,7 @@ migration
    - 由 `app.py` 或应用 export service 组装依赖后调用导出器。
    - 验收：presentation 层导入检查不再出现 `application.*`。
 
-2. **拆分发行人注册表与旧分析器解析**
-   - 将 `report_profiles.py` 中的 profile 加载、公司识别、币种/单位默认值迁入生产明确的位置，例如 `audit_core/profiles/issuer_registry.py`。
-   - 将 `analyzer_for_company()`、`note_profile_for_company()` 等遗留解析留在 `migration/legacy_profiles.py`。
-   - 验收：`ProcessingService`、`ExportService` 不再依赖含旧分析器导入的注册表模块。
-
-3. **建立生产导入边界测试**
+2. **建立生产导入边界测试**
    - 在现有测试中增加 AST 依赖检查。
    - 验收：违反目标依赖方向时测试直接失败。
 
@@ -351,21 +341,20 @@ migration
    - `TaskResultSummarizer`：提取统计、任务终态和警告。
    - 验收：主流程文件不再包含大段字段投影和统计赋值；上述协作者可独立测试。
 
-### 7.3 P2：核对流水线与遗留治理
+### 7.3 P2：核对流水线与兼容治理
 
 1. **显式核对器注册**
    - 定义 `CheckEvaluator` 协议，输入 `FactBook`，输出 checks/decisions/gaps。
    - 将关系、附注、附注内部、同比注册为有序 evaluator。
    - 避免新增规则时继续改 `DataOrganizer.run()` 固定拼接逻辑。
 
-2. **遗留模块移出生产命名空间**
-   - 将 `analysis_engine.py`、`report_adapters.py`、`note_reconciliation.py` 和 `audit_core/extraction/pipeline.py` 等基线入口移入明确的 `legacy/` 或 `compatibility/` 包，或加不可混淆的模块名。
-   - 保留迁移测试，避免直接删除历史对照能力。
-   - 验收：目录名能直接区分 production 与 legacy。
-
-3. **兼容适配器接口化**
+2. **兼容适配器接口化**
    - `QueryService`/`ReviewService` 通过显式 `CompatibilityReader` 注入 `LegacyResultAdapter`。
    - 新 envelope 任务不经过任何 legacy 适配代码。
+
+3. **已完成：旧分析链清理**
+   - 旧顶层分析器、旧提取流水线、旧附注事实生产器和历史方案文档已删除。
+   - 兼容范围收敛为 `migration/legacy_result_adapter.py`、`migration/legacy_source_projection.py` 和旧接口 DTO。
 
 ### 7.4 P3：前端与长期维护
 
@@ -447,35 +436,21 @@ migration
 | `config/presentation_rules.json` | 展示方向、单位等规则 |
 | `config/terminology.default.json` | 内置术语知识库 |
 | `config/terminology.overrides.example.json` | 用户覆盖层示例 |
-| `config/report_profiles.json` | 发行人别名、币种/单位和兼容分析器配置 |
-| `config/report_adapter_rules.json` | 遗留格式适配配置 |
+| `config/report_profiles.json` | 发行人别名及币种/金额单位默认值 |
 
-### 8.4 兼容、迁移与遗留模块
+### 8.4 兼容与迁移模块
 
 | 路径 | 状态 |
 | --- | --- |
-| `migration/legacy_result_adapter.py` | 旧结果字典 -> envelope；当前被 Query/Review 兼容读取使用 |
-| `migration/legacy_source_projection.py` | envelope -> 旧任务字段；仅旧接口响应 |
-| `migration/legacy_note_fact_producer.py` | 旧附注事实生产；迁移测试使用 |
-| `migration/legacy_baseline.py` | 旧分析器与历史基线入口 |
-| `analysis_engine.py` | 遗留主表分析器 |
-| `report_adapters.py` | 遗留发行人格式适配器 |
-| `note_reconciliation.py` | 遗留附注定位、候选和比较 |
-| `audit_core/extraction/pipeline.py` | 遗留第一阶段提取流水线 |
-| `audit_core/extraction/layout.py` | 部分区域命名仍生产使用，其余按调用点判断 |
-| `audit_core/extraction/quality.py` | 遗留/辅助能力，需按调用关系继续归类 |
-| `audit_core/extraction/structure.py` | 遗留结构识别 |
-| `audit_core/extraction/semantics.py` | 遗留语义匹配 |
-| `audit_core/extraction/models.py` | 遗留表格模型，迁移代码仍使用 |
-| `audit_core/extraction/tables.py` | 遗留表格转换 |
-| `audit_core/extraction/note_tree.py` | 遗留附注树，迁移代码仍使用 |
-| `audit_core/extraction/regions.py` | 遗留附注页面区域 |
-| `audit_core/extraction/relations.py` | 遗留关系规则 |
-| `audit_core/reconciliation/` | 旧结果兼容模型/投影 |
-| `audit_core/candidate_search.py` | 遗留附注候选选择 |
-| `audit_core/reference_binding.py` | 遗留引用绑定 |
+| `migration/legacy_result_adapter.py` | 旧结果字典 -> envelope；被 Query/Review 兼容读取使用 |
+| `migration/legacy_source_projection.py` | envelope -> 旧任务字段；仅旧接口请求时投影 |
+| `audit_core/reconciliation/` | 旧结果兼容模型与 envelope 投影 |
+| `audit_core/extraction/models.py` | 兼容表格 DTO |
+| `audit_core/extraction/note_tree.py` | 兼容附注树 DTO |
+| `audit_core/extraction/layout.py` | 生产仍使用的区域命名能力 |
+| `audit_core/extraction/structure.py` | `layout.py` 依赖的结构辅助能力 |
 
-说明：过时的 `LEGACY` 标签不能只看目录名，应以生产 import 关系为准。例如 `audit_core/extraction/layout.py` 和 `note_resolution.py` 仍有生产调用点，不能整体按“遗留包”删除。
+说明：兼容代码只服务旧任务读取和旧接口响应，不进入新任务生产链。旧分析器、旧流水线和旧附注事实生产器已删除，不再保留双实现。
 
 ## 9. 主要 API 与消费边界
 
@@ -522,7 +497,7 @@ for file in web/*.js web/renderers/*.js; do node --input-type=module --check < "
 git diff --check
 ```
 
-最近一次审阅运行（2026-11-30）：`155` 项测试全部通过（`332.855s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
+最近一次审阅运行（2026-11-30，清理后）：`117` 项测试全部通过（`8.849s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
 
 按模块快速验证：
 
@@ -535,11 +510,11 @@ python -m unittest tests.test_generic_extraction -v
 
 ### 10.2 文档维护规则
 
-1. **本文件描述当前代码，不承担阶段历史记录。** 新阶段的设计和验收写入对应方案文档。
+1. **本文件描述当前代码，不承担阶段历史记录。** 已完成阶段的细节以 Git 历史为准，不再维护重复的方案文档。
 2. 新增/移动模块时同步更新第 8 节文件分区和第 6 节依赖方向。
 3. 新增跨层依赖、中心编排文件或兼容入口时，必须同步加入第 7 节重构状态。
 4. 只有通过边界测试和回归测试后，才可把模块从“兼容/遗留”移动到“生产”。
 
 ## 11. 一句话结论
 
-当前项目已经完成从“单文件式程序”到“契约驱动模块化流水线”的主要转变，功能分区总体清晰；但 `app.py` 与 `application/processing_service.py` 仍是横跨全链的两个枢纽，遗留分析器仍与生产代码同目录并存。下一阶段应优先做**组合根收口、处理服务拆分、展示依赖反向修正和遗留代码隔离**，而不是继续增加新的抽象层。
+当前项目已经完成从“单文件式程序”到“契约驱动模块化流水线”的主要转变，旧分析链和历史方案文档已清理，功能分区总体清晰；但 `app.py` 与 `application/processing_service.py` 仍是横跨全链的两个枢纽。下一阶段应优先做**组合根收口、处理服务拆分、展示依赖反向修正和兼容适配器接口化**，而不是继续增加新的抽象层。

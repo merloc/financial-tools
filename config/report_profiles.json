@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "发行人适配器注册表；页面定位与提取逻辑不得写入具体公司或固定 PDF 页码。",
+  "description": "发行人别名及币种/金额单位默认值；提取、导航和核对逻辑不得写入具体公司或固定 PDF 页码。",
   "profiles": [
     {
       "key": "新华保险",
@@ -9,8 +9,6 @@
         "新华保险",
         "New China Life Insurance"
       ],
-      "engine": "xinhua_legacy",
-      "note_profile": "新华保险",
       "currency": "人民币",
       "unit": "百万元"
     },
@@ -20,8 +18,6 @@
         "中国人寿保险股份有限公司",
         "中国人寿"
       ],
-      "engine": "structured_adapter",
-      "note_profile": "中国人寿",
       "currency": "人民币",
       "unit": "百万元"
     },
@@ -32,8 +28,6 @@
         "友邦保险",
         "AIA Group Limited"
       ],
-      "engine": "structured_adapter",
-      "note_profile": "友邦保险",
       "currency": "美元",
       "unit": "百万美元"
     }

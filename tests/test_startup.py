@@ -17,6 +17,20 @@ import launcher
 
 
 class StartupTests(unittest.TestCase):
+    def test_source_package_manifest_covers_current_layout(self):
+        script = (app.ROOT / "打包客户源码.ps1").read_text(encoding="utf-8-sig")
+        for required in (
+            '"overview.md"', '"report_profiles.py"',
+            '"application" = "*.py"', '"migration" = "*.py"',
+            '"presentation" = "*.py"', '"web" = "*.html"',
+        ):
+            self.assertIn(required, script)
+        for removed in (
+            'analysis_engine.py', 'report_adapters.py', 'note_reconciliation.py',
+            'report_adapter_rules.json',
+        ):
+            self.assertNotIn(removed, script)
+
     def test_version_file_and_imported_version_have_no_bom(self):
         raw = (app.ROOT / "VERSION").read_bytes()
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))

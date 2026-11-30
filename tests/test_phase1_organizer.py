@@ -17,8 +17,6 @@ from audit_core.organizer.notes import evaluate_note_internal, evaluate_notes
 from audit_core.organizer.relations import evaluate_relations, load_relation_rules
 from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
-from audit_core.extraction.models import Table, TableCell, TableColumn
-from migration.legacy_note_fact_producer import produce_note_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -311,33 +309,6 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertEqual("一致", checks[0].conclusion)
         self.assertEqual({subtotal_a.id, subtotal_b.id, total.id},
                          set(checks[0].metadata["evidence_fact_ids"]))
-
-    def test_legacy_note_producer_discards_checks_and_emits_only_facts(self):
-        table = Table(
-            id="NOTE-1", note_path=["1"], page=10, title="货币资金",
-            columns=[
-                TableColumn(index=0, headers=["2025年12月31日"],
-                            period={"year": "2025", "type": "balance"},
-                            scope="合并", role="报告金额", currency="人民币", unit="百万元"),
-            ],
-            cells=[TableCell(row=0, column=0, raw_text="100", label="合计", value=Decimal(100),
-                             page=10, method="pdf-text", confidence=0.9)],
-        )
-        source = {"id": "src", "name": "sample.pdf", "sha256": "hash"}
-        with patch("migration.legacy_note_fact_producer.analyze_notes",
-                   return_value=([], [{"id": "legacy-check"}])) as old_analyze:
-            old_analyze.side_effect = lambda pages, src, meta, terminology, nr, pr: (
-                src.update({"note_tables": [table.to_dict()]}), ([], [{"id": "legacy-check"}])
-            )[1]
-            facts, diagnostics = produce_note_facts(
-                pages=[], source=source, meta={"company": "test", "profile_currency": "人民币",
-                                               "profile_unit": "百万元"},
-                terminology=Phase1Terminology(), note_rules=None, presentation_rules=None,
-            )
-        self.assertEqual(1, len(facts))
-        self.assertEqual("note_detail", facts[0].measure_role)
-        self.assertEqual(1, diagnostics["discarded_legacy_note_check_count"])
-        self.assertIn("checks are regenerated", diagnostics["boundary"])
 
     def test_data_organizer_implements_result_producer_without_reading_pdf(self):
         facts = [fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),

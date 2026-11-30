@@ -5,13 +5,9 @@ from decimal import Decimal
 from audit_core.facts import AmountFact, Period, ReferenceTarget, resolve_target
 from audit_core.presentation_rules import PresentationRule, compare_facts
 from audit_core.presentation_rules import load_presentation_rules, select_presentation_rule
-from audit_core.reference_binding import bind_references
-from audit_core.extraction.regions import select_note_pages
-from audit_core.extraction.note_tree import build_note_tree
 from audit_core.note_resolution import resolve_period
 from audit_core.note_resolution import compare_amounts
 from audit_core.extraction.document import image_table_regions
-from audit_core.candidate_search import candidate_decisions
 from audit_core.semantics.relations import Derivation, derive_amount
 import pymupdf as fitz
 from pathlib import Path
@@ -86,31 +82,6 @@ class FactDecisionTests(unittest.TestCase):
         self.assertEqual(("MATCHED", "0.001"), (result["status"], result["unit_factor"]))
         self.assertEqual("NOT_COMPARABLE", compare_facts(main, replace(source, currency="美元"))["status"])
 
-    def test_reference_scope_uses_note_evidence_in_reversed_order(self):
-        columns = [{"scope": "合并"}, {"scope": "公司"}]
-        indexed = {("合并", (8, None)): [], ("公司", (54, 1)): []}
-        self.assertEqual({(54, 1): "公司", (8, None): "合并"},
-                         bind_references([(54, 1), (8, None)], columns, indexed))
-        self.assertEqual({(8, None): None},
-                         bind_references([(8, None)], columns,
-                                         {("合并", (8, None)): [], ("公司", (8, None)): []}))
-        self.assertEqual({(19, None): "合并"}, bind_references(
-            [(19, None)], columns,
-            {("合并", (19, None)): [{"title": "固定资产"}],
-             ("公司", (19, None)): [{"title": "可比公司法"}]}, "固定资产"))
-
-    def test_explicit_note_section_before_later_statement_is_searched(self):
-        pages = [{"page": 1, "raw": "合并财务报表项目附注\n8 货币资金\n合计\n100"},
-                 {"page": 2, "raw": "8 货币资金（续）\n合计\n90"},
-                 {"page": 3, "raw": "资产负债表\n货币资金\n8\n100"}]
-        selected, regions = select_note_pages(pages, [{"name": "资产负债表", "pages": [pages[2]]}])
-        self.assertEqual([1, 2], [page["page"] for page in selected])
-        self.assertEqual(["explicit_heading", "explicit_heading"], [r["basis"] for r in regions])
-        tree = build_note_tree([{"ref": (54, 1), "scope": "公司", "scope_basis": "heading:page:1:line:1",
-                                 "title": "货币资金", "page_number": 1, "start": 3, "end": 9}])
-        self.assertEqual((["54", "1"], ["54"], "公司"),
-                         (tree[0]["path"], tree[0]["parent_path"], tree[0]["scope"]))
-
     def test_unknown_period_type_is_not_treated_as_matching(self):
         item = {"period": "2024", "period_type": None, "restated": None,
                 "currency": "人民币", "unit": "百万元", "confidence": 0.9}
@@ -154,21 +125,6 @@ class FactDecisionTests(unittest.TestCase):
         self.assertIsNone(select_presentation_rule(rules, "资产负债表", "递延所得税负债", "递延所得税负债"))
         self.assertIsNone(select_presentation_rule(rules, "利润表", "减：信用减值损失", "信用减值损失"))
         self.assertTrue(metadata["sha256"])
-
-    def test_candidate_exclusion_does_not_use_amount(self):
-        candidate = {"id": "cell-a", "scope": "公司", "period": "2024", "period_type": "balance",
-                     "currency": "人民币", "unit": "百万元", "match_basis": "原文科目",
-                     "source_type": "CITED_NOTE", "value": "100"}
-        first = candidate_decisions([candidate], scope="合并", period="2024", period_type="balance",
-                                    currency="人民币", unit="百万元")
-        second = candidate_decisions([{**candidate, "value": "999"}], scope="合并", period="2024",
-                                     period_type="balance", currency="人民币", unit="百万元")
-        self.assertEqual(first, second)
-        self.assertEqual("excluded", first[0]["status"])
-        wrong_unit = candidate_decisions([{**candidate, "scope": "合并", "unit": "百万美元"}],
-                                         scope="合并", period="2024", period_type="balance",
-                                         currency="人民币", unit="百万元")
-        self.assertEqual("CONFLICT", wrong_unit[0]["constraints"]["unit"])
 
     def test_derivation_rejects_cycles_and_incomplete_groups(self):
         facts = {"a": self.fact, "b": replace(self.fact, id="b", value=Decimal(25))}

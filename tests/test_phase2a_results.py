@@ -22,7 +22,7 @@ from audit_core.contracts.results import (
     infer_kind,
 )
 from local_server import LocalHTTPServer
-from migration import legacy_baseline, legacy_result_adapter
+from migration import legacy_result_adapter
 
 
 def sample_task(task_id="a" * 32):
@@ -137,7 +137,7 @@ class Phase2AQueryTests(unittest.TestCase):
             "amount_cells": [{"id": "c"}], "facts": [{"id": "f"}],
             "pending_items": [{"id": "p"}],
         }
-        legacy_baseline.attach_reconciliation_result(source, source["results"], application_version=app.APP_VERSION)
+        source["result_envelope"] = legacy_result_adapter.adapt_legacy_source(source).to_dict()
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
             app.save_task(task)
             full = Path(directory) / (task["id"] + ".json")

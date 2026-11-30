@@ -5,17 +5,20 @@ $Output = Join-Path $Root "产出\客户源码"
 $Archive = Join-Path $Output "AnnualReportCheck-source-v$Version.zip"
 
 $RootFiles = @(
-    "VERSION", "README.md", "客户源码交付说明.md", "使用说明.txt", "requirements.txt", "requirements-build.txt",
-    "app.py", "analysis_engine.py", "report_adapters.py", "note_reconciliation.py",
-    "local_server.py", "launcher.py", "desktop.py", "启动工具.bat",
+    "VERSION", "README.md", "overview.md", "客户源码交付说明.md", "使用说明.txt",
+    "requirements.txt", "requirements-build.txt",
+    "app.py", "report_profiles.py", "local_server.py", "launcher.py", "desktop.py", "启动工具.bat",
     "打包客户版本.ps1", "打包客户源码.ps1", "合并并启动客户版本.bat"
 )
 $TreeFilters = @{
+    "application" = "*.py"
     "audit_core" = "*.py"
-    "web" = "*.html", "*.css", "*.js"
     "config" = "*.json"
     "hooks" = "*.py"
+    "migration" = "*.py"
+    "presentation" = "*.py"
     "tests" = "*.py"
+    "web" = "*.html", "*.css", "*.js"
 }
 $Files = [System.Collections.Generic.List[string]]::new()
 foreach ($Relative in $RootFiles) {

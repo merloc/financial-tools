@@ -1,8 +1,8 @@
 """Config-driven issuer profile registry.
 
-PDF extraction and page navigation stay issuer-agnostic. Optional legacy or
-format adapters are selected only from config/report_profiles.json keyed by
-detected issuer aliases.
+Profiles only provide issuer aliases and fallback currency/unit defaults.
+Document extraction, navigation and reconciliation stay issuer-agnostic; legacy
+analysers are no longer resolved through this module.
 """
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ PROFILE_CONFIG = Path(os.environ.get(
 class ReportProfile:
     key: str
     aliases: tuple[str, ...]
-    engine: str
-    note_profile: str = ""
     currency: str = ""
     unit: str = ""
 
@@ -36,15 +34,14 @@ def load_profiles(path=None):
     for item in data.get("profiles", []):
         key = str(item.get("key") or "").strip()
         aliases = tuple(str(alias).strip() for alias in item.get("aliases", []) if str(alias).strip())
-        engine = str(item.get("engine") or "").strip()
-        if not key or not aliases or not engine:
-            raise ValueError("report profile requires key, aliases and engine: " + str(item))
+        if not key or not aliases:
+            raise ValueError("report profile requires key and aliases: " + str(item))
         if key in seen:
             raise ValueError("duplicate report profile: " + key)
         seen.add(key)
         result.append(ReportProfile(
-            key=key, aliases=aliases, engine=engine,
-            note_profile=str(item.get("note_profile") or "").strip(),
+            key=key,
+            aliases=aliases,
             currency=str(item.get("currency") or "").strip(),
             unit=str(item.get("unit") or "").strip(),
         ))
@@ -82,25 +79,6 @@ def detect_company(filename, document_text, fallback=""):
             return profile.key
     name = str(filename or "").split("：")[0].split(":")[0].split("_")[0]
     return name or fallback
-
-
-def analyzer_for_company(company):
-    """Resolve an optional analyzer without importing it at module load time."""
-    profile = profile_for_company(company)
-    if not profile:
-        return None
-    if profile.engine == "xinhua_legacy":
-        from analysis_engine import analyze
-        return analyze
-    if profile.engine == "structured_adapter":
-        from report_adapters import analyze
-        return analyze
-    return None
-
-
-def note_profile_for_company(company):
-    profile = profile_for_company(company)
-    return profile.note_profile if profile else ""
 
 
 def money_defaults_for_company(company):

@@ -2,9 +2,7 @@ import unittest
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, CandidateDecision, Period, ReferenceTarget, facts_from_records
-from audit_core.extraction.models import Table, TableCell, TableColumn
 from audit_core.extraction.note_tree import NoteNode, build_note_tree
-from audit_core.extraction.tables import table_from_rows
 from audit_core.reconciliation import ReconciliationResult, build_acquisition_result, build_reconciliation_result
 
 
@@ -29,19 +27,6 @@ class DomainContractTests(unittest.TestCase):
         self.assertEqual(["54", "1"], node["path"])
         self.assertEqual(["54"], node.parent_path)
         self.assertIsInstance(NoteNode.from_dict(node.to_dict()), NoteNode)
-
-    def test_table_contracts_are_stable_and_serializable(self):
-        head = {"ref": (8, None), "scope": "合并", "title": "货币资金", "page_number": 20,
-                "start": 1, "end": 8, "page": {"method": "pdf-text", "confidence": 0.9}}
-        rows = [{"years": ["2024", "2023"], "values": [Decimal(10), Decimal(9)],
-                 "tokens": ["10", "9"], "columns": [0, 1], "period_types": ["balance", "balance"],
-                 "header": ["2024年", "2023年"], "role": "carrying_amount", "label": "现金",
-                 "page": 20, "method": "pdf-text", "confidence": 0.9, "bboxes": [None, None]}]
-        table = table_from_rows(head, rows)
-        self.assertIsInstance(table, Table)
-        self.assertIsInstance(table.columns[0], TableColumn)
-        self.assertIsInstance(table.cells[0], TableCell)
-        self.assertIsInstance(Table.from_dict(table.to_dict()), Table)
 
     def test_reconciliation_result_consumes_domain_inputs(self):
         fact = facts_from_records([{"id": "r1", "normalized_value": "10", "raw_amount": "10",
