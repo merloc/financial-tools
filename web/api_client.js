@@ -7,4 +7,4 @@ export async function request(url, options) {
   return response.json();
 }
 
-export const api = {request};
+export const api = request;

@@ -8,7 +8,7 @@ import {itemStatus, resultItems, sectionResults} from './selectors.js';
 import {renderTaskList} from './renderers/task_list.js';
 import {renderResultTable, renderTaskCatalog} from './renderers/result_table.js';
 import {renderDetail} from './renderers/detail_panel.js';
-import {renderExtraction, renderExtractionDetail} from './renderers/extraction_view.js';
+import {renderExtraction as renderExtractionPage, renderExtractionDetail} from './renderers/extraction_view.js';
 
 const elements = {
   tasks: $('tasks'), taskListTitle: $('taskListTitle'), toggleClosed: $('toggleClosed'),
@@ -133,9 +133,9 @@ function renderReconciliation() {
   if (reextractButton) reextractButton.hidden = true;
 }
 
-function renderExtraction() {
+function renderExtractionView() {
   const mergedTask = {...state.task, ...state.extraction, sources: state.extraction.sources};
-  renderExtraction(elements, mergedTask, state.extraction, queryParams(), openExtractionDetail);
+  renderExtractionPage(elements, mergedTask, state.extraction, queryParams(), openExtractionDetail);
   renderMetadata();
   if (rerunButton) {
     rerunButton.hidden = state.task.status === 'processing';
@@ -146,7 +146,7 @@ function renderExtraction() {
 
 function renderCurrent() {
   if (!state.task) return;
-  if (state.task.stage === 'extraction' && state.extraction) renderExtraction();
+  if (state.task.stage === 'extraction' && state.extraction) renderExtractionView();
   else renderReconciliation();
 }
 

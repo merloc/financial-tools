@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -99,6 +101,37 @@ class Phase2BArchitectureTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             worker.join(timeout=2)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for module validation")
+    def test_javascript_modules_pass_module_syntax_and_api_export_runtime_checks(self):
+        root = app.ROOT / "web"
+        modules = [
+            *sorted(root.glob("*.js")),
+            *sorted((root / "renderers").glob("*.js")),
+        ]
+        for path in modules:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--check"],
+                input=path.read_text(encoding="utf-8"),
+                text=True,
+                capture_output=True,
+                cwd=app.ROOT,
+                timeout=10,
+            )
+            self.assertEqual(0, result.returncode, f"{path}: {result.stderr}")
+        probe = subprocess.run(
+            [
+                "node", "--input-type=module", "-e",
+                "import('./web/api_client.js').then(m => {"
+                "if (typeof m.api !== 'function') process.exit(2);"
+                "})",
+            ],
+            text=True,
+            capture_output=True,
+            cwd=app.ROOT,
+            timeout=10,
+        )
+        self.assertEqual(0, probe.returncode, probe.stderr)
 
     def test_extraction_view_and_confirmation_use_independent_review_storage(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
