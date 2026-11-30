@@ -213,7 +213,7 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
     for index, year, source_text in periods:
         if index < len(table.columns):
             table.columns[index].period = {
-                "year": year, "kind": period_kind, "restatement": restatement,
+                "year": year, "kind": period_kind, "restatement": "unknown",
             }
             table.columns[index].header_texts.append(source_text)
 
@@ -227,8 +227,8 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                 bbox = token.get("bbox")
                 if not bbox:
                     continue
-                x = (float(bbox[0]) + float(bbox[2])) / 2
-                if abs(x - column.x_center) <= tolerance:
+                if (float(bbox[0]) <= column.x_center + tolerance
+                        and float(bbox[2]) >= column.x_center - tolerance):
                     candidates.append(str(token.get("text") or ""))
             if candidates:
                 column.header_texts.append(" ".join(candidates))
@@ -237,9 +237,20 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
     table.unit = unit
     scopes = [column.scope for column in table.columns if column.scope != "unknown"]
     table.scope = Counter(scopes).most_common(1)[0][0] if scopes else "unknown"
+    table.evidence[0]["header_signature"] = normalize_text(" | ".join(
+        text for line in header_lines for text in [line.text]
+    ))
 
     for column in table.columns:
         fragments = []
+        column_restatement = _restatement_from_text(" ".join(
+            [title, *column.header_texts]
+        ))
+        if column_restatement == "restated":
+            column.period["restatement"] = "restated"
+            column.period.setdefault("kind", period_kind)
+        elif column.period.get("year") and not column.period.get("restatement"):
+            column.period["restatement"] = restatement
         for text in column.header_texts:
             compact = normalize_text(text)
             if not compact or YEAR_RE.search(compact):
@@ -248,16 +259,31 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                 continue
             if len(compact) <= 32:
                 fragments.append(compact)
-        if table.statement_type == "股东权益变动表" and fragments:
+        note_header = any(
+            normalize_text(text) in {"附注", "附註", "注", "註", "附注号", "附註號"}
+            or "附注" in normalize_text(text) or "附註" in normalize_text(text)
+            for text in column.header_texts
+        )
+        if note_header and not any(YEAR_RE.search(text) for text in column.header_texts):
+            column.role = "note_reference"
+            column.period = {}
+            column.scope = "reference"
+            column.currency = ""
+            column.unit = ""
+        elif table.statement_type == "股东权益变动表" and fragments:
             column.role = "equity_component:" + fragments[-1]
         elif column.period.get("year"):
             column.role = str(column.period.get("kind") or "unknown")
         else:
-            column.role = "note_reference" if any("附注" in normalize_text(text) or "附註" in normalize_text(text)
-                                                    for text in column.header_texts) else "unknown"
+            column.role = "unknown"
         column.currency = column.currency or currency
         column.unit = column.unit or unit
         reasons = []
+        if column.role == "note_reference":
+            column.reasons = []
+            column.status = "header_bound"
+            column.confidence = max(column.confidence, 0.9)
+            continue
         if not column.period.get("year"):
             reasons.append("period_unbound")
         if column.scope in ("", "unknown"):
@@ -275,6 +301,11 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
 
     if not periods:
         table.reasons.append("header_unbound")
-    table.status = "structure_recovered" if any(column.status == "header_bound" for column in table.columns) else "field_pending"
-    table.confidence = round(sum(column.confidence for column in table.columns) / max(1, len(table.columns)), 3)
+    semantic_columns = [column for column in table.columns if column.role != "note_reference"]
+    table.status = "structure_recovered" if any(
+        column.status == "header_bound" for column in semantic_columns
+    ) else "field_pending"
+    table.confidence = round(sum(column.confidence for column in semantic_columns) / max(
+        1, len(semantic_columns)
+    ), 3)
     return table

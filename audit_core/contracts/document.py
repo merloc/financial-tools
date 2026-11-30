@@ -133,6 +133,9 @@ class TableGridRow:
     bbox: list[float] | None = None
     page: int | None = None
     role: str = "item"
+    level: int = 0
+    parent_row: int | None = None
+    label_x: float | None = None
     status: str = "structure_recovered"
     reasons: list[str] = field(default_factory=list)
 
@@ -149,6 +152,9 @@ class TableGridRow:
             cells=[TableGridCell.from_dict(item) for item in data.get("cells") or []],
             bbox=_bbox(data.get("bbox")), page=data.get("page"),
             role=str(data.get("role") or "item"),
+            level=int(data.get("level") or 0),
+            parent_row=data.get("parent_row"),
+            label_x=float(data["label_x"]) if data.get("label_x") is not None else None,
             status=str(data.get("status") or "structure_recovered"),
             reasons=list(data.get("reasons") or []),
         )
@@ -294,6 +300,10 @@ class AmountCell:
     role: str = "reported_amount"
     concept_id: str = ""
     concept_name: str = ""
+    concept_match_basis: str = ""
+    row_level: int = 0
+    parent_row: int | None = None
+    parent_label: str = ""
     method: str = ""
     confidence: float = 0.0
     status: str = "bound"
@@ -316,6 +326,10 @@ class AmountCell:
             role=str(data.get("role") or "reported_amount"),
             concept_id=str(data.get("concept_id") or ""),
             concept_name=str(data.get("concept_name") or ""),
+            concept_match_basis=str(data.get("concept_match_basis") or ""),
+            row_level=int(data.get("row_level") or 0),
+            parent_row=data.get("parent_row"),
+            parent_label=str(data.get("parent_label") or ""),
             method=str(data.get("method") or ""), confidence=float(data.get("confidence") or 0),
             status=str(data.get("status") or "bound"), reasons=list(data.get("reasons") or []),
         )

@@ -56,28 +56,76 @@ def row_note_reference(table: TableGrid, row_index: int) -> str:
     return ""
 
 
-def _match_concept(terminology, label, statement, industry):
-    if terminology is None or not label:
-        return "", "", ["concept_unknown"]
-    try:
-        candidates = terminology.match(label, statement if statement != "未知表格" else None, industry)
-    except (AttributeError, TypeError, ValueError):
-        return "", "", ["concept_unknown"]
-    if not candidates:
-        return "", "", ["concept_unknown"]
+def _normalize_label(value):
+    return re.sub(r"\s+", "", str(value or "")).replace("（", "(").replace("）", ")").replace("：", ":")
+
+
+def _profile_hint(profile_hints, label, statement):
+    """Return one explicitly declared profile hint, never a fuzzy guess."""
+    if not profile_hints or not label:
+        return None
+    normalized = _normalize_label(label)
+    selected = {}
+    for key in (statement, "default", "*"):
+        value = profile_hints.get(key)
+        if isinstance(value, dict):
+            selected.update(value)
+    for text, hint in selected.items():
+        if _normalize_label(text) != normalized:
+            continue
+        if isinstance(hint, str):
+            return {"id": hint, "standard_name": hint, "match_basis": "profile_hint"}
+        if isinstance(hint, dict) and hint.get("id"):
+            return {
+                "id": str(hint["id"]),
+                "standard_name": str(hint.get("standard_name") or hint.get("name") or hint["id"]),
+                "match_basis": "profile_hint",
+            }
+    return None
+
+
+def _match_concept(terminology, label, statement, industry, profile_hints=None):
+    if not label:
+        return "", "", "", ["concept_unknown"]
+    candidates = []
+    if terminology is not None:
+        try:
+            candidates = terminology.match(
+                label, statement if statement != "未知表格" else None, industry
+            )
+        except (AttributeError, TypeError, ValueError):
+            candidates = []
     if len(candidates) > 1:
-        return "", "", ["concept_ambiguous"]
-    winner = candidates[0]
-    return str(winner.get("id") or ""), str(winner.get("standard_name") or ""), []
+        return "", "", "", ["concept_ambiguous"]
+    if len(candidates) == 1:
+        winner = candidates[0]
+        return (
+            str(winner.get("id") or ""),
+            str(winner.get("standard_name") or ""),
+            str(winner.get("match_basis") or "terminology"),
+            [],
+        )
+    hint = _profile_hint(profile_hints, label, statement)
+    if hint is not None:
+        return hint["id"], hint["standard_name"], "profile_hint", []
+    return "", "", "", ["concept_unknown"]
 
 
-def amount_cells_from_table(table, terminology=None, industry=""):
+def amount_cells_from_table(table, terminology=None, industry="", profile_hints=None):
     cells, pending = [], []
+    row_by_index = {row.index: row for row in table.rows}
     for row in table.rows:
+        parent = row_by_index.get(row.parent_row)
+        parent_label = parent.label if parent is not None else ""
         for grid_cell in row.cells:
             column = table.columns[grid_cell.column] if 0 <= grid_cell.column < len(table.columns) else None
-            concept_id, concept_name, concept_reasons = _match_concept(
-                terminology, row.label, table.statement_type, industry
+            # Explicit note-reference columns contain citation numbers, not
+            # economic amounts.  Keep their cells on the table for row binding,
+            # but never emit them as AmountCell/PendingAmount entries.
+            if column is not None and column.role == "note_reference":
+                continue
+            concept_id, concept_name, concept_match_basis, concept_reasons = _match_concept(
+                terminology, row.label, table.statement_type, industry, profile_hints
             )
             reasons = list(grid_cell.reasons)
             if table.statement_type == "未知表格":
@@ -114,6 +162,9 @@ def amount_cells_from_table(table, terminology=None, industry=""):
                 unit=column.unit if column else "",
                 role=(column.role if column and column.role.startswith("equity_component:") else "reported_amount"),
                 concept_id=concept_id, concept_name=concept_name,
+                concept_match_basis=concept_match_basis,
+                row_level=row.level, parent_row=row.parent_row,
+                parent_label=parent_label,
                 method=grid_cell.method or table.source_method,
                 confidence=grid_cell.confidence or table.confidence,
                 status=status, reasons=reasons,
@@ -130,6 +181,10 @@ def amount_cells_from_table(table, terminology=None, industry=""):
                         "period": dict(column.period) if column else {},
                         "scope": column.scope if column else "unknown",
                         "header_status": column.status if column else "column_unbound",
+                        "concept_match_basis": concept_match_basis,
+                        "row_level": row.level,
+                        "parent_row": row.parent_row,
+                        "parent_label": parent_label,
                     },
                 ))
     return cells, pending
@@ -183,15 +238,21 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "label": cell.label,
                 "period": cell.period,
                 "concept_name": cell.concept_name,
+                "concept_match_basis": cell.concept_match_basis,
+                "row_level": cell.row_level,
+                "parent_row": cell.parent_row,
+                "parent_label": cell.parent_label,
             },
         ))
     return facts
 
 
-def extract_table_facts(tables, terminology, document_sha256, entity="", industry=""):
+def extract_table_facts(tables, terminology, document_sha256, entity="", industry="", profile_hints=None):
     amount_cells, pending = [], []
     for table in tables:
-        table_cells, table_pending = amount_cells_from_table(table, terminology, industry)
+        table_cells, table_pending = amount_cells_from_table(
+            table, terminology, industry, profile_hints=profile_hints
+        )
         table.status = "structure_recovered" if any(cell.status == "bound" for cell in table_cells) else (
             "field_pending" if table.rows else table.status
         )

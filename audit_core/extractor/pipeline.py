@@ -21,8 +21,9 @@ class GenericExtractionPipeline:
 
     version = "generic-extraction-1"
 
-    def __init__(self, terminology=None, grammar_path=None):
+    def __init__(self, terminology=None, grammar_path=None, profile_hints=None):
         self.terminology = terminology
+        self.profile_hints = dict(profile_hints or {})
         self.grammar, self.grammar_meta = load_grammar(grammar_path)
 
     def run(self, path=None, source=None, meta=None, pages=None, prepared=None):
@@ -58,6 +59,7 @@ class GenericExtractionPipeline:
             tables, self.terminology, document_sha256,
             entity=str(meta.get("company") or source.get("company") or ""),
             industry=str(meta.get("industry") or ""),
+            profile_hints=self.profile_hints,
         )
         sections = build_sections(tables)
         bound = sum(cell.status == "bound" for cell in amount_cells)

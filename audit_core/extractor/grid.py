@@ -27,18 +27,26 @@ class GridBuildDiagnostics:
     pages_seen: int = 0
     table_candidates: int = 0
     tables_recovered: int = 0
+    multi_table_pages: list[int] = None
     rejected_pages: list[dict] = None
+    rejected_regions: list[dict] = None
 
     def __post_init__(self):
+        if self.multi_table_pages is None:
+            self.multi_table_pages = []
         if self.rejected_pages is None:
             self.rejected_pages = []
+        if self.rejected_regions is None:
+            self.rejected_regions = []
 
     def to_dict(self):
         return {
             "pages_seen": self.pages_seen,
             "table_candidates": self.table_candidates,
             "tables_recovered": self.tables_recovered,
+            "multi_table_pages": self.multi_table_pages,
             "rejected_pages": self.rejected_pages,
+            "rejected_regions": self.rejected_regions,
         }
 
 
@@ -177,7 +185,7 @@ def _label_from_line(line, amount_token):
         if parent_bbox and token_bbox and [float(x) for x in token_bbox[:4]] == [float(x) for x in parent_bbox[:4]]:
             parts.append(parent_text[:start])
             break
-        if parent_bbox and token_bbox and float(token_bbox[2]) <= float(parent_bbox[0]) + 0.5:
+        if parent_bbox and token_bbox and float(token_bbox[0]) < float(parent_bbox[0]) - 0.5:
             parts.append(str(token.get("text") or ""))
     label = "".join(parts)
     label = re.sub(r"(?:附注|附註|注|註)\s*[：:]?\s*\d+(?:\s*/\s*\d+)?(?:\s*\(\d+\))?", "", label)
@@ -289,6 +297,69 @@ def _title_for_lines(lines, grammar):
     return title_index, statement, title, title
 
 
+def _table_segments(lines, grammar):
+    """Split a page only at explicit statement-title lines.
+
+    No geometric proximity is used to invent a table boundary.  A page with a
+    single explicit title remains one segment even if it contains prose rows.
+    """
+    titles = []
+    for index, line in enumerate(lines):
+        compact = normalize_text(line.text)
+        if len(compact) > 96:
+            continue
+        statement = classify_statement(line.text, grammar)
+        if statement != "未知表格":
+            titles.append(index)
+    if len(titles) <= 1:
+        return [lines]
+    segments = []
+    for offset, start in enumerate(titles):
+        end = titles[offset + 1] if offset + 1 < len(titles) else len(lines)
+        segment = lines[start:end]
+        if any(_line_amount_tokens(line) for line in segment):
+            segments.append(segment)
+    return segments or [lines]
+
+
+def _label_x(line):
+    amounts = _line_amount_tokens(line)
+    if not amounts:
+        return None
+    amount_left = float((amounts[0].get("bbox") or [0.0])[0])
+    candidates = []
+    for token in line.tokens:
+        bbox = token.get("bbox")
+        if not bbox:
+            continue
+        if float(bbox[2]) <= amount_left + 0.5:
+            candidates.append(float(bbox[0]))
+    return min(candidates) if candidates else None
+
+
+def _infer_row_hierarchy(rows):
+    """Infer explicit indentation levels without attaching accounting meaning."""
+    xs = [row.label_x for row in rows if row.label_x is not None]
+    if not xs:
+        return
+    base = min(xs)
+    indent_step = 18.0
+    for row in rows:
+        compact = normalize_text(row.label)
+        if row.role in {"total", "subtotal"}:
+            row.level = 0
+        elif compact.startswith(("其中", "減:", "减:", "加:", "加：")):
+            row.level = 1
+        elif row.label_x is not None:
+            offset = max(0.0, row.label_x - base)
+            row.level = min(2, int(offset // indent_step)) if offset >= indent_step else 0
+        if row.level:
+            row.parent_row = next(
+                (prior.index for prior in reversed(rows[:row.index]) if prior.level < row.level),
+                row.index - 1 if row.index else None,
+            )
+
+
 def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
               supplied_statement=None, context_text="", width=0):
     if not lines:
@@ -310,12 +381,12 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
     signals = grammar["table_signals"]
     if not columns:
         return None, "no_aligned_columns"
-    if len(columns) < int(signals["min_data_columns"]) and statement_type == "未知表格":
+    if len(columns) < int(signals["min_data_columns"]):
         return None, "too_few_data_columns"
-    if len(amount_rows) < int(signals["min_rows"]) and statement_type == "未知表格":
+    if len(amount_rows) < int(signals["min_rows"]):
         return None, "too_few_numeric_rows"
     numeric_ratio = len(amount_rows) / max(1, len(lines[start:]))
-    if numeric_ratio < float(signals["min_numeric_ratio"]) and statement_type == "未知表格":
+    if numeric_ratio < float(signals["min_numeric_ratio"]):
         return None, "low_numeric_ratio"
 
     identity = f"{page_number}:{page_method}:{title}:{lines[start].bbox if start < len(lines) else ''}"
@@ -356,10 +427,11 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
             ))
         table.rows.append(TableGridRow(
             index=row_index, label=label, cells=cells, bbox=line.bbox,
-            page=page_number, role=_row_role(label, grammar),
+            page=page_number, role=_row_role(label, grammar), label_x=_label_x(line),
             status="structure_recovered" if all(cell.column >= 0 for cell in cells) else "field_pending",
             reasons=[] if all(cell.column >= 0 for cell in cells) else ["coordinate_unbound"],
         ))
+    _infer_row_hierarchy(table.rows)
     if not title:
         table.reasons.append("statement_title_unbound")
     bind_header(table, header_lines, grammar, title=title, context_text=context_text)
@@ -385,15 +457,32 @@ def _row_role(label, grammar):
     return "item"
 
 
-def grid_from_page(page, grammar):
+def grids_from_page(page, grammar):
+    """Return every explicit table segment recovered from one page."""
     lines = visual_lines(page, grammar)
     if not lines:
-        return None, "empty_page"
-    table, reason = _make_grid(lines, page.page_number, page.method, grammar,
-                               context_text=page.raw or page.text, width=page.width)
-    if table is not None:
+        return [], ["empty_page"]
+    tables, reasons = [], []
+    for segment_index, segment in enumerate(_table_segments(lines, grammar)):
+        table, reason = _make_grid(
+            segment, page.page_number, page.method, grammar,
+            context_text=page.raw or page.text, width=page.width,
+        )
+        if table is None:
+            reasons.append(reason)
+            continue
         table.evidence[0]["visual_grid_evidence"] = len(page.visual_table_evidence)
-    return table, reason
+        table.evidence[0]["page_segment_index"] = segment_index
+        tables.append(table)
+    return tables, reasons
+
+
+def grid_from_page(page, grammar):
+    """Backward-compatible single-table projection used by focused callers."""
+    tables, reasons = grids_from_page(page, grammar)
+    if tables:
+        return tables[0], ""
+    return None, reasons[0] if reasons else "no_table_recovered"
 
 
 def _docx_lines(rows, width=1000):
@@ -472,16 +561,66 @@ def build_table_grids(pages, grammar=None):
         tables.extend(docx_table_grids(pages, grammar))
     else:
         for page in pages:
-            table, reason = grid_from_page(page, grammar)
-            if table is None:
-                if page.visual_table_evidence or amount_tokens(page.raw or page.text):
+            page_tables, reasons = grids_from_page(page, grammar)
+            if not page_tables:
+                if reasons or page.visual_table_evidence or amount_tokens(page.raw or page.text):
+                    reason = reasons[0] if reasons else "no_table_recovered"
                     diagnostics.rejected_pages.append({"page": page.page_number, "reason": reason})
+                    diagnostics.rejected_regions.append({
+                        "page": page.page_number, "reasons": reasons,
+                    })
                 continue
-            diagnostics.table_candidates += 1
-            tables.append(table)
+            diagnostics.table_candidates += len(page_tables)
+            if len(page_tables) > 1:
+                diagnostics.multi_table_pages.append(page.page_number)
+            tables.extend(page_tables)
     diagnostics.tables_recovered = len(tables)
     _link_continuations(tables)
     return tables, diagnostics.to_dict()
+
+
+def _inherit_continuation_headers(table, parent):
+    """Copy header semantics only when the parent provides explicit evidence."""
+    inherited = []
+    if table.currency and not parent.currency:
+        parent.currency = table.currency
+    if table.unit and not parent.unit:
+        parent.unit = table.unit
+    if len(table.columns) == len(parent.columns):
+        for index, (column, source) in enumerate(zip(table.columns, parent.columns)):
+            changes = {}
+            for key in ("period", "scope", "currency", "unit", "role"):
+                value = getattr(column, key)
+                parent_value = getattr(source, key)
+                if (not value or value in ("unknown", "header_unbound")) and parent_value not in ("", "unknown", "header_unbound"):
+                    setattr(column, key, dict(parent_value) if key == "period" else parent_value)
+                    if key == "period":
+                        changes["period"] = parent_value
+                    else:
+                        changes[key] = parent_value
+            if changes:
+                column.header_texts.append("续表继承:" + " | ".join(source.header_texts))
+                inherited.append({"column": index, **changes})
+            column.reasons = [
+                reason for reason in column.reasons
+                if not (reason == "period_unbound" and column.period.get("year"))
+                and not (reason == "scope_unbound" and column.scope != "unknown")
+                and not (reason == "currency_unbound" and column.currency)
+                and not (reason == "unit_unbound" and column.unit)
+            ]
+            column.status = "header_bound" if not column.reasons else "header_pending"
+    else:
+        inherited.append({"reason": "column_count_mismatch"})
+    table.currency = table.currency or parent.currency
+    table.unit = table.unit or parent.unit
+    if not table.header_rows:
+        table.header_rows = list(parent.header_rows)
+    table.evidence[0]["header_inherited_from"] = parent.id
+    table.evidence[0]["header_inheritance"] = inherited
+    table.status = "structure_recovered" if any(
+        column.status == "header_bound" for column in table.columns
+    ) else "field_pending"
+    table.confidence = round(max(table.confidence, parent.confidence * 0.9), 3)
 
 
 def _link_continuations(tables):
@@ -497,5 +636,16 @@ def _link_continuations(tables):
         continuation_title = any(marker in normalize_text(table.title) for marker in ("续", "續", "续表", "續表"))
         if consecutive and same_statement and (continuation_title or not table.title or table.title == previous.title):
             table.continuation_of = previous.id
-            table.status = "structure_recovered" if table.status != "field_pending" else table.status
+            table.evidence[0]["continuation_link"] = {
+                "parent_table_id": previous.id,
+                "title_signature": normalize_text(table.title),
+                "header_signature": normalize_text(" ".join(
+                    text for column in table.columns for text in column.header_texts
+                )),
+            }
         previous = table
+    by_id = {table.id: table for table in tables}
+    for table in tables:
+        parent = by_id.get(table.continuation_of or "")
+        if parent is not None:
+            _inherit_continuation_headers(table, parent)
