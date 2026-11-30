@@ -23,6 +23,7 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
             "report_year": source.get("year"),
             "input": diagnostic.get("input"),
             "page_extraction": diagnostic.get("page_extraction"),
+            "timings": diagnostic.get("timings", {}),
             "recognized_statements": diagnostic.get("recognized_statements", []),
             "analysis_warning": source.get("analysis_warning"),
             "result_count": len(results),

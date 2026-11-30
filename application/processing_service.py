@@ -15,6 +15,7 @@ import sys
 from collections import Counter
 from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable
 
 
@@ -307,20 +308,27 @@ class ProcessingService:
             else:
                 from application.review_service import ReviewService
                 previous_reviews = ReviewService().legacy_reviews(source)
+            source_started = perf_counter()
+            timings: dict[str, float] = {}
             try:
                 input_path = self.files_dir / source["stored"]
                 source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
+                stage_started = perf_counter()
                 pages = self.extract_fn(input_path)
                 source["diagnostics"]["input"] = self.file_diagnostics_fn(input_path, pages)
+                timings["document_extraction_seconds"] = round(perf_counter() - stage_started, 3)
                 source["sha256"] = source["diagnostics"]["input"].get("sha256")
                 meta = self.metadata_fn(source["name"], pages)
                 source.update(meta)
+                stage_started = perf_counter()
                 generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
                 attach_generic_extraction(source, generic)
                 project_extraction_metadata(source, generic)
+                timings["generic_extraction_seconds"] = round(perf_counter() - stage_started, 3)
                 note_facts: list[Any] = []
                 note_fact_diagnostics: dict[str, Any] = {}
                 if not extraction_mode:
+                    stage_started = perf_counter()
                     note_facts, note_fact_diagnostics = self.note_fact_producer(
                         pages=pages,
                         source=source,
@@ -330,6 +338,7 @@ class ProcessingService:
                         note_rules=note_rules,
                         presentation_rules=presentation_rules,
                     )
+                    timings["note_fact_production_seconds"] = round(perf_counter() - stage_started, 3)
                     source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
                 collection = FactCollection(
                     facts=[*generic.facts, *note_facts],
@@ -340,6 +349,7 @@ class ProcessingService:
                     },
                 )
                 producer = self.producer_factory(terminology)
+                stage_started = perf_counter()
                 envelope = producer.produce(ProcessingContext(
                     task_id=task["id"],
                     source=source,
@@ -350,6 +360,7 @@ class ProcessingService:
                     previous_reviews=previous_reviews,
                 ))
                 persist_envelope(source, envelope, generated_version=self.application_version)
+                timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
                 source["status"] = "done"
                 if not extraction_mode and not envelope.checks:
                     source["analysis_warning"] = (
@@ -384,10 +395,14 @@ class ProcessingService:
                     "note_coverage": envelope.coverage.get("note_coverage", {}),
                 }
                 source["diagnostics"]["organizer"] = envelope.diagnostics.get("organizer", {})
+                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
+                source["diagnostics"]["timings"] = timings
             except Exception as exc:
                 source["status"] = "failed"
                 source["error"] = str(exc)[:500]
                 source["diagnostics"]["error"] = source["error"]
+                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
+                source["diagnostics"]["timings"] = timings
                 failed_envelope = UnifiedResultEnvelope(
                     source={
                         "id": source.get("id", ""),

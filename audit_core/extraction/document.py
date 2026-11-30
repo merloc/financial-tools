@@ -25,8 +25,8 @@ def _data_amounts(text):
             for token in amount_tokens(line)]
 
 
-def _pdf_blocks(page):
-    data = page.get_text("dict", sort=True)
+def _pdf_blocks(page, data=None):
+    data = data or page.get_text("dict", sort=True)
     blocks = []
     for block_index, block in enumerate(data.get("blocks", [])):
         if block.get("type") != 0:
@@ -113,8 +113,8 @@ def _ocr_page(page, language=None, hint="", clip=None):
     return "\n".join(" ".join(tokens) for tokens in text.values()), confidence, PDF_OCR, words
 
 
-def image_table_regions(blocks, page_rect):
-    """Locate large image blocks that are not sufficiently covered by text."""
+def _image_region_candidates(blocks, page_rect):
+    """Return image regions plus a content signature for repeated-image suppression."""
     area = page_rect.width * page_rect.height
     text_blocks = [block for block in blocks if block.get("type") == 0]
     regions = []
@@ -129,8 +129,29 @@ def image_table_regions(blocks, page_rect):
             for text in text_blocks if fitz.Rect(text["bbox"]).intersects(rect)
         )
         if overlapping_text < 20:
-            regions.append(rect)
+            signature = (
+                block.get("size"), block.get("width"), block.get("height"),
+                block.get("colorspace"), block.get("bpc"), block.get("ext"),
+            )
+            regions.append((rect, signature))
     return regions
+
+
+def image_table_regions(blocks, page_rect):
+    """Locate large image blocks that are not sufficiently covered by text."""
+    return [rect for rect, _ in _image_region_candidates(blocks, page_rect)]
+
+
+def _unique_image_regions(candidates, seen):
+    """Keep the first occurrence of each image signature, preserving evidence."""
+    selected, skipped = [], []
+    for rect, signature in candidates:
+        if signature in seen:
+            skipped.append(rect)
+            continue
+        seen.add(signature)
+        selected.append(rect)
+    return selected, skipped
 
 
 def _visual_tables(page):
@@ -150,13 +171,20 @@ def _visual_tables(page):
 
 def extract_pdf(path: Path):
     pages = []
+    seen_region_images = set()
     with fitz.open(path) as document:
         for index, page in enumerate(document):
-            text = page.get_text("text", sort=True)
+            page_dict = page.get_text("dict", sort=True)
             raw = page.get_text("text", sort=False)
-            blocks, words = _pdf_blocks(page)
+            # The native unsorted stream is the canonical page text.  It keeps
+            # the reading stream required by the note locator, while generic
+            # table reconstruction uses word coordinates rather than duplicate
+            # sorted text extraction.
+            text = raw
+            blocks, words = _pdf_blocks(page, page_dict)
             method, confidence = PDF_TEXT, 0.9
             ocr_regions = []
+            skipped_ocr_regions = []
             if len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20):
                 ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, hint=text)
                 if ocr_text and len(ocr_text.strip()) >= len(text.strip()):
@@ -165,7 +193,15 @@ def extract_pdf(path: Path):
                 elif len("".join(text.split())) < 30:
                     method, confidence = "unreadable", 0.0
             else:
-                for region in image_table_regions(page.get_text("dict").get("blocks", []), page.rect):
+                selected_regions, skipped_regions = _unique_image_regions(
+                    _image_region_candidates(page_dict.get("blocks", []), page.rect),
+                    seen_region_images,
+                )
+                skipped_ocr_regions.extend(
+                    {"bbox": list(region), "reason": "repeated_image"}
+                    for region in skipped_regions
+                )
+                for region in selected_regions:
                     ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, clip=region)
                     ocr_regions.append({"bbox": list(region), "method": ocr_method,
                                         "confidence": round(ocr_confidence, 3),
@@ -180,6 +216,7 @@ def extract_pdf(path: Path):
                 "page": index + 1, "text": text, "raw": raw,
                 "confidence": round(confidence, 3), "method": method,
                 "blocks": blocks, "words": words, "ocr_regions": ocr_regions,
+                "skipped_ocr_regions": skipped_ocr_regions,
                 "width": page.rect.width, "height": page.rect.height,
                 "visual_tables": _visual_tables(page), "source_version": "pymupdf",
             })

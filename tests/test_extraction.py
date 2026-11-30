@@ -12,7 +12,10 @@ from presentation.extraction_export import export_task_extraction
 from docx import Document
 from audit_core import TerminologyStore
 from audit_core.extraction.amounts import parse_amount
-from audit_core.extraction.document import extract_docx, extract_document, tesseract_runtime, _ocr_language, _ocr_page
+from audit_core.extraction.document import (
+    extract_docx, extract_document, tesseract_runtime, _ocr_language, _ocr_page,
+    _unique_image_regions,
+)
 from audit_core.extraction.pipeline import ExtractionPipeline, _note_reference_coverage
 from audit_core.extraction.navigation import NavigationPolicy, locate_report, recover_target_pages, parse_toc_page
 from report_profiles import detect_company, money_defaults_for_company, profile_for_company
@@ -28,6 +31,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExtractionTests(unittest.TestCase):
+    def test_repeated_image_signatures_skip_duplicate_ocr_regions(self):
+        candidates = [
+            ("first", (100, 50, 80, 3, 8, "png")),
+            ("duplicate", (100, 50, 80, 3, 8, "png")),
+            ("new", (120, 60, 90, 3, 8, "jpg")),
+        ]
+        selected, skipped = _unique_image_regions(candidates, set())
+        self.assertEqual(["first", "new"], selected)
+        self.assertEqual(["duplicate"], skipped)
+
     def test_region_name_uses_local_caption_or_section(self):
         cases = [
             ("四、财务摘要\n(一 ) 主要 会 计数据\n单位：元", "所在小节 · 主要会计数据"),

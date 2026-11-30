@@ -406,6 +406,14 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             self.assertEqual("data_organizer", source["result_envelope"]["metadata"]["producer"])
             self.assertEqual("data_organizer", source["result_envelope"]["diagnostics"]["organizer"]["producer"])
             self.assertGreaterEqual(len(source["result_envelope"]["facts"]), 4)
+            timings = source["diagnostics"]["timings"]
+            for key in (
+                "document_extraction_seconds", "generic_extraction_seconds",
+                "note_fact_production_seconds", "data_organizer_and_persist_seconds",
+                "source_total_seconds",
+            ):
+                self.assertIn(key, timings)
+                self.assertGreaterEqual(timings[key], 0)
             self.assertEqual([], source["extractions"])
             self.assertGreater(len(source["result_envelope"]["checks"]), 0)
             self.assertNotIn("catalog", source)
