@@ -40,6 +40,10 @@ class DocumentPage:
     row_index: int | None = None
     node_type: str = ""
     source_version: str = ""
+    original_text: str = ""
+    original_raw: str = ""
+    ocr_alternative: dict[str, Any] = field(default_factory=dict)
+    ocr_merge: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +68,10 @@ class DocumentPage:
             row_index=data.get("row_index"),
             node_type=str(data.get("node_type") or ""),
             source_version=str(data.get("source_version") or ""),
+            original_text=str(data.get("original_text") or ""),
+            original_raw=str(data.get("original_raw") or ""),
+            ocr_alternative=dict(data.get("ocr_alternative") or {}),
+            ocr_merge=dict(data.get("ocr_merge") or {}),
             extra=dict(data.get("extra") or {}),
         )
 

@@ -23,6 +23,7 @@ from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelop
 from audit_core.extraction.document import tesseract_runtime
 from audit_core.extraction.layout import region_name
 from audit_core.extraction.methods import OCR_METHODS
+from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from audit_core.extraction.tesseract_setup import provisioning_status
 from audit_core.extractor import GenericExtractionPipeline
 from audit_core.facts import FactCollection
@@ -191,33 +192,49 @@ def project_extraction_metadata(source: dict[str, Any], result: Any) -> None:
     """Project generic geometry and extraction records for the advanced view."""
     tables = list(result.tables)
     sections = list(result.sections)
-    source["candidate_regions"] = [{
+    prepared_regions = list(source.get("candidate_regions") or [])
+    table_regions = [{
         "id": table.id,
+        "kind": "recovered_table",
         "page": table.page,
+        "pages": [table.page] if table.page is not None else [],
+        "page_range": [table.page, table.page] if table.page is not None else [],
         "location": f"PDF 第 {table.page} 页" if table.page else table.id,
         "display_name": table.title or table.statement_type,
+        "statement_type": table.statement_type,
         "status": table.status,
         "signals": list(table.reasons),
         "issues": [] if table.rows else ["table_rows_not_recovered"],
         "recovery": {"method": table.source_method, "accepted": bool(table.rows)},
         "table_rows": [],
     } for table in tables]
-    source["navigation"] = {
-        "status": "sections_recovered" if sections else "not_available",
-        "reason": "通用提取器按表题和表头恢复报表分区，不使用发行人目录适配器",
-        "toc_pages": [],
-        "targets": [{
-            "name": section.statement_type,
-            "entry_title": section.title,
-            "pdf_start_page": min((page for page in section.pages if page is not None), default=None),
-            "pdf_end_page": max((page for page in section.pages if page is not None), default=None),
-            "pages": list(section.pages),
-            "status": section.status,
-            "mapping_method": "generic_table_section",
-        } for section in sections],
-        "note_coverage": source.get("diagnostics", {}).get("generic_extraction", {}),
+    source["candidate_regions"] = [*prepared_regions, *table_regions]
+    generic_targets = [{
+        "name": section.statement_type,
+        "entry_title": section.title,
+        "pdf_start_page": min((page for page in section.pages if page is not None), default=None),
+        "pdf_end_page": max((page for page in section.pages if page is not None), default=None),
+        "pages": list(section.pages),
+        "status": section.status,
+        "mapping_method": "generic_table_section",
+    } for section in sections]
+    navigation = dict(source.get("navigation") or {})
+    navigation["generic_status"] = "sections_recovered" if sections else "not_available"
+    navigation["generic_reason"] = "通用提取器按表题和表头恢复报表分区"
+    navigation["generic_targets"] = generic_targets
+    if not navigation.get("targets"):
+        navigation["status"] = navigation.get("generic_status")
+        navigation["reason"] = navigation.get("generic_reason")
+        navigation["targets"] = generic_targets
+    navigation["note_coverage"] = source.get("diagnostics", {}).get("generic_extraction", {})
+    source["navigation"] = navigation
+    previous_quality = dict(source.get("quality_report") or {})
+    source["quality_report"] = {
+        **previous_quality,
+        "grid": dict(result.diagnostics.get("grid") or {}),
+        "generic_bound_rate": result.diagnostics.get("bound_rate", 0.0),
+        "candidate_region_count": len(source["candidate_regions"]),
     }
-    source["quality_report"] = dict(result.diagnostics.get("grid") or {})
     source["stats"] = {
         "tables": len(tables),
         "sections": len(sections),
@@ -250,6 +267,7 @@ class ProcessingService:
         metadata_fn: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
         runtime_diagnostics_fn: Callable[[], dict[str, Any]] | None = None,
         note_fact_producer: Callable[..., tuple[list[Any], dict[str, Any]]] | None = None,
+        prepare_fn: Callable[..., PreparedDocument] | None = None,
         generic_pipeline_factory: Callable[[Any], Any] | None = None,
         producer_factory: Callable[[Any], Any] | None = None,
         now_fn: Callable[[], str] | None = None,
@@ -263,6 +281,7 @@ class ProcessingService:
         self.application_version = application_version
         self.terminology = terminology
         self.extract_fn = extract_fn or extract_document
+        self.prepare_fn = prepare_fn or prepare_document
         self.file_diagnostics_fn = file_diagnostics_fn or file_diagnostics
         self.metadata_fn = metadata_fn or metadata
         self.runtime_diagnostics_fn = runtime_diagnostics_fn or (
@@ -342,7 +361,15 @@ class ProcessingService:
                 input_path = self.files_dir / source["stored"]
                 source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
                 stage_started = perf_counter()
-                pages = self.extract_fn(input_path, progress_callback=document_progress)
+                prepared = self.prepare_fn(
+                    input_path,
+                    extract_fn=self.extract_fn,
+                    progress_callback=document_progress,
+                )
+                pages = prepared.pages
+                source["navigation"] = prepared.navigation
+                source["candidate_regions"] = prepared.candidate_regions
+                source["quality_report"] = prepared.quality_report
                 source["diagnostics"]["input"] = self.file_diagnostics_fn(input_path, pages)
                 timings["document_extraction_seconds"] = round(perf_counter() - stage_started, 3)
                 update_progress(65, "document_extraction", "文档解析完成", force=True)
@@ -350,7 +377,7 @@ class ProcessingService:
                 meta = self.metadata_fn(source["name"], pages)
                 source.update(meta)
                 stage_started = perf_counter()
-                generic = generic_pipeline.run(source=source, meta=meta, pages=pages)
+                generic = generic_pipeline.run(source=source, meta=meta, prepared=prepared)
                 attach_generic_extraction(source, generic)
                 project_extraction_metadata(source, generic)
                 timings["generic_extraction_seconds"] = round(perf_counter() - stage_started, 3)
@@ -410,9 +437,10 @@ class ProcessingService:
                     for item in envelope.catalog
                 ]
                 source["diagnostics"]["quality_report"] = source.get("quality_report", {})
+                navigation = source.get("navigation") or {}
                 source["diagnostics"]["navigation"] = {
-                    "status": source["navigation"].get("status"),
-                    "toc_pages": [],
+                    "status": navigation.get("status"),
+                    "toc_pages": list(navigation.get("toc_pages") or []),
                     "targets": [
                         {
                             key: target.get(key)
@@ -421,9 +449,9 @@ class ProcessingService:
                                 "status", "mapping_method",
                             )
                         }
-                        for target in source["navigation"].get("targets", [])
+                        for target in navigation.get("targets", [])
                     ],
-                    "ocr": {},
+                    "ocr": dict(navigation.get("ocr") or {}),
                     "note_coverage": envelope.coverage.get("note_coverage", {}),
                 }
                 source["diagnostics"]["organizer"] = envelope.diagnostics.get("organizer", {})

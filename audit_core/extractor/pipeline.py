@@ -7,8 +7,9 @@ from audit_core.contracts.document import GenericExtractionResult
 from .facts import extract_table_facts
 from .grammar import load_grammar
 from .grid import build_table_grids
-from .reader import coerce_pages, document_pages
+from .reader import coerce_pages
 from .sections import build_sections
+from audit_core.extraction.preparation import PreparedDocument, prepare_document
 
 
 class GenericExtractionPipeline:
@@ -24,13 +25,28 @@ class GenericExtractionPipeline:
         self.terminology = terminology
         self.grammar, self.grammar_meta = load_grammar(grammar_path)
 
-    def run(self, path=None, source=None, meta=None, pages=None):
+    def run(self, path=None, source=None, meta=None, pages=None, prepared=None):
         source = source or {}
         meta = meta or {}
-        if pages is None:
+        if prepared is not None:
+            if not isinstance(prepared, PreparedDocument):
+                prepared = PreparedDocument.from_dict(dict(prepared))
+            pages = prepared.pages
+            navigation = dict(prepared.navigation)
+            candidate_regions = list(prepared.candidate_regions)
+            preparation_quality = dict(prepared.quality_report)
+        elif pages is None:
             if path is None:
                 raise ValueError("path or pages is required")
-            pages = document_pages(path)
+            prepared = prepare_document(path)
+            pages = prepared.pages
+            navigation = dict(prepared.navigation)
+            candidate_regions = list(prepared.candidate_regions)
+            preparation_quality = dict(prepared.quality_report)
+        else:
+            navigation = {}
+            candidate_regions = []
+            preparation_quality = {}
         pages = coerce_pages(pages)
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
         document_sha256 = str(
@@ -52,6 +68,13 @@ class GenericExtractionPipeline:
             "document_sha256": document_sha256,
             "page_count": len(pages),
             "page_methods": dict(Counter(page.method or "unknown" for page in pages)),
+            "preparation": {
+                "navigation_status": navigation.get("status"),
+                "toc_pages": list(navigation.get("toc_pages") or []),
+                "target_count": len(navigation.get("targets") or []),
+                "candidate_region_count": len(candidate_regions),
+                "quality": preparation_quality,
+            },
             "grid": grid_diagnostics,
             "tables": len(tables),
             "sections": len(sections),
