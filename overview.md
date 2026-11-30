@@ -2,61 +2,52 @@
 
 - 审阅日期：2026-11-30
 - 当前版本：`1.0.18`
-- 文档范围：`financial-tools` 工作区生产代码、兼容迁移代码、前端与配置资源；测试、年报样本、范表和产出数据只作为验证依据，不计入功能主体。
-- 文档定位：记录**当前代码事实、模块边界、审阅结论和后续重构优先级**。已完成的阶段方案文档已清理，历史过程以 Git 提交记录为准；本文只描述当前实现。
-- 审阅方法：静态检查目录结构、AST 导入关系、模块规模、调用链、工厂/注入点、生产与遗留代码隔离情况，并运行现有自动测试。
+- 文档范围：`financial-tools` 生产代码、前端、配置资源和测试。
+- 文档定位：记录当前代码事实、模块边界、审阅结论和后续重构优先级。
+- 状态原则：任务只使用 canonical `result_envelope`；查询、复核、展示、导出和重跑只接受 canonical 结果。
 
 ## 1. 结论摘要
 
 ### 1.1 三个直接问题
 
-| 问题 | 结论 | 主要依据 |
-| --- | --- | --- |
-| 模块工厂化程度如何？ | **中等偏上，约 7/10。已有契约、构造注入、工厂钩子和懒加载边界，但还没有统一的服务装配层和流水线注册机制。** | `ResultProducer` 协议、`DataOrganizerProducer`、`GenericExtractionPipeline`、`ProcessingService` 的可注入构造器、`audit_core`/`organizer`/`extractor` 的懒加载公共 API。 |
-| 功能分区是否清晰？ | **主体清晰，约 8/10。提取、组织、核对、复核、展示的职责边界已经成立；应用编排和遗留/兼容代码仍有局部混层。** | 生产事实链为 `PreparedDocument -> AmountFact -> FactCollection -> DataOrganizer -> UnifiedResultEnvelope -> ViewModel`，各层有明确输入输出；测试也约束了组织器不读取 PDF/OCR。 |
-| 是否仍存在贯穿始终的程序文件？ | **不存在覆盖全部业务的单一巨型脚本，但仍有两个贯穿式枢纽：`app.py` 和 `application/processing_service.py`。** | `app.py` 同时负责启动、静态资源、路由、服务装配和兼容投影；`processing_service.py` 同时负责整条处理链、进度、诊断、提取投影、统计和持久化。 |
-
-补充判断：
-
-- 旧主表分析器、旧发行人适配器、旧附注分析器和旧提取流水线已从工作区删除，不再作为生产或测试入口。
-- 2026-11-30 已清理 13 份已完成的历史方案/临时验证文档，根目录只保留 `README.md`、`overview.md`、`AGENTS.md` 和 `客户源码交付说明.md` 四份 Markdown。
-- `web/main.js` 有 `397` 行，是前端状态与页面切换枢纽，但业务规则已经下沉到 API/ViewModel，风险明显低于后端的两个枢纽。
+| 问题 | 结论 |
+| --- | --- |
+| 模块工厂化程度如何？ | **中等偏上，约 7/10。已有稳定契约、构造注入、工厂钩子和懒加载边界，但缺少统一应用装配和核对器注册机制。** |
+| 功能分区是否清晰？ | **主体清晰，约 8/10。提取、事实、组织、核对、复核、展示和导出边界成立；应用编排层仍偏重。** |
+| 是否仍存在贯穿始终的程序文件？ | **没有覆盖全部业务的单一巨型脚本，但 `app.py` 和 `application/processing_service.py` 仍是两个贯穿式枢纽。** |
 
 ### 1.2 审阅评分
 
-评分为人工审阅判断，用于比较架构改进，不是自动化覆盖率指标。
-
 | 维度 | 分数 | 判断 |
 | --- | ---: | --- |
-| 稳定契约与数据边界 | 9/10 | `AmountFact`、`FactCollection`、`CheckResult`、`UnifiedResultEnvelope`、`TaskView` 等契约较完整，生产消费者不再依赖分析器私有字典。 |
-| 工厂/依赖注入可替换性 | 7/10 | 处理链有多种可注入工厂和函数；但默认实现仍是模块级直接导入，尚未统一装配。 |
-| 功能分区与职责内聚 | 8/10 | 提取、组织、数字核对、合理性分析、展示和导出分区清楚；应用层仍承担较多支撑职责。 |
-| 贯穿式文件控制 | 5/10 | `app.py` 和 `processing_service.py` 仍横跨过多职责，是后续最值得重构的两处。 |
-| 生产/遗留代码隔离 | 9/10 | 旧分析链和旧提取流水线已删除；新任务路径不再加载或调用迁移适配器，兼容逻辑仅在无 envelope 的旧任务分支惰性进入。 |
-| 架构测试可执行性 | 7/10 | 已有静态断言和导入边界测试，但部分测试依赖字符串匹配，不能持续阻止路由膨胀或新的跨层依赖。 |
-| **综合** | **约 7.5/10** | **架构已脱离原始单体脚本形态；下一步重点不是增加抽象层，而是收紧组合根、拆分处理枢纽并修正展示层依赖。** |
+| 稳定契约与数据边界 | 9/10 | `AmountFact`、`FactCollection`、`CheckResult`、`UnifiedResultEnvelope`、`TaskView` 等契约完整。 |
+| 工厂/依赖注入可替换性 | 7/10 | 处理链有可注入工厂和函数；默认实现仍是模块级直接导入，尚未统一装配。 |
+| 功能分区与职责内聚 | 8/10 | 业务分区清楚；应用层仍同时承担编排、进度、落盘、诊断和统计。 |
+| 贯穿式文件控制 | 5/10 | `app.py` 与 `processing_service.py` 仍横跨过多职责。 |
+| canonical 状态一致性 | 10/10 | 任务结果、查询、复核、展示和导出只消费 `result_envelope`，不存在第二条结果读取路径。 |
+| 架构测试可执行性 | 7/10 | 有静态断言和运行时 API 测试，但部分架构约束仍依赖字符串检查。 |
+| **综合** | **约 7.5/10** | 架构已经完成 canonical 化，下一步重点是组合根收口、处理服务拆分和展示依赖修正。 |
 
 ### 1.3 最值得保留的设计
 
-1. **事实唯一入口**：主表与附注都先转换为 `AmountFact`，核对规则从 `FactCollection/FactBook` 读取，避免核对器重新解析 PDF。
-2. **生产者协议**：`ResultProducer.produce(ProcessingContext) -> UnifiedResultEnvelope` 为后续替换组织器或增加其他生产者留下明确接口。
-3. **稳定展示契约**：GUI/API/Excel 消费 ViewModel，而不是旧 `results` 字典。
-4. **规则配置化**：关系规则、术语、附注别名、表头语法和发行人配置均使用 JSON，不把公司名和页码写进核心算法。
-5. **复核决定独立存储**：`ReviewDecision` 不覆盖原始结论和证据，可随结果 key 恢复。
-6. **懒加载公共 API**：`audit_core`、`audit_core/extractor`、`audit_core/organizer` 通过 `__getattr__` 延迟加载重模块，减少无关依赖。
+1. **事实唯一入口**：主表与附注都先转换为 `AmountFact`，核对规则从 `FactCollection/FactBook` 读取。
+2. **生产者协议**：`ResultProducer.produce(ProcessingContext) -> UnifiedResultEnvelope` 定义统一结果生产边界。
+3. **稳定展示契约**：GUI/API/Excel 消费 ViewModel。
+4. **规则配置化**：关系、术语、附注、表头、展示和发行人默认值均使用 JSON。
+5. **复核决定独立存储**：`ReviewDecision` 不覆盖原始结论和证据。
+6. **懒加载公共 API**：重模块不因导入顶层包而立即加载。
 
 ### 1.4 当前规模基线
 
 | 范围 | 文件数 | 行数 | 说明 |
 | --- | ---: | ---: | --- |
-| Git 跟踪文件 | 122 | — | 含 87 个 Python、10 个 JavaScript、7 个 JSON |
-| 根目录入口与注册表 | 5 | 845 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
-| `application/` | 9 | 1,751 | 任务、处理、查询、复核、提取、导出、诊断服务 |
-| `audit_core/` | 44 | 7,778 | 契约、读取、提取、事实、组织器、规则、术语及兼容 DTO |
+| Git 跟踪文件 | 113 | — | 含 78 个 Python、10 个 JavaScript、7 个 JSON |
+| 根目录入口与注册表 | 5 | 807 | `app.py`、`desktop.py`、`launcher.py`、`local_server.py`、`report_profiles.py` |
+| `application/` | 9 | 1,685 | 任务、处理、查询、复核、提取、导出、诊断服务 |
+| `audit_core/` | 39 | 7,325 | 契约、读取、提取、事实、组织器、规则和术语 |
 | `presentation/` | 8 | 877 | ViewModel、API 序列化、Excel/JSON 导出 |
-| `migration/` | 3 | 277 | 旧结果适配与旧任务兼容投影 |
-| `web/` | 10 | 875 | 前端 API 客户端、状态、选择器、渲染器 |
-| `tests/` | 17 | 2,684 | 118 个测试方法 |
+| `web/` | 10 | 871 | API 客户端、状态、选择器、渲染器 |
+| `tests/` | 16 | 2,611 | 110 个测试方法 |
 
 行数只用于识别复杂度热点，不代表代码质量或业务价值。
 
@@ -64,17 +55,16 @@
 
 ### 2.1 分层与职责
 
-| 层 | 入口/模块 | 核心职责 | 允许依赖 | 不应承担 |
-| --- | --- | --- | --- | --- |
-| 进程与传输入口 | `launcher.py`、`desktop.py`、`local_server.py`、`app.py` | 依赖检查、OCR 准备、端口占用处理、HTTP 服务、静态文件、路由装配 | application、presentation、migration 的公开入口 | 业务规则、表格解析、结果计算、批量修改任务业务状态 |
-| 应用编排 | `application/*.py` | 建任务、处理任务、查询/复核、导出、诊断、提取确认 | audit_core、presentation；migration 仅限旧任务兼容分支惰性加载 | HTML/DOM、低层 OCR 实现、发行人选型规则 |
-| 契约与领域模型 | `audit_core/contracts/`、`audit_core/facts.py` | 输入输出契约、事实、期间、候选决策、处理上下文 | 标准库和自身基础工具 | HTTP、文件系统任务状态、GUI |
-| 文档提取 | `audit_core/extraction/` 的生产子模块、`audit_core/extractor/` | 读取 PDF/DOCX、页面恢复、OCR、表头绑定、表格恢复、`AmountFact` 生成 | 契约、配置、术语、OCR 工具 | 数字勾稽结论、合理性结论、Excel |
-| 数据组织与核对 | `audit_core/organizer/` | 事实去重/选择、目录、关系、附注、同比、覆盖状态、统一 envelope | `FactCollection/FactBook`、规则配置、结果契约 | 重新解析 PDF/OCR、读取旧 `results` |
-| 复核 | `application/review_service.py`、`ReviewDecision` | 人工决定独立保存与恢复 | envelope、任务存储 | 改写原始结论、证据或金额 |
-| 展示与导出 | `presentation/`、`web/` | ViewModel、API JSON、Excel/JSON、页面渲染 | ViewModel、稳定 API | 生产结果字典、解析逻辑、规则判定 |
-| 兼容与迁移 | `migration/` | 旧任务读取、旧结果适配、旧接口投影 | audit_core 合约与兼容 DTO | 被新任务生产或展示路径调用 |
-| 配置资源 | `config/*.json` | 术语、表头语法、通用关系、附注别名、展示规则、发行人注册表 | 只读加载 | 在代码中复制整份配置内容 |
+| 层 | 入口/模块 | 核心职责 | 不应承担 |
+| --- | --- | --- | --- |
+| 进程与传输入口 | `launcher.py`、`desktop.py`、`local_server.py`、`app.py` | 依赖检查、OCR 准备、端口处理、HTTP 服务、静态文件、路由装配 | 业务规则、表格解析、结果计算 |
+| 应用编排 | `application/*.py` | 建任务、处理任务、查询、复核、导出、诊断和提取确认 | HTML/DOM、低层 OCR 实现 |
+| 契约与领域模型 | `audit_core/contracts/`、`audit_core/facts.py` | 输入输出契约、事实、期间、候选决策、处理上下文 | HTTP、任务状态、GUI |
+| 文档提取 | `audit_core/extraction/`、`audit_core/extractor/` | 读取 PDF/DOCX、OCR、导航、表格恢复、`AmountFact` 生成 | 核对结论、合理性结论、Excel |
+| 数据组织与核对 | `audit_core/organizer/` | 事实选择、目录、关系、附注、同比、覆盖状态、envelope | 重新解析 PDF/OCR |
+| 复核 | `application/review_service.py`、`ReviewDecision` | 人工决定独立保存与恢复 | 改写原始结论、证据或金额 |
+| 展示与导出 | `presentation/`、`web/` | ViewModel、API JSON、Excel/JSON、页面渲染 | 解析逻辑、规则判定 |
+| 配置资源 | `config/*.json` | 术语、表头语法、关系、附注、展示规则、发行人默认值 | 在代码中复制整份配置内容 |
 
 ### 2.2 生产主调用链
 
@@ -85,27 +75,18 @@ launcher.py / desktop.py
        -> TaskService.create/get/save
        -> ProcessingService.process
             -> prepare_document
-                 -> PDF/DOCX reader
-                 -> navigation / OCR / quality
             -> GenericExtractionPipeline
-                 -> TableGrids
-                 -> StatementSections
-                 -> main-table AmountFacts + pending items
             -> extract_note_facts
-                 -> note heads / note tables
-                 -> note AmountFacts + pending items
             -> FactCollection
             -> DataOrganizerProducer.produce
-                 -> FactBook
-                 -> relations / notes / internal notes / movement
-                 -> UnifiedResultEnvelope
+            -> UnifiedResultEnvelope
             -> persist_envelope
        -> QueryService
             -> TaskView / ResultListView / DetailView / CoverageView
        -> ReviewService
             -> ReviewDecision
-       -> ExportService / extraction export
-            -> ViewModel -> XLSX / JSON
+       -> ExportService
+            -> XLSX / JSON
        -> web/main.js
             -> task_store / selectors / renderers
 ```
@@ -114,112 +95,57 @@ launcher.py / desktop.py
 
 | 契约 | 位置 | 作用 |
 | --- | --- | --- |
-| `DocumentPage`、`TableGrid`、`AmountCell`、`PendingAmount` | `audit_core/contracts/document.py` | 文档读取与通用表格提取之间的事实输入边界 |
-| `GenericExtractionResult` | `audit_core/contracts/document.py` | 通用提取器对应用层的完整输出 |
-| `AmountFact`、`FactCollection`、`CandidateDecision` | `audit_core/facts.py` | 核对层的唯一语义数据源和候选选择证据 |
-| `CheckResult`、`ReviewDecision` | `audit_core/contracts/results.py` | 单个核对结果与人工复核决定 |
-| `UnifiedResultEnvelope` | `audit_core/contracts/results.py` | 单个来源文档的生产者中立结果 |
-| `ProcessingContext`、`ResultProducer` | `audit_core/contracts/results.py` | 应用编排与结果生产者的工厂/协议边界 |
+| `DocumentPage`、`TableGrid`、`AmountCell`、`PendingAmount` | `audit_core/contracts/document.py` | 文档读取与通用表格提取之间的边界 |
+| `GenericExtractionResult` | `audit_core/contracts/document.py` | 通用提取器输出 |
+| `AmountFact`、`FactCollection`、`CandidateDecision` | `audit_core/facts.py` | 核对层唯一语义数据源和候选证据 |
+| `CheckResult`、`ReviewDecision` | `audit_core/contracts/results.py` | 核对结果与人工复核决定 |
+| `UnifiedResultEnvelope` | `audit_core/contracts/results.py` | 单个来源文档的唯一持久化结果 |
+| `ProcessingContext`、`ResultProducer` | `audit_core/contracts/results.py` | 应用编排与结果生产者协议 |
 | `TaskView`、`ResultListView`、`DetailView` | `presentation/view_models.py` | GUI、API、Excel 的最终消费 DTO |
-| `ExtractionTaskView`、`ExtractionRecordView` | `presentation/extraction_view.py` | 高级提取视图的稳定 DTO |
+| `ExtractionTaskView`、`ExtractionRecordView` | `presentation/extraction_view.py` | 高级提取视图 DTO |
 
-### 2.4 生产与兼容边界
+### 2.4 单一结果状态
 
-2026-11-30 清理后，以下旧实现已从工作区删除：
-
-- 顶层 `analysis_engine.py`、`report_adapters.py`、`note_reconciliation.py`；
-- `audit_core/extraction/pipeline.py` 及其专用的旧候选、质量、语义、表格和关系模块；
-- `audit_core/candidate_search.py`、`audit_core/reference_binding.py`；
-- `migration/legacy_baseline.py`、`migration/legacy_note_fact_producer.py`；
-- `config/report_adapter_rules.json`。
-
-当前只保留旧任务读取所需的兼容边界：
-
-- `migration/legacy_result_adapter.py`：旧结果字典 -> `UnifiedResultEnvelope`；
-- `migration/legacy_source_projection.py`：`UnifiedResultEnvelope` -> 旧接口字段；
-- `audit_core/reconciliation/`、`audit_core/extraction/models.py`、`audit_core/extraction/note_tree.py`：旧接口兼容 DTO/投影；
-- `audit_core/extraction/layout.py`、`structure.py`：仍有生产调用点，继续保留；
-- `report_profiles.py`：只保留公司识别与币种/单位默认值，不再解析或加载旧分析器。
-
-兼容层为什么不直接删除：
-
-- 已存在旧版本任务 JSON 可能没有 `result_envelope`，删除 adapter 会导致旧任务无法查看、导出或复核；
-- 旧 `/api/tasks/{id}` 客户端仍可能需要 `catalog`、`results` 和 `reconciliation_result` 字段；
-- 因此兼容能力保留，但必须满足两条规则：**只在旧任务/旧接口分支惰性加载；新任务生产链不得调用**。
-
-当前实现已按该规则收紧：
-
-- `application/processing_service.py` 新任务直接从 canonical review/envelope 读取，不调用 `legacy_reviews()`；
-- `QueryService` 和 `ReviewService` 仅在缺少 `result_envelope` 时局部导入并构造 `LegacyResultAdapter`；
-- `application/__init__.py` 改为懒加载，不因导入处理服务而连带加载查询/复核模块；
-- `app.py` 仅在旧任务接口或任务对照接口实际请求时加载 `project_legacy_task()`。
-
-如果产品明确不再需要旧任务和旧 API，兼容层可以作为独立后续清理项整体删除；在此之前删除会牺牲历史任务可读性。
+- 生产任务只写 `source["result_envelope"]` 和独立的 `source["review_decisions"]`。
+- 查询服务在缺少 `result_envelope` 时直接报错，不回退到其他结果字段。
+- 复核服务只读取和改写 canonical envelope。
+- Excel、JSON、诊断日志和前端均从 envelope/ViewModel 派生。
+- 重跑任务从来源任务的 canonical envelope 中复制独立复核决定。
 
 ## 3. 模块工厂化审阅
 
-### 3.1 本文所称“模块工厂化”
-
-本文不把“工厂化”狭义理解为必须使用 GoF Factory 类，而按以下五条判断：
+### 3.1 判断标准
 
 1. 模块有不依赖具体实现的稳定输入输出契约；
 2. 关键依赖可通过构造函数、函数参数或工厂回调替换；
-3. 公共入口只暴露组合后的能力，不强迫消费者了解内部实现；
-4. 装配集中且可复用，不在每个请求中重复拼装；
-5. 规则和适配器可通过配置或注册表扩展，而不是散落分支。
+3. 公共入口只暴露组合后的能力；
+4. 装配集中且可复用；
+5. 规则和适配器可通过配置或注册表扩展。
 
 ### 3.2 已达到的工厂化能力
 
 | 能力 | 现状 | 证据 |
 | --- | --- | --- |
-| 生产者协议 | **成立** | `ResultProducer` 定义统一 `produce()` 边界；`DataOrganizerProducer` 是薄包装入口。 |
-| 提取器工厂 | **成立** | `ProcessingService` 的 `generic_pipeline_factory` 可替换；`GenericExtractionPipeline` 可按术语、语法、profile hint 构造。 |
-| 处理器函数注入 | **成立** | `prepare_fn`、`note_fact_producer`、`file_diagnostics_fn`、`metadata_fn`、`producer_factory` 均可注入测试替身。 |
-| 稳定公共服务入口 | **基本成立** | `audit_core/extractor/__init__.py`、`audit_core/organizer/__init__.py` 使用懒加载公开 API。 |
-| 规则注册与配置化 | **基本成立** | `config/` 中的术语、关系、附注、表头、展示和发行人配置均有版本/schema。 |
-| 展示 DTO 工厂 | **成立** | `ResultItemView.from_check()`、`DetailView` 等由 envelope/check 构造；导出端只消费 DTO。 |
-| 任务锁定与路径注入 | **部分成立** | `TaskService` 接收任务目录和锁；但服务仍由 `app.py` 的辅助函数按需构造。 |
-| 统一应用装配 | **未成立** | 没有 `ApplicationContext`/`ServiceContainer`；`TaskService`、`QueryService`、`ReviewService`、`ExtractionService` 在多个请求分支中分别新建。 |
-| 流水线步骤注册 | **未成立** | `DataOrganizer.run()` 固定调用关系、附注、内部附注、同比四个步骤；新增核对器需要修改编排代码。 |
-| 配置加载单点 | **部分成立** | 配置分散由多个服务加载；术语加载器通过动态属性钩子注入，不是显式依赖。 |
+| 生产者协议 | **成立** | `ResultProducer` 和 `DataOrganizerProducer` |
+| 提取器工厂 | **成立** | `ProcessingService.generic_pipeline_factory` |
+| 处理器函数注入 | **成立** | `prepare_fn`、`note_fact_producer`、诊断/元数据函数和 `producer_factory` |
+| 稳定公共入口 | **基本成立** | `audit_core/extractor`、`audit_core/organizer` 懒加载 |
+| 规则配置化 | **基本成立** | `config/` 中规则均有 schema |
+| 展示 DTO 工厂 | **成立** | `ResultItemView.from_check()`、`DetailView.from_check()` |
+| 统一应用装配 | **未成立** | 没有统一 `ApplicationContext` |
+| 核对器注册 | **未成立** | `DataOrganizer.run()` 固定拼接四类核对 |
 
-### 3.3 工厂化不足的具体表现
+### 3.3 工厂化不足
 
-1. **组合根分裂**
-   - `app.py` 有 `_task_service()`、`_processing_service()` 等局部装配函数，每个请求又新建 `QueryService`、`ReviewService`、`ExtractionService`。
-   - 结果正确性与可测试性尚可，但运行时对象生命周期、共享配置和一致性缺少统一入口。
-
-2. **默认实现仍是硬编码**
-   - `ProcessingService` 虽然可注入，但默认直接导入 `prepare_document`、`GenericExtractionPipeline`、`extract_note_facts`、`DataOrganizerProducer`。
-   - 这不算错误，但意味着“可替换”主要存在于测试，生产装配无法通过一个配置对象切换实现。
-
-3. **处理服务承担过多基础设施职责**
-   - `ProcessingService` 同时进行流程编排、进度节流、任务落盘、诊断采集、导航投影、提取统计、失败 envelope 构造和兼容字段清理。
-   - 这些都是真实需求，但应拆成多个协作者，而不是继续增加单文件条件分支。
-
-4. **核对流水线没有注册表**
-   - 当前四类核对由 `DataOrganizer.run()` 固定拼接。新增制度、税务或跨表规则时，需要修改中心编排文件。
-   - 不需要立刻引入复杂插件框架；可先引入显式的 `CheckEvaluator` 协议和有序注册表。
-
-5. **展示层存在方向反转**
-   - `presentation/extraction_export.py` 直接导入 `application.extraction_service.ExtractionService`。
-   - 同时 `application/*` 又依赖 `presentation/*`，形成概念上的双向依赖。应改为导出函数接收 ViewModel/records，或由应用服务组装后调用导出器。
-
-6. **兼容适配器仍位于查询/复核服务内部**
-   - `QueryService` 和 `ReviewService` 只在缺少 `result_envelope` 时局部导入 `LegacyResultAdapter`；带 envelope 的新任务不会进入该分支。
-   - 兼容边界已经惰性化，但后续仍可抽成显式 `CompatibilityReader` 注入，进一步提升职责分离。
+1. **组合根分裂**：`app.py` 用辅助函数按请求重建服务，缺少统一对象生命周期。
+2. **默认实现硬编码**：处理服务的可替换点主要用于测试，生产装配仍直接导入具体实现。
+3. **处理服务职责过宽**：编排、进度、落盘、诊断、投影、统计和失败处理集中在一个类。
+4. **核对流水线不可注册**：新增核对器需要修改 `DataOrganizer.run()`。
+5. **展示层反向依赖**：`presentation/extraction_export.py` 直接依赖 `application.extraction_service`。
 
 ### 3.4 工厂化结论
 
-当前架构已经具备**“模块可组合”的骨架**，但还不是**“统一工厂化装配”的完成态**。
-
-建议的目标不是引入重量级依赖注入框架，而是：
-
-- 增加一个显式 `ApplicationContext`，集中创建并持有服务；
-- 保留构造注入和 `ResultProducer`，避免服务定位器/全局容器；
-- 把处理流程拆成可组合协作者；
-- 将兼容适配器隔离到明确的 compatibility 命名空间；
-- 用导入边界测试持续约束依赖方向。
+当前架构具备模块组合骨架，但还不是统一工厂化装配的完成态。建议增加显式 `ApplicationContext`，而不是引入重量级依赖注入框架。
 
 ## 4. 功能分区审阅
 
@@ -227,69 +153,52 @@ launcher.py / desktop.py
 
 | 业务分区 | 当前生产模块 | 输入 | 输出 | 清晰度 |
 | --- | --- | --- | --- | ---: |
-| 文档预处理/提取器 | `extraction/preparation.py`、`extraction/document.py`、`extraction/navigation.py`、`extractor/*` | 文件路径、页面、表头语法、术语 | `PreparedDocument`、表格、金额单元格、主表事实、待复核项 | 9/10 |
-| 附注事实生产 | `extractor/notes.py`、`note_resolution.py`、附注/展示配置 | 页面、主表事实、附注规则 | 附注事实、附注待复核项、链接诊断 | 8/10 |
+| 文档预处理/提取 | `extraction/*`、`extractor/*` | 文件、页面、表头语法、术语 | `PreparedDocument`、表格、金额单元格、主表事实 | 9/10 |
+| 附注事实生产 | `extractor/notes.py`、`note_resolution.py` | 页面、主表事实、附注规则 | 附注事实、待复核项、链接诊断 | 8/10 |
 | 数据组织器 | `facts.py`、`organizer/fact_book.py`、`organizer/pipeline.py` | `FactCollection` | `FactBook`、目录、检查、覆盖、envelope | 8/10 |
-| 数字核对器 | `organizer/relations.py`、`organizer/notes.py`、`config/generic_relation_rules.json` | 唯一事实、关系规则 | `CheckResult`、差异、证据、候选决策 | 9/10 |
+| 数字核对器 | `organizer/relations.py`、`organizer/notes.py` | 唯一事实、关系规则 | `CheckResult`、差异、证据、候选决策 | 9/10 |
 | 合理性分析器 | `organizer/movement.py` | 同口径相邻年度事实 | 同比检查、异常提示、事实 ID | 9/10 |
-| 复核 | `review_service.py`、`ReviewDecision` | 结果 key、人工决定 | 独立复核记录 | 9/10 |
+| 复核 | `review_service.py`、`ReviewDecision` | key、人工决定 | 独立复核记录 | 9/10 |
 | 查询/展示/导出 | `query_service.py`、`presentation/*`、`web/*` | envelope、任务状态 | ViewModel、JSON、XLSX、页面 | 8/10 |
 | 应用编排/任务 | `task_service.py`、`processing_service.py`、`extraction_service.py` | 请求、文件、任务存储 | 任务、处理结果、提取视图 | 6/10 |
-| 兼容迁移 | `migration/*`、顶层旧模块 | 旧任务、旧结果字典 | envelope 投影、基线结果 | 6/10 |
 
-### 4.2 仍然存在的职责重合
+### 4.2 职责重合
 
-| 重合点 | 当前表现 | 风险 | 处理建议 |
+| 重合点 | 当前表现 | 风险 | 建议 |
 | --- | --- | --- | --- |
-| `app.py` 与 application | Handler 中直接遍历来源、保存任务、构造服务和兼容投影 | 路由文件持续膨胀；应用用例难以脱离 HTTP 复用 | 抽出 HTTP route/controller，`app.py` 只保留进程启动与组合根。 |
-| `ProcessingService` 与基础设施 | 处理、进度、落盘、诊断、投影、统计集中在一个类 | 修改任一支撑能力都要触碰主流程；测试替身较多 | 拆出进度上报器、来源诊断记录器、提取产物投影器、任务结果汇总器。 |
-| 附注提取与组织语义 | `extractor/notes.py` 已把附注事实链接回主表事实 | 提取层包含部分组织语义，边界略模糊 | 保留现有稳定输出；可把主表↔附注链接的最终选择上收到 organizer。 |
-| Organizer 与核对器 | `organizer/pipeline.py` 同时组织和执行四类核对 | 新增核对器需修改中心文件 | 引入 `CheckEvaluator` 有序注册表，但不要让规则实现散落。 |
-| Presentation 与 application | `extraction_export.py` 依赖 `ExtractionService` | 层次方向反转，导出难独立复用 | 导出器改接收 ViewModel/记录集合。 |
-| 生产与兼容命名 | `audit_core/extraction` 与 `audit_core/extractor` 同时存在，前者保留文档读取基础模块和兼容 DTO | 目录命名仍有歧义，但旧流水线已删除 | 后续可把生产读取基础模块统一迁入 `audit_core/document/`，兼容 DTO 留在 migration 边界。 |
-| 生产与兼容 | `QueryService`/`ReviewService` 内部保留无 envelope 时的惰性 legacy fallback | 新任务不执行适配，但兼容逻辑仍在普通服务文件中 | 后续可抽成显式 `CompatibilityReader`，或按产品决策整体删除旧任务支持。 |
+| `app.py` 与 application | Handler 直接遍历来源、保存任务、构造服务 | 路由文件持续膨胀 | 抽出 HTTP controller |
+| `ProcessingService` 与基础设施 | 处理、进度、落盘、诊断、投影、统计集中 | 修改支撑能力需触碰主流程 | 拆出协作者 |
+| 附注提取与组织语义 | `extractor/notes.py` 已链接主表事实 | 边界略模糊 | 保留稳定输出，后续上收最终选择 |
+| Organizer 与核对器 | `pipeline.py` 固定执行四类核对 | 新增核对器需修改中心文件 | 引入 `CheckEvaluator` 注册表 |
+| Presentation 与 application | `extraction_export.py` 依赖 `ExtractionService` | 层次方向反转 | 导出器只接收 ViewModel/记录集合 |
 
 ### 4.3 分区结论
 
-功能分区在业务层面是清晰的，**主要问题不是“没有分区”，而是“分区之外还有两个中心枢纽和若干兼容边”**。
-
-- 提取、事实、组织、核对、复核和展示之间的输出契约比较稳定；
-- 应用编排层和传输层尚未完全分开；
-- 旧分析链已删除，目录治理的主要问题只剩 `audit_core/extraction` 与 `audit_core/extractor` 命名近似；
-- 兼容迁移仍参与旧任务查询，但范围已收窄到 adapter、projection 和兼容 DTO。
+功能分区在业务层面清晰，主要问题是**两个中心枢纽和展示层反向依赖**。
 
 ## 5. 贯穿式程序文件审计
 
-### 5.1 审计结果
-
 | 文件 | 规模 | 横跨职责 | 判断 | 优先级 |
 | --- | ---: | --- | --- | --- |
-| `app.py` | 492 行 | 启动、端口、静态资源、HTTP 路由、服务装配、旧任务投影、复核保存 | **仍是传输层组合根型枢纽**；业务逻辑已大部分下沉，但路由层仍直接执行业务动作 | P1 |
-| `application/processing_service.py` | 549 行 | 文档预处理、主表事实、附注事实、`FactCollection`、组织器、进度、持久化、诊断、提取投影、统计、失败处理 | **仍是业务全流程枢纽**；编排职责合理，但支撑职责过多 | P1 |
-| `report_profiles.py` | 86 行 | 公司识别、币种/单位默认值 | 单职责注册表，旧分析器解析已清理 | P3 |
-| `web/main.js` | 397 行 | 前端状态机、页面切换、事件绑定、任务操作、视图协调 | 前端主状态枢纽，业务规则已不在前端；可继续按页面/控制器拆分 | P3 |
+| `app.py` | 454 行 | 启动、端口、静态资源、HTTP 路由、服务装配、部分任务操作 | 传输层组合根型枢纽 | P1 |
+| `application/processing_service.py` | 541 行 | 文档、事实、组织器、进度、持久化、诊断、投影、统计、失败处理 | 业务全流程枢纽 | P1 |
+| `web/main.js` | 393 行 | 前端状态机、页面切换、事件绑定、任务操作 | 前端主状态枢纽；业务规则已下沉 | P3 |
 
-### 5.2 判断
+判断：
 
-- **没有单一程序文件承担全部业务。**
-- **但 `app.py` 仍让所有层在同一个入口汇合。** 组合根汇合是必要的，问题在于它同时承担路由控制器和部分用例编排。
-- **`processing_service.py` 仍是新生产链的纵向中心。** 纵向编排本身不应消失，但应被拆成“流程协调器 + 可替换协作者”。
-- **旧全栈分析文件已于 2026-11-30 删除。** 当前残留的兼容代码只服务于旧任务读取和旧接口投影，不参与新任务生产。
+- 没有单一程序文件承担全部业务；
+- `app.py` 仍让所有层在同一个入口汇合；
+- `processing_service.py` 仍是生产链纵向中心，应拆成“流程协调器 + 可替换协作者”。
 
-## 6. 依赖方向与边界规则
+## 6. 依赖方向
 
 ### 6.1 当前导入关系
 
-静态 AST 扫描得到的主要包依赖：
-
 ```text
 app          -> application, audit_core, presentation
-app          -. 旧接口请求时惰性加载 .-> migration
 application  -> audit_core, presentation
-application  -. 无 envelope 时惰性加载 .-> migration
-audit_core   -> audit_core（仅内部依赖；组织器不导入 PDF/OCR）
+audit_core   -> audit_core（仅内部依赖）
 presentation -> application（仅 extraction_export）, audit_core（view_models）
-migration    -> audit_core
 ```
 
 ### 6.2 目标依赖方向
@@ -299,113 +208,76 @@ entrypoint / transport
   -> application
        -> audit_core
        -> presentation
-       -> compatibility（仅旧任务兼容边界）
 
 presentation
   -> audit_core contracts / ViewModel only
   -> 不依赖 application
 
 audit_core
-  -> 不依赖 application / presentation / migration / web / app
-
-migration
-  -> 只能被显式兼容入口依赖，不被新任务生产链依赖
+  -> 不依赖 application / presentation / web / app
 ```
 
-### 6.3 边界约束建议
+### 6.3 边界约束
 
-应增加基于 AST 的架构测试，至少覆盖：
-
-1. `audit_core/organizer/*` 不得导入 `fitz`、`pymupdf`、`audit_core.extraction.document` 或任何旧分析模块；
-2. `audit_core/*` 不得导入 `application`、`presentation`、`migration`、`app`；
-3. `presentation/*` 不得导入 `application/*`；
-4. 不得重新引入已删除的顶层旧分析器和旧提取流水线；
-5. `app.py` 不得新增核心业务函数或直接计算核对结果；
-6. HTTP 路由模块应限制对 `TaskService` 内部结构的读写，只调用应用用例。
-
-现有测试已覆盖部分约束，但 `test_phase2b_architecture.py` 对 `app.py` 主要采用字符串禁用列表，无法阻止新增路由业务分支。后续应改为 AST/import-linter 风格检查。
+1. `audit_core/organizer/*` 不得导入 `fitz`、`pymupdf` 或文档读取模块；
+2. `audit_core/*` 不得导入 application、presentation、web 或 app；
+3. `presentation/*` 不得导入 application；
+4. 查询、复核、导出和诊断必须要求 `result_envelope`；
+5. `app.py` 不得新增核心业务函数。
 
 ## 7. 重构优先级
 
 ### 7.1 P0：低风险边界修正
 
-1. **移除 `presentation -> application` 依赖**
-   - 修改 `presentation/extraction_export.py`，接收 `ExtractionTaskView` 和 records，而不是 `ExtractionService`。
-   - 由 `app.py` 或应用 export service 组装依赖后调用导出器。
-   - 验收：presentation 层导入检查不再出现 `application.*`。
-
-2. **建立生产导入边界测试**
-   - 在现有测试中增加 AST 依赖检查。
-   - 验收：违反目标依赖方向时测试直接失败。
+1. 移除 `presentation -> application` 依赖。
+2. 将架构导入检查改为 AST/依赖图测试。
 
 ### 7.2 P1：拆分组合根与处理枢纽
 
-1. **引入统一 `ApplicationContext`**
-   - 在 `application/bootstrap.py` 中集中创建 `TaskService`、`ProcessingService`、`QueryService`、`ReviewService`、`ExtractionService`、`ExportService`。
-   - `app.py` 只获取 context 并调度 HTTP controller。
-   - 不在请求内反复读取术语库和重建服务。
+1. 引入 `application/bootstrap.py` 统一创建服务。
+2. 抽出 HTTP router/controller，目标将 `app.py` 控制在 100～180 行。
+3. 拆分 `ProcessingService`：
+   - `ProcessingCoordinator`
+   - `ProgressReporter`
+   - `SourceDiagnosticsRecorder`
+   - `ExtractionArtifactProjector`
+   - `TaskResultSummarizer`
 
-2. **抽出 HTTP 路由层**
-   - 建议拆为 `transport/http_router.py`、`transport/task_controller.py`、`transport/export_controller.py`、`transport/static_files.py`。
-   - `app.py` 目标控制在约 100～180 行，仅保留 `main()`、服务创建、端口回退和 server 启停。
-   - 验收：`app.py` 不再直接遍历任务文件、保存任务、构造业务服务或实现导出分支。
+### 7.3 P2：核对器注册与展示解耦
 
-3. **拆分 `ProcessingService`**
-   - `ProcessingCoordinator`：只编排“预处理 -> 主表事实 -> 附注事实 -> FactCollection -> Producer -> persist”。
-   - `ProgressReporter`：进度节流与任务落盘。
-   - `SourceDiagnosticsRecorder`：文件哈希、页方法、计时、导航、organizer 诊断。
-   - `ExtractionArtifactProjector`：`attach_generic_extraction()`、`project_extraction_metadata()`。
-   - `TaskResultSummarizer`：提取统计、任务终态和警告。
-   - 验收：主流程文件不再包含大段字段投影和统计赋值；上述协作者可独立测试。
+1. 定义 `CheckEvaluator` 协议和有序注册表。
+2. 将关系、附注、附注内部和同比注册为 evaluator。
+3. 导出入口由 application 组装，presentation 只实现格式。
 
-### 7.3 P2：核对流水线与兼容治理
+### 7.4 P3：前端维护
 
-1. **显式核对器注册**
-   - 定义 `CheckEvaluator` 协议，输入 `FactBook`，输出 checks/decisions/gaps。
-   - 将关系、附注、附注内部、同比注册为有序 evaluator。
-   - 避免新增规则时继续改 `DataOrganizer.run()` 固定拼接逻辑。
-
-2. **兼容适配器接口化**
-   - 当前已保证新 envelope 任务不经过 legacy 适配代码；下一步可把无 envelope fallback 抽成显式 `CompatibilityReader`。
-   - 这样普通查询/复核服务文件中不再出现 migration 导入。
-
-3. **已完成：旧分析链清理**
-   - 旧顶层分析器、旧提取流水线、旧附注事实生产器和历史方案文档已删除。
-   - 兼容范围收敛为 `migration/legacy_result_adapter.py`、`migration/legacy_source_projection.py` 和旧接口 DTO。
-
-### 7.4 P3：前端与长期维护
-
-1. 按页面/用例拆分 `web/main.js`：任务列表、审核页、提取页、详情/复核事件。
-2. 将导出入口统一到 application 层，presentation 只负责格式实现。
-3. 把 `overview.md` 更新纳入架构变更验收：新增跨层依赖或新增中心文件时同步更新本文件。
+1. 按页面/用例拆分 `web/main.js`。
+2. 将 `overview.md` 更新纳入架构变更验收。
 
 ## 8. 当前模块与文件分区
 
 ### 8.1 生产/支撑模块
 
-| 路径 | 角色 | 备注 |
-| --- | --- | --- |
-| `launcher.py` | 普通启动入口 | 检查依赖、准备 OCR、启动服务并打开浏览器 |
-| `desktop.py` | 桌面壳 | 启动本地服务并提供桌面控制窗口 |
-| `local_server.py` | 本地 HTTP server | 版本化端口记录、端口独占 |
-| `app.py` | HTTP 组合根 | 当前仍承担路由与服务装配，是 P1 重构对象 |
-| `application/task_service.py` | 任务生命周期 | 创建、读取、保存、关闭/重开、删除、索引/视图 sidecar |
-| `application/processing_service.py` | 任务处理编排 | 当前全流程 + 基础设施职责，是 P1 拆分对象 |
-| `application/query_service.py` | envelope 查询与 ViewModel | 含旧任务兼容读取 |
-| `application/review_service.py` | 人工复核 | 独立 `ReviewDecision` |
-| `application/extraction_service.py` | 高级提取视图与确认记录 | 独立 `extraction_reviews` |
-| `application/export_service.py` | 审核结果导出 | 组织 ViewModel、详情和 Excel 导出 |
-| `application/diagnostic_service.py` | 诊断日志 | 不包含年报全文 |
-| `application/view_snapshot.py` | 任务索引/视图缓存 | 稳定 `/view` 快照 |
-| `application/bootstrap.py` | **建议新增** | 统一服务装配，当前尚不存在 |
+| 路径 | 角色 |
+| --- | --- |
+| `launcher.py`、`desktop.py`、`local_server.py`、`app.py` | 启动、桌面壳、本地服务和 HTTP 组合根 |
+| `application/task_service.py` | 任务生命周期、索引/视图 sidecar、关闭/重开、清理、重跑 |
+| `application/processing_service.py` | 任务处理编排和 canonical envelope 持久化 |
+| `application/query_service.py` | envelope 查询与 ViewModel |
+| `application/review_service.py` | 独立 `ReviewDecision` |
+| `application/extraction_service.py` | 高级提取视图与确认记录 |
+| `application/export_service.py` | 审核结果导出协调 |
+| `application/diagnostic_service.py` | 隐私保护诊断日志 |
+| `application/view_snapshot.py` | 任务索引/视图缓存 |
+| `report_profiles.py` | 发行人别名及币种/金额单位默认值 |
 
 ### 8.2 核心领域与规则模块
 
 | 路径 | 角色 |
 | --- | --- |
 | `audit_core/contracts/document.py` | 文档、表格、金额单元格、提取结果契约 |
-| `audit_core/contracts/results.py` | 检查结果、复核、envelope、处理上下文、生产者协议 |
-| `audit_core/facts.py` | `AmountFact`、`FactCollection`、候选决策和旧事实投影 |
+| `audit_core/contracts/results.py` | 核对结果、复核、envelope、处理上下文、生产者协议 |
+| `audit_core/facts.py` | `AmountFact`、`FactCollection`、候选决策 |
 | `audit_core/extraction/preparation.py` | 统一文档预处理入口 |
 | `audit_core/extraction/document.py` | PDF/DOCX 页面与文本读取 |
 | `audit_core/extraction/navigation.py` | 目录定位、目标页、OCR 预算 |
@@ -413,7 +285,7 @@ migration
 | `audit_core/extraction/methods.py` | 提取方法标识 |
 | `audit_core/extraction/tesseract_setup.py` | OCR 运行准备 |
 | `audit_core/extractor/pipeline.py` | 主表通用提取器 |
-| `audit_core/extractor/grid.py` | 表格行/列恢复与续表 |
+| `audit_core/extractor/grid.py` | 表格行列恢复与续表 |
 | `audit_core/extractor/headers.py` | 标题、期间、口径、币种、单位绑定 |
 | `audit_core/extractor/facts.py` | 金额单元格到 `AmountFact` |
 | `audit_core/extractor/notes.py` | 通用附注事实生产 |
@@ -428,8 +300,7 @@ migration
 | `audit_core/semantics/terminology.py` | 术语库加载、覆盖层和哈希 |
 | `audit_core/note_resolution.py` | 附注规则加载与公共诊断状态 |
 | `audit_core/presentation_rules.py` | 展示方向/单位规则 |
-| `audit_core/task_diff.py` | 新旧任务对照 |
-| `audit_core/units.py` | 单位可换算判断 |
+| `audit_core/units.py` | 单位换算 |
 
 ### 8.3 展示、前端与配置
 
@@ -455,83 +326,57 @@ migration
 | `config/terminology.overrides.example.json` | 用户覆盖层示例 |
 | `config/report_profiles.json` | 发行人别名及币种/金额单位默认值 |
 
-### 8.4 兼容与迁移模块
+## 9. API 与消费边界
 
-| 路径 | 状态 |
-| --- | --- |
-| `migration/legacy_result_adapter.py` | 旧结果字典 -> envelope；被 Query/Review 兼容读取使用 |
-| `migration/legacy_source_projection.py` | envelope -> 旧任务字段；仅旧接口请求时投影 |
-| `audit_core/reconciliation/` | 旧结果兼容模型与 envelope 投影 |
-| `audit_core/extraction/models.py` | 兼容表格 DTO |
-| `audit_core/extraction/note_tree.py` | 兼容附注树 DTO |
-| `audit_core/extraction/layout.py` | 生产仍使用的区域命名能力 |
-| `audit_core/extraction/structure.py` | `layout.py` 依赖的结构辅助能力 |
-
-说明：兼容代码只服务旧任务读取和旧接口响应，不进入新任务生产链。旧分析器、旧流水线和旧附注事实生产器已删除，不再保留双实现。
-
-## 9. 主要 API 与消费边界
-
-### 9.1 稳定新接口
+### 9.1 API
 
 | 方法/路径 | 用途 |
 | --- | --- |
 | `GET /api/tasks` | 任务摘要列表 |
-| `GET /api/tasks/{id}/view` | 审核任务稳定 ViewModel |
-| `GET /api/tasks/{id}/view/results` | 稳定筛选/编号结果列表 |
+| `GET /api/tasks/{id}/view` | 审核任务 ViewModel |
+| `GET /api/tasks/{id}/view/results` | 筛选/编号结果列表 |
 | `GET /api/tasks/{id}/view/coverage` | 覆盖状态 |
 | `GET /api/tasks/{id}/view/reviews` | 独立复核决定 |
 | `GET /api/tasks/{id}/view/results/{key}` | 结果详情 |
 | `GET /api/tasks/{id}/view/extractions` | 高级提取视图 |
-| `POST /api/tasks` | 上传并创建任务，默认 `reconciliation` |
-| `POST /api/tasks/{id}/results/{key}/review` | 保存复核决定 |
+| `GET /api/tasks/{id}/view/extractions/{key}` | 提取详情 |
+| `POST /api/tasks` | 上传并创建任务 |
+| `POST /api/tasks/{id}/view/results/{key}/review` | 保存复核决定 |
 | `POST /api/tasks/{id}/extractions/{record}/confirm` | 保存提取确认 |
+| `GET /api/tasks/{id}/diagnostics` | 诊断日志 |
 | `GET /api/tasks/{id}/export` | XLSX/JSON 导出 |
+| `GET /api/rules` | 范表规则 |
+| `GET /api/health` | 版本与健康状态 |
+| `GET /api/terminology` | 术语库元数据 |
 
-### 9.2 兼容接口
+### 9.2 消费规则
 
-| 方法/路径 | 状态 |
-| --- | --- |
-| `GET /api/tasks/{id}` | 由当前 envelope 请求时投影为旧字段，不回写任务 |
-| `GET /api/tasks/{id}/extractions` | 旧提取记录入口，仍供部分页面兼容使用 |
-| `GET /api/tasks/{id}/note-tree` | 旧附注树导出；依赖旧字段存在性 |
-| `GET /api/tasks/{id}/comparison` | 新旧任务对照，依赖 legacy projection |
-
-### 9.3 消费规则
-
-1. 新前端优先使用 `/view` 系列，不读取完整旧任务 JSON。
-2. GUI/API/Excel 的最终消费对象是 ViewModel。
-3. 事实、候选决策和核对结果以 canonical `result_envelope` 与独立 review 字段为准；通用表格几何、提取记录和诊断可作为受限证据字段保留，但不写入旧 `catalog`、`results`、`reconciliation_result`。
-4. 旧 `/api/tasks/{id}` 的兼容字段只在请求时生成，不能反向成为业务输入。
+1. 前端只使用 `/view` 系列读取结果。
+2. GUI、API 和 Excel 的最终消费对象是 ViewModel。
+3. 事实、候选决策和核对结果只存在于 `result_envelope`。
+4. 复核决定独立保存在 `review_decisions`。
+5. 缺少 `result_envelope` 的任务直接报错，不进行结果字段回退。
 
 ## 10. 验证与维护
 
-### 10.1 当前验证命令
+### 10.1 验证命令
 
 ```powershell
 python -m unittest discover -s tests -q
-python -m compileall -q app.py audit_core application migration presentation tests
+python -m compileall -q app.py audit_core application presentation tests
 for file in web/*.js web/renderers/*.js; do node --input-type=module --check < "$file"; done
 git diff --check
 ```
 
-最近一次审阅运行（2026-11-30，清理后）：`118` 项测试全部通过（`9.698s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
-
-按模块快速验证：
-
-```powershell
-python -m unittest tests.test_phase2b_architecture -v
-python -m unittest tests.test_phase1_organizer -v
-python -m unittest tests.test_phase3_notes -v
-python -m unittest tests.test_generic_extraction -v
-```
+最近一次审阅运行（2026-11-30）：`110` 项测试全部通过（`8.866s`）；`compileall`、前端 ES module 语法检查和 `git diff --check` 均通过。
 
 ### 10.2 文档维护规则
 
-1. **本文件描述当前代码，不承担阶段历史记录。** 已完成阶段的细节以 Git 历史为准，不再维护重复的方案文档。
+1. 本文件描述当前代码，不承担阶段历史记录。
 2. 新增/移动模块时同步更新第 8 节文件分区和第 6 节依赖方向。
-3. 新增跨层依赖、中心编排文件或兼容入口时，必须同步加入第 7 节重构状态。
-4. 只有通过边界测试和回归测试后，才可把模块从“兼容/遗留”移动到“生产”。
+3. 新增跨层依赖或中心编排文件时必须同步更新第 7 节重构状态。
+4. 查询、复核、导出和诊断新增逻辑必须只消费 `result_envelope`。
 
 ## 11. 一句话结论
 
-当前项目已经完成从“单文件式程序”到“契约驱动模块化流水线”的主要转变，旧分析链和历史方案文档已清理，功能分区总体清晰；但 `app.py` 与 `application/processing_service.py` 仍是横跨全链的两个枢纽。下一阶段应优先做**组合根收口、处理服务拆分、展示依赖反向修正和兼容适配器接口化**，而不是继续增加新的抽象层。
+当前项目已经完成 canonical 结果单一路径改造，功能分区总体清晰；但 `app.py` 与 `application/processing_service.py` 仍是横跨全链的两个枢纽。下一阶段应优先做**组合根收口、处理服务拆分、展示依赖反向修正和核对器注册化**。

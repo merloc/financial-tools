@@ -35,11 +35,11 @@ def _note_check(main: FactSelection, note: FactSelection, note_reference: str, *
     period = period_label(main_fact.period) if main_fact else "期间未知"
     label = (str(main_fact.evidence.get("raw_label") or main_fact.concept_id)
              if main_fact else main.key.concept_id)
-    legacy_id = (f"GEN-NOTE-{main.key.concept_id}-{scope}-{main.key.period}-"
+    display_id = (f"GEN-NOTE-{main.key.concept_id}-{scope}-{main.key.period}-"
                  f"{main.key.currency}-{main.key.unit}")
     if link_id:
-        legacy_id += f"-{link_id}"
-    key = _result_key(source_id, legacy_id)
+        display_id += f"-{link_id}"
+    key = _result_key(source_id, display_id)
     evidence = []
     if main_fact is not None:
         evidence.append(_fact_evidence(main_fact, role="main", statement=statement))
@@ -91,7 +91,7 @@ def _note_check(main: FactSelection, note: FactSelection, note_reference: str, *
         unit=main.key.unit,
         candidates=candidates,
         resolution_status=resolution_status,
-        legacy_id=legacy_id,
+        display_id=display_id,
         metadata={
             "note_reference": note_reference,
             "tolerance": _decimal(tolerance),
@@ -203,9 +203,9 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
             "一致" if abs(difference) <= tolerance else "不一致")
         note_reference = str(total.evidence.get("note_reference") or "")
         period = period_label(total.period)
-        legacy_id = (f"GEN-NOTE-SUM-{note_reference}-{total.scope}-{period}-"
+        display_id = (f"GEN-NOTE-SUM-{note_reference}-{total.scope}-{period}-"
                      f"{total.evidence.get('table_id', '')}-{total.evidence.get('column_index', '')}")
-        key = _result_key(source_id, legacy_id)
+        key = _result_key(source_id, display_id)
         evidence = [
             _fact_evidence(item, role="component", statement=NOTE_STATEMENT) for item in component_facts
         ] + [_fact_evidence(total, role="total", statement=NOTE_STATEMENT)]
@@ -231,7 +231,7 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
             currency=total.currency,
             unit=total.unit,
             resolution_status="CONFIRMED",
-            legacy_id=legacy_id,
+            display_id=display_id,
             metadata={
                 "note_reference": note_reference,
                 "table_id": total.evidence.get("table_id", ""),

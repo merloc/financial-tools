@@ -103,34 +103,6 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertTrue(any(head.reference == "1" and head.scope == "母公司"
                             for head in heads if head.page == 11 and head.title == "长期股权投资"))
 
-    def test_generic_note_extractor_does_not_import_legacy_analysis_modules(self):
-        forbidden = {
-            "analysis_engine", "report_adapters", "note_reconciliation",
-            "audit_core.note_resolution", "migration.legacy_note_fact_producer",
-        }
-        imported = set()
-        tree = ast.parse((ROOT / "audit_core" / "extractor" / "notes.py").read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.add(node.module)
-        self.assertFalse(forbidden & imported, forbidden & imported)
-        production = ast.parse(
-            (ROOT / "application" / "processing_service.py").read_text(encoding="utf-8")
-        )
-        production_imports = set()
-        for node in ast.walk(production):
-            if isinstance(node, ast.Import):
-                production_imports.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                production_imports.add(node.module)
-        forbidden_production = {
-            "migration.legacy_note_fact_producer", "note_reconciliation", "analysis_engine",
-            "report_adapters",
-        }
-        self.assertFalse(forbidden_production & production_imports,
-                         forbidden_production & production_imports)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """Config-driven issuer profile registry.
 
 Profiles only provide issuer aliases and fallback currency/unit defaults.
-Document extraction, navigation and reconciliation stay issuer-agnostic; legacy
-analysers are no longer resolved through this module.
+Document extraction, navigation and reconciliation stay issuer-agnostic;
+issuer-specific analysers are not resolved through this module.
 """
 from __future__ import annotations
 

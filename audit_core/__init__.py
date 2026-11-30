@@ -1,12 +1,12 @@
 """Shared components for annual-report analysis.
 
 Public names are loaded lazily so importing an isolated extractor subpackage
-does not pull reconciliation engines into the process.
+does not pull heavy extraction or organizer modules into the process.
 """
 from __future__ import annotations
 
 __all__ = ["TerminologyStore", "AmountFact", "ReferenceTarget", "CandidateDecision",
-           "Period", "ReconciliationResult"]
+           "Period"]
 
 
 def __getattr__(name):
@@ -18,9 +18,6 @@ def __getattr__(name):
             "Period": Period,
             "ReferenceTarget": ReferenceTarget,
         }[name]
-    if name == "ReconciliationResult":
-        from .reconciliation import ReconciliationResult
-        return ReconciliationResult
     if name == "TerminologyStore":
         from .semantics.terminology import TerminologyStore
         return TerminologyStore

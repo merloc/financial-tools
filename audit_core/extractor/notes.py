@@ -1,8 +1,8 @@
 """Issuer-neutral financial-note discovery and AmountFact generation.
 
 This module reconstructs note tables from the same document/page contracts used
-by the primary-statement extractor.  It does not call the legacy issuer
-analysers.  Main-statement note references are matched only through fact
+by the primary-statement extractor. It does not call an issuer-specific
+analyser. Main-statement note references are matched only through fact
 metadata: note number, concept, scope, period, currency and unit.
 """
 from __future__ import annotations
@@ -286,7 +286,7 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
             if sum(item.page == table.page for item in tables) > 1
         }),
         "scope_counts": dict(Counter(table.scope for table in tables)),
-        "boundary": "GENERIC NOTE TABLES ONLY; no legacy issuer analyzer was called",
+        "boundary": "GENERIC NOTE TABLES ONLY; no issuer-specific analyzer was called",
     }
     return tables, heads, diagnostics
 
@@ -545,7 +545,7 @@ def _first_scope_page(pages):
 def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
                        main_facts=(), meta=None, source=None, terminology=None,
                        note_rules=None, presentation_rules=None) -> tuple[list[AmountFact], dict[str, Any]]:
-    """Compatibility entry point for the production processing service."""
+    """Production entry point used by the processing service."""
     meta = meta or {}
     source = source or {}
     pages = coerce_pages(pages)

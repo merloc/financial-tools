@@ -67,7 +67,7 @@ export function renderDetail(elements, task, key, item, detail, onReview) {
     </div>`;
   }
   elements.category.textContent = `${item.category} · ${item.scopePeriod} · 编号 ${item.number}`;
-  elements.title.textContent = `${item.legacyId} · ${isReasonableness && detail.evidence?.[0]?.label ? detail.evidence[0].label : item.title}`;
+  elements.title.textContent = `${item.id} · ${isReasonableness && detail.evidence?.[0]?.label ? detail.evidence[0].label : item.title}`;
   elements.body.innerHTML = `<div class="detail-section">${resultHtml}</div>
     <div class="detail-section"><h3>原文数字定位</h3><p class="muted">${isReasonableness ? '点击原文件核对两期金额及报表口径。' : '数字命中仅用于定位，需核对科目、期间和报表口径。'}</p>${evidenceHtml(detail, sourceUrl)}</div>
     ${noteEvidence(detail, sourceUrl)}

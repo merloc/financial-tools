@@ -32,26 +32,18 @@ class ReviewService:
 
     def envelope_for_source(self, source: dict[str, Any]) -> UnifiedResultEnvelope:
         payload = source.get("result_envelope")
-        if payload:
-            return UnifiedResultEnvelope.from_dict(payload)
-
-        # Only old tasks without a canonical envelope enter the migration path.
-        from migration.legacy_result_adapter import LegacyResultAdapter
-
-        return LegacyResultAdapter().adapt(source=source)
+        if not payload:
+            raise ValueError("任务缺少 canonical result_envelope")
+        return UnifiedResultEnvelope.from_dict(payload)
 
     def _now(self) -> str:
         return self.timestamp or datetime.now().astimezone().isoformat(timespec="seconds")
 
     @staticmethod
-    def _sync_projection(source: dict[str, Any], envelope: UnifiedResultEnvelope) -> None:
-        """Persist canonical envelope and remove legacy result projections."""
+    def _sync_envelope(source: dict[str, Any], envelope: UnifiedResultEnvelope) -> None:
+        """Persist the canonical envelope and independent review decisions."""
         source["result_envelope"] = envelope.to_dict()
         source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
-        for key in ("amount_facts", "candidate_decisions", "facts"):
-            source.pop(key, None)
-        for key in ("catalog", "results", "reconciliation_result"):
-            source.pop(key, None)
 
     def apply(self, source: dict[str, Any], review: ReviewDecision, *,
               mark_evidence: bool = False) -> CheckResult:
@@ -64,7 +56,7 @@ class ReviewService:
             review.before.setdefault("evidence_signature", _signature(check))
             review.before.setdefault("conclusion", check.conclusion)
         envelope.with_review(review)
-        self._sync_projection(source, envelope)
+        self._sync_envelope(source, envelope)
         return check
 
     def apply_many(self, source: dict[str, Any], reviews: Iterable[ReviewDecision | dict[str, Any]]) -> UnifiedResultEnvelope:
@@ -81,7 +73,7 @@ class ReviewService:
             review.before.setdefault("evidence_signature", _signature(check))
             review.before.setdefault("conclusion", check.conclusion)
             envelope.with_review(review)
-        self._sync_projection(source, envelope)
+        self._sync_envelope(source, envelope)
         return envelope
 
     def save(self, source: dict[str, Any], *, key: str, decision: str,
@@ -125,29 +117,9 @@ class ReviewService:
             before=review_before,
             after=review_after,
         )
-        # Reuse the existing immutable result while only attaching review state.
         envelope.with_review(current)
-        self._sync_projection(source, envelope)
+        self._sync_envelope(source, envelope)
         return check, current
 
-    def legacy_reviews(self, source: dict[str, Any]) -> list[ReviewDecision]:
-        """Read reviews from canonical storage, then from the migration projection."""
-        reviews: list[ReviewDecision] = []
-        payload = source.get("result_envelope")
-        if payload:
-            try:
-                envelope = UnifiedResultEnvelope.from_dict(payload)
-                reviews = list(envelope.reviews)
-            except (TypeError, ValueError, KeyError):
-                reviews = []
-        if source.get("review_decisions"):
-            reviews = [ReviewDecision.from_dict(item) for item in source.get("review_decisions") or []
-                       if isinstance(item, dict)]
-        if not reviews:
-            for item in source.get("results") or []:
-                raw = item.get("review") if isinstance(item, dict) else None
-                if isinstance(raw, dict) and raw:
-                    legacy_id = str(item.get("id") or "")
-                    key = str(item.get("key") or (f"{source.get('id')}:{legacy_id}" if source.get("id") else legacy_id))
-                    reviews.append(ReviewDecision.from_dict({**raw, "result_key": key}))
-        return reviews
+
+__all__ = ["ReviewService"]

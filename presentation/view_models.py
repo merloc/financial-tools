@@ -1,7 +1,7 @@
 """Stable ViewModels consumed by GUI, API serializers and Excel export.
 
-The ViewModel layer has no knowledge of legacy `results` dictionaries and does
-not execute extraction, reconciliation or reasonableness rules.
+The ViewModel layer consumes canonical result envelopes and does not execute
+extraction, reconciliation or reasonableness rules.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class ResultItemView:
     kind: str
     section: str
     number: int
-    legacyId: str
+    id: str
     source: dict[str, Any]
     category: str
     scopePeriod: str
@@ -85,7 +85,7 @@ class ResultItemView:
             kind=check.kind,
             section=check.section,
             number=number,
-            legacyId=check.legacy_id,
+            id=check.display_id,
             source=_source_view({"id": check.source_id, "name": check.source_name}),
             category=check.category,
             scopePeriod=check.scope,
@@ -111,7 +111,7 @@ class ResultItemView:
             "kind": self.kind,
             "section": self.section,
             "number": self.number,
-            "legacyId": self.legacyId,
+            "id": self.id,
             "source": dict(self.source),
             "category": self.category,
             "scopePeriod": self.scopePeriod,
@@ -234,7 +234,7 @@ class CoverageView:
             checkedCount=int(coverage.get("checked_count") or 0),
             pendingCount=int(coverage.get("pending_count") or 0),
             uncovered=list(coverage.get("uncovered") or []),
-            reason=str(coverage.get("reason") or ""),
+            reason=str(coverage.get("reason") or envelope.source.get("error") or ""),
             references=list(coverage.get("references") or []),
         )
 

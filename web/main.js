@@ -22,8 +22,7 @@ const elements = {
   detailTitle: $('detailTitle'), detailBody: $('detailBody'),
   exportFull: $('exportFull'), exportFiltered: $('exportFiltered'),
   exportBatch: $('exportBatch'), exportPendingJson: $('exportPendingJson'),
-  noteTreeDownload: $('noteTreeDownload'), diagnosticDownload: $('diagnosticDownload'),
-  taskComparison: $('taskComparison'), parentTaskLink: null,
+  diagnosticDownload: $('diagnosticDownload'), parentTaskLink: null,
 };
 const baseStatusOptions = elements.status.innerHTML;
 const detailElements = {
@@ -50,10 +49,7 @@ function exportUrl(mode, format = 'xlsx') {
 
 function renderMetadata() {
   const task = state.task;
-  elements.noteTreeDownload.href = `/api/tasks/${task.taskId}/note-tree`;
   elements.diagnosticDownload.href = `/api/tasks/${task.taskId}/diagnostics`;
-  elements.taskComparison.hidden = !task.parentTaskId;
-  if (task.parentTaskId) elements.taskComparison.href = `/api/tasks/${task.taskId}/comparison`;
   const history = task.historical ? ' · 历史结果，建议重新核对' : '';
   elements.taskVersion.innerHTML = `结果生成版本 ${esc(task.generatedVersion || '未知')} · 当前版本 ${esc(task.currentVersion || '未知')} · 生成时间 ${esc(task.created || '未知')}${history} ${task.parentTaskId ? '<button type="button" id="parentTaskLink" class="secondary">查看来源任务</button>' : ''}`;
   elements.taskConfig.textContent = `术语库 ${task.vocabularyVersion || '未知'} · schema ${task.terminologySchemaVersion || task.terminologyVersion || '未知'} · ${task.terminologyPath || '路径未知'} · SHA-256 ${task.terminologyDigest || '未知'}`;
@@ -276,7 +272,7 @@ function setupRerunControls() {
   reextractButton.type = 'button';
   reextractButton.className = 'secondary';
   reextractButton.textContent = '重新提取';
-  reextractButton.title = '生成新的提取任务，保留旧任务以供比较';
+  reextractButton.title = '生成新的提取任务，保留来源任务以供追溯';
   reextractButton.hidden = true;
   rerunButton.before(reextractButton);
   reextractButton.onclick = async () => {

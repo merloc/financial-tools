@@ -59,25 +59,6 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def compact_task_storage(task: dict[str, Any]) -> None:
-    """Upgrade legacy tasks that stored a second full generic-extraction copy."""
-    for source in task.get("files") or []:
-        manifest = source.get("generic_extraction")
-        if not isinstance(manifest, dict) or "tables" not in manifest:
-            continue
-        source["generic_extraction"] = {
-            "pipeline_version": manifest.get("pipeline_version"),
-            "diagnostics": manifest.get("diagnostics", {}),
-            "counts": {
-                "tables": len(manifest.get("tables") or []),
-                "sections": len(manifest.get("sections") or []),
-                "amount_cells": len(manifest.get("amount_cells") or []),
-                "facts": len(manifest.get("facts") or []),
-                "pending_items": len(manifest.get("pending_items") or []),
-            },
-        }
-
-
 class TaskService:
     """Persistence boundary for task JSON plus compact read models."""
 
@@ -103,7 +84,6 @@ class TaskService:
     def save(self, task: dict[str, Any]) -> dict[str, Any]:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         task_id = str(task["id"])
-        compact_task_storage(task)
         path = self.tasks_dir / (task_id + ".json")
         with self.lock:
             _atomic_json(path, task)
@@ -126,7 +106,7 @@ class TaskService:
             return read_json(path)
 
     def get_view(self, task_id: str) -> dict[str, Any]:
-        """Load the compact /view snapshot, rebuilding stale or legacy caches once."""
+        """Load the compact /view snapshot, rebuilding stale caches once."""
         if not TASK_ID_PATTERN.fullmatch(task_id):
             raise ValueError("无效任务编号")
         task_path = self.tasks_dir / (task_id + ".json")
@@ -157,7 +137,6 @@ class TaskService:
                         summary = read_json(summary_path)
                     else:
                         task = read_json(task_path)
-                        compact_task_storage(task)
                         summary = task_summary(task)
                         _atomic_json(task_path, task)
                         _atomic_json(summary_path, summary)
@@ -252,10 +231,10 @@ class TaskService:
 
     def create_rerun(self, original: dict[str, Any], *, stage: str, pipeline_version: str = "") -> dict[str, Any]:
         """Create a clean rerun while preserving only independent review decisions."""
-        from application.review_service import ReviewService
-
         files = []
         for source in original.get("files", []):
+            envelope = source.get("result_envelope") or {}
+            reviews = source.get("review_decisions") or envelope.get("reviews") or []
             files.append({
                 "id": source["id"],
                 "name": source["name"],
@@ -263,9 +242,7 @@ class TaskService:
                 "status": "queued",
                 "sha256": source.get("sha256")
                 or source.get("diagnostics", {}).get("input", {}).get("sha256"),
-                "review_decisions": [
-                    review.to_dict() for review in ReviewService().legacy_reviews(source)
-                ],
+                "review_decisions": list(reviews),
             })
         terminology = self._load_terminology()
         return self.create(
@@ -287,7 +264,6 @@ class TaskService:
 
 __all__ = [
     "TaskService",
-    "compact_task_storage",
     "now",
     "read_json",
     "task_metadata",

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import app
 from application.diagnostic_service import diagnostic_log
+from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
 
@@ -34,7 +35,7 @@ class TerminologyTests(unittest.TestCase):
             self.assertIsNone(second.warning)
             self.assertEqual(str(overlay_path), second.overlay_path)
 
-    def test_legacy_full_snapshot_is_ignored_without_automatic_merge(self):
+    def test_full_snapshot_format_is_ignored_without_automatic_merge(self):
         with tempfile.TemporaryDirectory() as folder:
             overlay_path = Path(folder) / "config" / "terminology.json"
             old = json.loads(DEFAULT.read_text(encoding="utf-8"))
@@ -105,7 +106,13 @@ class TerminologyTests(unittest.TestCase):
             "terminology_version": 1,
             "terminology_digest": "abc123",
             "warnings": ["configuration warning"],
-            "files": [{"id": "file-id", "name": "sample.pdf", "status": "failed", "error": "unreadable", "results": [], "catalog": []}],
+            "files": [{
+                "id": "file-id", "name": "sample.pdf", "status": "failed", "error": "unreadable",
+                "result_envelope": UnifiedResultEnvelope(
+                    source={"id": "file-id", "name": "sample.pdf", "status": "failed", "error": "unreadable"},
+                    metadata={"producer": "data_organizer"},
+                ).to_dict(),
+            }],
         }
         workbook = load_workbook(BytesIO(app.EXPORT_SERVICE.export_xlsx(task, "full", {})), read_only=True, data_only=True)
         intro = list(workbook["使用说明"].values)
@@ -128,8 +135,18 @@ class TerminologyTests(unittest.TestCase):
                 "company": "友邦保险",
                 "year": "2025",
                 "diagnostics": {"input": {"sha256": "filehash", "page_count": 1, "page_extraction": [{"page": 1, "method": "pdf-text", "text_characters": 120}]}},
-                "catalog": [{"name": "资产负债表", "years": ["2025"], "scopes": ["合并"]}],
-                "results": [{"id": "BS01-合并2025", "engine": "自动筛查", "category": "资产负债表", "scope": "合并 2025", "status": "一致", "confidence": 0.9, "evidence_count": 3, "evidence": [{"page": 1, "text": "客户年报敏感原文"}]}],
+                "result_envelope": UnifiedResultEnvelope(
+                    source={"id": "source", "name": "annual.pdf", "status": "done"},
+                    catalog=[{"name": "资产负债表", "years": ["2025"], "scopes": ["合并"]}],
+                    checks=[CheckResult(
+                        key="source:BS01-合并2025", kind="numeric_reconciliation",
+                        source_id="source", source_name="annual.pdf",
+                        category="资产负债表", scope="合并 2025", period="2025",
+                        title="BS01", conclusion="一致", confidence=0.9,
+                        evidence=[{"page": 1, "text": "客户年报敏感原文"}],
+                        display_id="BS01-合并2025",
+                    )],
+                ).to_dict(),
             }],
         }
         log = diagnostic_log(task, current_version=app.APP_VERSION, generated_at="test")
@@ -144,7 +161,17 @@ class TerminologyTests(unittest.TestCase):
                 "id": task_id,
                 "created": "2026-11-22T10:00:00+08:00",
                 "status": "complete",
-                "files": [{"name": "annual.pdf", "status": "done", "results": [{"id": "BS01-合并2025", "evidence": []}]}],
+                "files": [{
+                    "name": "annual.pdf", "status": "done",
+                    "result_envelope": UnifiedResultEnvelope(
+                        source={"id": "source", "name": "annual.pdf", "status": "done"},
+                        checks=[CheckResult(
+                            key="source:BS01-合并2025", kind="numeric_reconciliation",
+                            source_id="source", source_name="annual.pdf", title="BS01",
+                            conclusion="一致", display_id="BS01-合并2025",
+                        )],
+                    ).to_dict(),
+                }],
             })
             server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
             worker = threading.Thread(target=server.serve_forever, daemon=True)

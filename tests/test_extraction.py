@@ -11,6 +11,7 @@ from docx import Document
 
 import app
 from audit_core import TerminologyStore
+from audit_core.contracts.results import UnifiedResultEnvelope
 from audit_core.extraction.amounts import parse_amount
 from audit_core.extraction.document import (
     extract_docx, extract_document, tesseract_runtime, _ocr_language, _ocr_page,
@@ -150,10 +151,16 @@ class ExtractionTests(unittest.TestCase):
     def test_pending_export_is_json_and_excludes_reviewed_records(self):
         task = {
             "id": "task-1",
-            "files": [{"pending_items": [
-                {"id": "pending", "source_id": "source-1", "status": "review_required"},
-                {"id": "confirmed", "source_id": "source-1", "status": "confirmed"},
-            ]}],
+            "files": [{
+                "id": "source-1", "name": "sample.pdf", "status": "done",
+                "result_envelope": UnifiedResultEnvelope(
+                    source={"id": "source-1", "name": "sample.pdf", "status": "done"},
+                ).to_dict(),
+                "pending_items": [
+                    {"id": "pending", "source_id": "source-1", "status": "review_required"},
+                    {"id": "confirmed", "source_id": "source-1", "status": "confirmed"},
+                ],
+            }],
         }
         payload = export_task_extraction(task, "pending-json")
         exported = json.loads(payload.decode("utf-8"))

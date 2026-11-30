@@ -267,7 +267,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                     raw_label="业务及管理费", note_reference="38", fact_id="note-expense",
                     table_id="NOTE", source_type="CITED_NOTE", measure_role="note_total")
         note.evidence["note_links"] = [{
-            "result_id": "legacy-link-38",
+            "result_id": "note-link-38",
             "main_fact_id": main.id,
             "source_multiplier": "-1",
             "presentation_rule": "expense_occurrence_to_profit_effect",
@@ -325,7 +325,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertGreaterEqual(len(envelope.checks), 3)
         self.assertTrue(all(check.evidence for check in envelope.checks))
         self.assertEqual(len(facts), envelope.coverage["fact_count"])
-        self.assertEqual("FACT_ONLY; no PDF, OCR or legacy extraction record was read",
+        self.assertEqual("FACT_ONLY; no PDF, OCR or extraction record was read",
                          envelope.diagnostics["organizer"]["boundary"])
         self.assertGreater(envelope.diagnostics["organizer"]["relation_gap_count"], 0)
 
@@ -362,17 +362,9 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                  patch.object(app, "extract", extract_mock), \
                  patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
                  patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
-                 patch.object(app, "runtime_diagnostics", return_value={}), \
-                 patch("application.review_service.ReviewService.legacy_reviews",
-                       side_effect=AssertionError("new task touched legacy review reader")):
+                 patch.object(app, "runtime_diagnostics", return_value={}):
                 app.save_task(task)
                 app._processing_service(Phase1Terminology()).process(task_id)
-
-            for legacy_name in (
-                "analyze", "analyze_adapted", "analyze_notes", "engine_for_company",
-                "attach_reconciliation_result", "ExtractionPipeline",
-            ):
-                self.assertFalse(hasattr(app, legacy_name))
 
             persisted = json.loads((tasks_dir / f"{task_id}.json").read_text(encoding="utf-8"))
             source = persisted["files"][0]
@@ -393,12 +385,6 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                 self.assertGreaterEqual(timings[key], 0)
             self.assertEqual([], source["extractions"])
             self.assertGreater(len(source["result_envelope"]["checks"]), 0)
-            self.assertNotIn("catalog", source)
-            self.assertNotIn("results", source)
-            self.assertNotIn("reconciliation_result", source)
-            self.assertNotIn("amount_facts", source)
-            self.assertNotIn("facts", source)
-            self.assertNotIn("candidate_decisions", source)
             view = QueryService(current_version=app.APP_VERSION).task_view(persisted)
             self.assertEqual(len(source["result_envelope"]["checks"]), len(view.results))
             self.assertEqual("done", view.sources[0].status)

@@ -125,7 +125,7 @@ class DataOrganizer:
             "note_link_gap_count": len(note_gaps) if stage != "extraction" else 0,
             "note_link_gaps": note_gaps[:20] if stage != "extraction" else [],
             "rules": self.rules_meta,
-            "boundary": "FACT_ONLY; no PDF, OCR or legacy extraction record was read",
+            "boundary": "FACT_ONLY; no PDF, OCR or extraction record was read",
         }
         final_diagnostics = dict(diagnostics if diagnostics is not None else collection.diagnostics)
         final_diagnostics["organizer"] = organizer_diagnostics

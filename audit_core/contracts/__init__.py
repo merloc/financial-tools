@@ -24,7 +24,6 @@ from .results import (
     ResultProducer,
     ReviewDecision,
     UnifiedResultEnvelope,
-    infer_kind,
     section_for_kind,
 )
 
@@ -34,5 +33,5 @@ __all__ = [
     "NUMERIC_RECONCILIATION", "PendingAmount", "ProcessingContext",
     "REASONABLENESS", "RESULT_SCHEMA_VERSION", "ResultProducer", "ReviewDecision",
     "StatementSection", "TableGrid", "TableGridCell", "TableGridColumn",
-    "TableGridRow", "UnifiedResultEnvelope", "infer_kind", "section_for_kind",
+    "TableGridRow", "UnifiedResultEnvelope", "section_for_kind",
 ]

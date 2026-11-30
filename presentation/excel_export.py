@@ -1,7 +1,7 @@
 """Excel export assembled from the stable task ViewModel.
 
 Result sheets consume ``DetailView`` objects.  Non-result evidence sheets receive
-the task's extraction/diagnostic context but never read legacy ``results``.
+the task's extraction/diagnostic context but never read raw task fields as business input.
 """
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ from presentation.view_models import DetailView, TaskView
 SECTION_NAMES = {"reconciliation": "数字核对", "reasonableness": "合理性分析"}
 
 
-def _legacy_rule_rows(detail: DetailView) -> dict[str, Any]:
+def _result_rule_row(detail: DetailView) -> dict[str, Any]:
     """Stable workbook columns projected from a canonical DetailView."""
     item = detail.item
     metadata = dict(detail.metadata)
     row = dict(metadata)
     row.update({
-        "id": item.legacyId,
+        "id": item.id,
         "key": item.key,
         "kind": item.kind,
         "section": item.section,
@@ -66,7 +66,7 @@ def export_workbook(task: dict[str, Any], view: TaskView, details: list[DetailVi
     defaults = defaults or {}
     now = now or (lambda: datetime.now().astimezone().isoformat(timespec="seconds"))
     by_key = {detail.item.key: detail for detail in details}
-    rows = [_legacy_rule_rows(by_key[key]) for key in by_key
+    rows = [_result_rule_row(by_key[key]) for key in by_key
             if selected_keys is None or key in selected_keys]
     selected_section = query.get("section", [""])[0] if mode == "filtered" else ""
     numbers = [row for row in rows

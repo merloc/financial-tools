@@ -21,7 +21,7 @@ class StartupTests(unittest.TestCase):
         script = (app.ROOT / "打包客户源码.ps1").read_text(encoding="utf-8-sig")
         for required in (
             '"overview.md"', '"report_profiles.py"',
-            '"application" = "*.py"', '"migration" = "*.py"',
+            '"application" = "*.py"',
             '"presentation" = "*.py"', '"web" = "*.html"',
         ):
             self.assertIn(required, script)

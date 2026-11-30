@@ -1,4 +1,4 @@
-"""Privacy-preserving diagnostic log assembled from ViewModels."""
+"""Privacy-preserving diagnostic log assembled from canonical result envelopes."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
     for source in task.get("files", []):
         diagnostic = source.get("diagnostics") or {}
         envelope = service.envelope_for_source(source)
-        results = envelope.compatibility_results()
+        checks = envelope.checks
         files.append({
             "file_name": source.get("name"),
             "processing_status": source.get("status"),
@@ -26,16 +26,10 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
             "timings": diagnostic.get("timings", {}),
             "recognized_statements": diagnostic.get("recognized_statements", []),
             "analysis_warning": source.get("analysis_warning"),
-            "result_count": len(results),
-            "results_by_engine": dict(
-                Counter(result.get("engine", "unspecified") for result in results)
-            ),
-            "results_by_category": dict(
-                Counter(result.get("category", "unspecified") for result in results)
-            ),
-            "results_by_status": dict(
-                Counter(result.get("status", "unspecified") for result in results)
-            ),
+            "result_count": len(checks),
+            "checks_by_kind": dict(Counter(check.kind or "unspecified" for check in checks)),
+            "checks_by_category": dict(Counter(check.category or "unspecified" for check in checks)),
+            "checks_by_status": dict(Counter(check.effective_conclusion or "unspecified" for check in checks)),
             "extraction_stats": source.get("stats", {}),
             "navigation": diagnostic.get("navigation") or source.get("navigation", {}),
             "quality_report": diagnostic.get("quality_report") or source.get("quality_report", {}),
@@ -43,20 +37,19 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
             "pipeline_version": source.get("pipeline_version"),
             "generated_checks": [
                 {
-                    "id": result.get("id"),
-                    "engine": result.get("engine"),
-                    "category": result.get("category"),
-                    "scope_period": result.get("scope"),
-                    "status": result.get("status"),
-                    "confidence": result.get("confidence"),
-                    "evidence_count": result.get("evidence_count"),
+                    "id": check.display_id,
+                    "key": check.key,
+                    "kind": check.kind,
+                    "category": check.category,
+                    "scope_period": check.scope,
+                    "status": check.effective_conclusion,
+                    "confidence": check.confidence,
+                    "evidence_count": len(check.evidence),
                     "evidence_pages": sorted({
-                        hit.get("page")
-                        for hit in result.get("evidence", [])
-                        if hit.get("page") is not None
+                        hit.get("page") for hit in check.evidence if hit.get("page") is not None
                     }),
                 }
-                for result in results
+                for check in checks
             ],
         })
     details = {

@@ -32,9 +32,9 @@ def _movement_check(current: AmountFact, prior: AmountFact, *,
     label = str(current.evidence.get("raw_label") or current.concept_id)
     current_period = period_label(current.period)
     prior_period = period_label(prior.period)
-    legacy_id = (f"GEN-MOVE-{current.concept_id}-{current.scope}-"
+    display_id = (f"GEN-MOVE-{current.concept_id}-{current.scope}-"
                  f"{current_period}-{current.currency}-{current.unit}")
-    key = _result_key(source_id, legacy_id)
+    key = _result_key(source_id, display_id)
     confidence = min(current.confidence, prior.confidence)
     return CheckResult(
         key=key,
@@ -61,7 +61,7 @@ def _movement_check(current: AmountFact, prior: AmountFact, *,
         currency=current.currency,
         unit=current.unit,
         resolution_status="CONFIRMED",
-        legacy_id=legacy_id,
+        display_id=display_id,
         metadata={
             "threshold": _decimal(threshold),
             "current_fact_id": current.id,

@@ -1,4 +1,3 @@
-import inspect
 import io
 import json
 import tempfile
@@ -6,6 +5,7 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -13,88 +13,69 @@ from openpyxl import load_workbook
 
 import app
 from application.query_service import QueryService
-from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR
 from application.review_service import ReviewService
-from audit_core.contracts.results import (
-    CheckResult,
-    ReviewDecision,
-    UnifiedResultEnvelope,
-    infer_kind,
-)
+from application.view_snapshot import TASK_INDEX_DIR, VIEW_CACHE_DIR
+from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 from local_server import LocalHTTPServer
-from migration import legacy_result_adapter
 
 
 def sample_task(task_id="a" * 32):
-    results = [
-        {
-            "id": "BS01-合并2024", "engine": "自动筛查", "category": "资产负债表",
-            "scope": "合并 2024", "description": "资产=负债+权益", "formula": "负债 + 权益",
-            "calculated": "100", "disclosed": "100", "arithmetic_difference": "0",
-            "status": "一致", "severity": "—", "confidence": 0.95,
-            "source_id": "source", "source_name": "sample.pdf", "currency": "人民币", "unit": "百万元",
-            "evidence": [{"page": 8, "text": "资产 100", "value": "100", "method": "pdf-text", "confidence": 0.95}],
-            "evidence_count": 1, "review": None, "candidates": [], "resolution_status": "",
-        },
-        {
-            "id": "MOVE-1", "engine": "同比变动筛查", "category": "利润表",
-            "scope": "合并 2024", "description": "营业收入同比", "formula": "(本期-上期)/上期",
-            "calculated": "0.20", "disclosed": "120", "arithmetic_difference": "24",
-            "status": "待人工复核", "severity": "—", "confidence": 0.8,
-            "source_id": "source", "source_name": "sample.pdf", "currency": "人民币", "unit": "百万元",
-            "evidence": [{"page": 9, "text": "营业收入 120", "value": "120"}, {"page": 9, "text": "上期 100", "value": "100"}],
-            "evidence_count": 2, "review": None, "candidates": [], "resolution_status": "",
-        },
-        {
-            "id": "NOTE-1", "engine": "附注主表核对", "category": "附注主表核对",
-            "scope": "合并 2024", "description": "主表货币资金 ↔ 附注", "formula": "主表 - 附注",
-            "calculated": "50", "disclosed": "50", "arithmetic_difference": "0",
-            "status": "一致", "severity": "—", "confidence": 0.9,
-            "source_id": "source", "source_name": "sample.pdf", "currency": "人民币", "unit": "百万元",
-            "evidence": [{"page": 20, "text": "货币资金 50", "value": "50"}], "evidence_count": 1,
-            "review": None, "candidates": [], "resolution_status": "CONFIRMED",
-            "reconciliation_status": "MATCH", "reason_code": "", "template_note": "主表与附注一致",
-            "suggested_action": "", "candidate_decisions": [],
-        },
+    checks = [
+        CheckResult(
+            key="source:BS01-合并2024", kind="numeric_reconciliation",
+            source_id="source", source_name="sample.pdf", category="资产负债表",
+            scope="合并 2024", period="2024", title="资产=负债+权益",
+            description="资产=负债+权益", formula="负债 + 权益",
+            calculated="100", disclosed="100", difference="0", conclusion="一致",
+            severity="—", confidence=0.95,
+            evidence=[{"page": 8, "text": "资产 100", "value": "100", "method": "pdf-text", "confidence": 0.95}],
+            display_id="BS01-合并2024",
+        ),
+        CheckResult(
+            key="source:MOVE-1", kind="reasonableness",
+            source_id="source", source_name="sample.pdf", category="利润表",
+            scope="合并 2024", period="2024", title="营业收入同比",
+            description="营业收入同比", formula="(本期-上期)/上期",
+            calculated="0.20", disclosed="120", difference="24", conclusion="待人工复核",
+            severity="—", confidence=0.8, section="reasonableness",
+            evidence=[{"page": 9, "text": "营业收入 120", "value": "120"},
+                      {"page": 9, "text": "上期 100", "value": "100"}],
+            display_id="MOVE-1",
+        ),
+        CheckResult(
+            key="source:NOTE-1", kind="note_reconciliation",
+            source_id="source", source_name="sample.pdf", category="附注主表核对",
+            scope="合并 2024", period="2024", title="主表货币资金 ↔ 附注",
+            description="主表货币资金 ↔ 附注", formula="主表 - 附注",
+            calculated="50", disclosed="50", difference="0", conclusion="一致",
+            severity="—", confidence=0.9,
+            evidence=[{"page": 20, "text": "货币资金 50", "value": "50"}],
+            resolution_status="CONFIRMED", display_id="NOTE-1",
+        ),
     ]
+    envelope = UnifiedResultEnvelope(
+        source={"id": "source", "name": "sample.pdf", "status": "done", "sha256": "hash"},
+        catalog=[{"name": "资产负债表", "pages": [8], "years": ["2024"], "scopes": ["合并"],
+                  "currency": "人民币", "unit": "百万元", "auto": True}],
+        checks=checks,
+        coverage={"status": "done", "catalog_count": 1, "check_count": 3},
+        metadata={"producer": "data_organizer"},
+    )
     return {
-        "id": task_id, "created": "2026-11-28T10:00:00+08:00", "updated": "2026-11-28T10:05:00+08:00",
-        "status": "complete", "stage": "reconciliation", "generated_version": app.APP_VERSION,
+        "id": task_id, "created": "2026-11-28T10:00:00+08:00",
+        "updated": "2026-11-28T10:05:00+08:00", "status": "complete",
+        "stage": "reconciliation", "generated_version": app.APP_VERSION,
         "warnings": [], "note_rules": {"sha256": "rules"},
         "files": [{
             "id": "source", "name": "sample.pdf", "company": "测试发行人", "year": "2024",
             "status": "done", "pages": 30, "sha256": "hash",
-            "catalog": [{"name": "资产负债表", "pages": [8], "years": ["2024"], "scopes": ["合并"],
-                         "currency": "人民币", "unit": "百万元", "auto": True}],
-            "results": results,
+            "result_envelope": envelope.to_dict(), "review_decisions": [],
             "diagnostics": {"input": {"sha256": "hash"}},
         }],
     }
 
 
-class Phase2AContractTests(unittest.TestCase):
-    def test_envelope_roundtrip_preserves_checks_facts_and_reviews(self):
-        source = sample_task()["files"][0]
-        envelope = legacy_result_adapter.adapt_legacy_source(source)
-        kinds = {check.legacy_id: check.kind for check in envelope.checks}
-        self.assertEqual("numeric_reconciliation", kinds["BS01-合并2024"])
-        self.assertEqual("reasonableness", kinds["MOVE-1"])
-        self.assertEqual("note_reconciliation", kinds["NOTE-1"])
-        restored = UnifiedResultEnvelope.from_dict(envelope.to_dict())
-        self.assertEqual([check.key for check in envelope.checks], [check.key for check in restored.checks])
-        self.assertIsInstance(CheckResult.from_dict(restored.checks[0].to_dict()), CheckResult)
-        self.assertIsInstance(ReviewDecision.from_dict(ReviewDecision("x", "一致").to_dict()), ReviewDecision)
-        self.assertEqual(len(envelope.catalog), 1)
-        self.assertEqual([], envelope.facts)
-
-    def test_adapter_is_issuer_neutral(self):
-        source_code = inspect.getsource(legacy_result_adapter)
-        for forbidden in ("中国人寿", "新华保险", "中国人保", "友邦"):
-            self.assertNotIn(forbidden, source_code)
-        self.assertEqual("numeric_reconciliation", infer_kind({"engine": "自动筛查"}))
-
-
-class Phase2AQueryTests(unittest.TestCase):
+class ResultViewTests(unittest.TestCase):
     def test_filtering_keeps_global_numbering_and_detail_contract(self):
         task = sample_task()
         service = QueryService(current_version=app.APP_VERSION)
@@ -106,11 +87,11 @@ class Phase2AQueryTests(unittest.TestCase):
         self.assertEqual(2, filtered.items[0].number)
         detail = service.detail(task, view.results[2].key)
         self.assertEqual("note_reconciliation", detail.item.kind)
-        self.assertIn("template_note", detail.metadata)
+        self.assertEqual("NOTE-1", detail.item.id)
         self.assertEqual(3, detail.item.number)
         self.assertEqual(1, len(service.coverage(task)))
 
-    def test_review_is_independent_state_and_stale_check_has_scope(self):
+    def test_review_is_independent_state(self):
         source = sample_task()["files"][0]
         service = ReviewService(timestamp="2026-11-28T11:00:00+08:00")
         check, review = service.save(
@@ -119,25 +100,18 @@ class Phase2AQueryTests(unittest.TestCase):
         )
         self.assertEqual("一致", check.conclusion)
         self.assertEqual("不一致", check.review.decision)
-        self.assertNotIn("results", source)
-        self.assertNotIn("catalog", source)
-        restored = UnifiedResultEnvelope.from_dict(source["result_envelope"])
-        result = restored.compatibility_results()[0]
-        self.assertEqual("不一致", result["status"])
-        self.assertEqual("一致", result["conclusion"])
+        envelope = UnifiedResultEnvelope.from_dict(source["result_envelope"])
+        self.assertEqual("一致", envelope.checks[0].conclusion)
+        self.assertEqual("不一致", envelope.checks[0].review.decision)
         self.assertEqual([review.to_dict()], source["review_decisions"])
-        self.assertEqual("legacy_result_adapter", source["result_envelope"]["metadata"]["producer"])
 
     def test_task_storage_writes_summary_and_view_sidecars(self):
         task = sample_task("d" * 32)
         source = task["files"][0]
         source["generic_extraction"] = {
             "pipeline_version": "test", "diagnostics": {"ok": True},
-            "tables": [{"id": "t"}], "sections": [{"id": "s"}],
-            "amount_cells": [{"id": "c"}], "facts": [{"id": "f"}],
-            "pending_items": [{"id": "p"}],
+            "counts": {"tables": 1, "sections": 1, "amount_cells": 1, "facts": 1, "pending_items": 1},
         }
-        source["result_envelope"] = legacy_result_adapter.adapt_legacy_source(source).to_dict()
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
             app.save_task(task)
             full = Path(directory) / (task["id"] + ".json")
@@ -176,12 +150,9 @@ class Phase2AQueryTests(unittest.TestCase):
         self.assertNotIn("renderRows =", source)
         self.assertNotIn("detail = async function", source)
         self.assertIn("/api/tasks/${id}/view", (root / "task_store.js").read_text(encoding="utf-8"))
-        self.assertIn("task?.results", (root / "selectors.js").read_text(encoding="utf-8"))
-        self.assertIn("loadExtractionView", source)
-        self.assertIn("resultItems(state.task)", source)
 
 
-class Phase2AApiTests(unittest.TestCase):
+class ResultApiTests(unittest.TestCase):
     def test_view_api_filter_detail_and_review_roundtrip(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)):
             task = sample_task("b" * 32)
@@ -194,12 +165,11 @@ class Phase2AApiTests(unittest.TestCase):
                 with urlopen(base + f"/api/tasks/{task['id']}/view") as response:
                     view = json.load(response)
                 self.assertEqual(3, len(view["results"]))
-                with urlopen(base + f"/api/tasks/{task['id']}") as response:
-                    legacy = json.load(response)
-                self.assertEqual(task["id"], legacy["id"])
-                self.assertIn("results", legacy["files"][0])
-                self.assertIn("catalog", legacy["files"][0])
                 self.assertEqual(3, view["results"][2]["number"])
+                self.assertEqual("NOTE-1", view["results"][2]["id"])
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base + f"/api/tasks/{task['id']}")
+                self.assertEqual(404, error.exception.code)
                 with urlopen(base + f"/api/tasks/{task['id']}/view/results?section=reasonableness") as response:
                     listing = json.load(response)
                 self.assertEqual(1, listing["filtered"])
@@ -209,13 +179,13 @@ class Phase2AApiTests(unittest.TestCase):
                     detail = json.load(response)
                 self.assertEqual("numeric_reconciliation", detail["kind"])
                 request = Request(
-                    base + f"/api/tasks/{task['id']}/results/{key}/review",
+                    base + f"/api/tasks/{task['id']}/view/results/{key}/review",
                     data=json.dumps({"decision": "不一致", "reviewer": "审核员", "reason": "差异需说明"}).encode(),
                     headers={"Content-Type": "application/json"}, method="POST",
                 )
                 with urlopen(request) as response:
                     saved = json.load(response)
-                self.assertEqual("不一致", saved["status"])
+                self.assertEqual("不一致", saved["decision"])
                 with urlopen(base + f"/api/tasks/{task['id']}/view") as response:
                     reviewed = json.load(response)
                 item = reviewed["results"][0]
@@ -223,16 +193,13 @@ class Phase2AApiTests(unittest.TestCase):
                 self.assertEqual("不一致", item["reviewStatus"])
                 persisted = app.get_task(task["id"])
                 self.assertEqual("不一致", persisted["files"][0]["review_decisions"][0]["decision"])
-                self.assertNotIn("results", persisted["files"][0])
-                self.assertNotIn("catalog", persisted["files"][0])
-                self.assertNotIn("reconciliation_result", persisted["files"][0])
             finally:
                 server.shutdown()
                 server.server_close()
                 worker.join(timeout=2)
 
 
-class Phase2AExcelTests(unittest.TestCase):
+class ResultExcelTests(unittest.TestCase):
     def test_workbook_uses_view_result_rows_and_keeps_sheet_contract(self):
         task = sample_task("c" * 32)
         data = app.EXPORT_SERVICE.export_xlsx(task, "full", {})
@@ -244,17 +211,14 @@ class Phase2AExcelTests(unittest.TestCase):
         ]
         self.assertEqual(expected, book.sheetnames)
         numeric = [(row[1].value, row[7].value) for row in book["数字核对"].iter_rows(min_row=2)]
-        expected_numeric = [
-            ("BS01-合并2024", "负债 + 权益"),
-            ("NOTE-1", "主表 - 附注"),
-        ]
-        self.assertEqual(expected_numeric, numeric)
+        self.assertEqual([("BS01-合并2024", "负债 + 权益"), ("NOTE-1", "主表 - 附注")], numeric)
         self.assertEqual(1, len([row for row in book["合理性分析"].iter_rows(min_row=2)]))
 
     def test_full_workbook_keeps_fourteen_sheets_when_note_evidence_is_empty(self):
         task = sample_task("d" * 32)
-        task["files"][0]["results"] = [item for item in task["files"][0]["results"]
-                                       if item["id"] != "NOTE-1"]
+        envelope = UnifiedResultEnvelope.from_dict(task["files"][0]["result_envelope"])
+        envelope.checks = [check for check in envelope.checks if check.display_id != "NOTE-1"]
+        task["files"][0]["result_envelope"] = envelope.to_dict()
         data = app.EXPORT_SERVICE.export_xlsx(task, "full", {})
         book = load_workbook(io.BytesIO(data))
         self.assertEqual(14, len(book.sheetnames))

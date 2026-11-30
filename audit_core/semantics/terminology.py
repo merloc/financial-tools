@@ -35,9 +35,9 @@ class TerminologyStore:
     def load(cls, default_path: Path, overlay_path: Path):
         """Load the bundled base and an optional explicit overlay.
 
-        No file is created, copied or modified while loading.  A legacy full
-        terminology snapshot is ignored with a warning rather than merged into
-        the current knowledge base.
+        No file is created, copied or modified while loading. A full
+        terminology snapshot format is ignored with a warning rather than
+        merged into the current knowledge base.
         """
         default_path = Path(default_path)
         overlay_path = Path(overlay_path)
@@ -80,7 +80,7 @@ class TerminologyStore:
     @classmethod
     def apply_overlay(cls, base_data, base_entries, overlay):
         if not isinstance(overlay, dict) or overlay.get("document_type") != OVERLAY_DOCUMENT_TYPE:
-            raise ValueError("术语覆盖层 document_type 必须为 terminology_overlay；旧版完整快照不会自动合并")
+            raise ValueError("术语覆盖层 document_type 必须为 terminology_overlay；完整快照格式不会自动合并")
         if type(overlay.get("schema_version")) is not int or overlay.get("schema_version") != 1:
             raise ValueError("术语覆盖层 schema_version 必须为 1")
         aliases = overlay.get("aliases", {})
@@ -144,7 +144,7 @@ class TerminologyStore:
             aliases = config.get("aliases", [])
             if not isinstance(aliases, list) or not all(isinstance(value, str) and value.strip() for value in aliases):
                 raise ValueError(f"报表类别 {name} 的 aliases 必须为非空字符串数组")
-        vocab_version = data.get("vocabulary_version", "legacy")
+        vocab_version = data.get("vocabulary_version", "unknown")
         if not isinstance(vocab_version, str) or not vocab_version.strip():
             raise ValueError("vocabulary_version 必须为非空字符串")
         entries = data.get("terms")

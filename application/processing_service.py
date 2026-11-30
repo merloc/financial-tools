@@ -1,9 +1,8 @@
 """Document-to-DataOrganizer processing orchestration.
 
 The service owns one task processing pass: document reading, generic main-table
-facts, temporary note-fact production, FactCollection construction, DataOrganizer
-execution and canonical envelope persistence.  It never writes text/HTML output
-and never calls a legacy issuer analyser.
+facts, note-fact production, FactCollection construction, DataOrganizer execution
+and canonical envelope persistence.  It never writes text/HTML output.
 """
 from __future__ import annotations
 
@@ -42,19 +41,9 @@ def persist_envelope(
     *,
     generated_version: str = "",
 ) -> None:
-    """Persist canonical result state only.
-
-    Legacy ``catalog``, ``results`` and ``reconciliation_result`` projections are
-    intentionally not written.  Old task files remain readable through the
-    migration adapter; old API consumers receive request-time projections.
-    """
+    """Persist canonical result state and independent review decisions."""
     source["result_envelope"] = envelope.to_dict()
     source["review_decisions"] = [review.to_dict() for review in envelope.reviews]
-    # Facts and candidate decisions are stored once, inside the envelope.
-    # Remove projections left by phase-2A/legacy tasks. They are not part of
-    # the 2B production storage contract and cannot become business inputs.
-    for key in ("catalog", "results", "reconciliation_result"):
-        source.pop(key, None)
     if generated_version:
         source["generated_version"] = generated_version
 
@@ -334,12 +323,6 @@ class ProcessingService:
                     for item in source.get("review_decisions") or []
                     if isinstance(item, dict)
                 ]
-            elif source.get("results") or source.get("reconciliation_result"):
-                # Partially migrated/old tasks only. New tasks have neither key
-                # and therefore never load the compatibility reader.
-                from application.review_service import ReviewService
-
-                previous_reviews = ReviewService().legacy_reviews(source)
             source_started = perf_counter()
             timings: dict[str, float] = {}
             progress_state = {"last_saved": perf_counter(), "last_percent": 3}
@@ -515,11 +498,11 @@ class ProcessingService:
                 "records": sum(len(source.get("extractions", [])) for source in task["files"]),
                 "pending": sum(len(source.get("pending_items", [])) for source in task["files"]),
                 "generic_tables": sum(len(source.get("generic_tables", [])) for source in task["files"]),
-                "generic_amount_facts": sum(
+                "amount_facts": sum(
                     len(source.get("result_envelope", {}).get("facts", []))
                     for source in task["files"]
                 ),
-                "generic_pending_items": sum(
+                "pending_items": sum(
                     (source.get("generic_extraction") or {}).get("counts", {}).get("pending_items", 0)
                     for source in task["files"]
                 ),

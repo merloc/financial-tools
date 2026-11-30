@@ -34,7 +34,7 @@ export async function loadExtractionDetail(id, key) {
 }
 
 export async function saveReview(id, key, payload) {
-  return api(`/api/tasks/${id}/results/${encodeURIComponent(key)}/review`, {
+  return api(`/api/tasks/${id}/view/results/${encodeURIComponent(key)}/review`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload),

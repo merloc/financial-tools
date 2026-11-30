@@ -98,7 +98,7 @@ class FactDecisionTests(unittest.TestCase):
         self.assertEqual("CONFIRMED", resolve_period(
             [{**base, "period": "2024"}], "2024年度", "flow", ("人民币", "百万元"))[0])
 
-    def test_legacy_comparison_converts_units_and_keeps_trace(self):
+    def test_note_comparison_converts_units_and_keeps_trace(self):
         code, status, difference, trace = compare_amounts(
             Decimal("1.00"), Decimal(1000), 0.95, main_unit="百万元", note_unit="千元",
             main_raw="1.00", note_raw="1,000")

@@ -147,9 +147,7 @@ class GenericExtractionTests(unittest.TestCase):
 
     def test_extractor_package_has_no_audit_engine_dependencies(self):
         forbidden = {
-            "audit_core.extraction.pipeline", "audit_core.extraction.relations",
-            "audit_core.note_reconciliation", "audit_core.reconciliation",
-            "analysis_engine", "report_adapters", "note_resolution",
+            "audit_core.organizer", "application", "presentation",
         }
         imported = set()
         for path in (ROOT / "audit_core" / "extractor").glob("*.py"):

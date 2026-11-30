@@ -1,8 +1,8 @@
 """Lightweight persisted read models used by task-list and /view endpoints.
 
-Full task files retain extraction diagnostics and compatibility projections for
-legacy endpoints.  GUI/API list and view traffic should not parse or transfer
-those large payloads, so these read models are written as compact sidecars.
+Full task files retain canonical result envelopes and extraction diagnostics.
+GUI/API list and view traffic use compact sidecars to avoid transferring large
+payloads.
 """
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ _TASK_META_FIELDS = (
 _SOURCE_VIEW_FIELDS = (
     "id", "name", "stored", "status", "company", "year", "pages", "ocr_pages",
     "unreadable_pages", "profile_currency", "profile_unit", "error",
-    "analysis_warning", "sha256", "catalog", "diagnostics", "coverage",
+    "analysis_warning", "sha256", "diagnostics", "coverage",
     "result_envelope", "review_decisions", "navigation", "quality_report",
-    "note_regions", "note_tree", "note_tables", "progress",
+    "progress",
 )
 
 
@@ -37,10 +37,7 @@ def task_summary(task: dict[str, Any]) -> dict[str, Any]:
             if envelope.get("reviews"):
                 reviews = True
                 break
-            if any(item.get("review") for item in (
-                    *(source.get("results") or []),
-                    *(source.get("extractions") or []),
-                    *(source.get("pending_items") or []))):
+            if source.get("extraction_reviews"):
                 reviews = True
                 break
     return {

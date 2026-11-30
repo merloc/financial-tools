@@ -1,7 +1,6 @@
 import json
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -62,29 +61,6 @@ def extraction_task(task_id="f" * 32):
 
 
 class Phase2BArchitectureTests(unittest.TestCase):
-    def test_new_envelope_paths_do_not_import_migration_adapters(self):
-        probe = subprocess.run(
-            [
-                sys.executable, "-c",
-                "import sys, application.processing_service;"
-                "from application.query_service import QueryService;"
-                "from application.review_service import ReviewService;"
-                "source={'id':'s','name':'x','result_envelope':{"
-                "'schema_version':1,'source':{'id':'s','name':'x'},"
-                "'catalog':[],'facts':[],'checks':[],'coverage':{},'diagnostics':{},"
-                "'reviews':[],'candidate_decisions':[],'metadata':{}}};"
-                "assert QueryService().envelope_for_source(source).source_id == 's';"
-                "assert ReviewService().envelope_for_source(source).source_id == 's';"
-                "loaded=[m for m in sys.modules if m == 'migration' or m.startswith('migration.')];"
-                "raise SystemExit(1 if loaded else 0)",
-            ],
-            cwd=app.ROOT,
-            text=True,
-            capture_output=True,
-            timeout=20,
-        )
-        self.assertEqual(0, probe.returncode, probe.stderr)
-
     def test_runtime_diagnostics_adapter_accepts_zero_arguments(self):
         service = app._processing_service()
         diagnostics = service.runtime_diagnostics_fn()
@@ -119,7 +95,7 @@ class Phase2BArchitectureTests(unittest.TestCase):
     def test_app_is_http_composition_root_not_business_orchestration(self):
         source = (app.ROOT / "app.py").read_text(encoding="utf-8")
         for forbidden in (
-            "def domain_objects", "def attach_reconciliation_result", "def diagnostic_log",
+            "def domain_objects", "def diagnostic_log",
             "def extraction_export", "def export(", "def analyze(", "def evaluate(",
             "def filtered(", "def source_money_defaults", "def generic_relation_result",
             "source[\"results\"]", "source[\"catalog\"]",
@@ -133,7 +109,6 @@ class Phase2BArchitectureTests(unittest.TestCase):
             "from application.export_service import",
             "from presentation.rule_catalog import",
             "from presentation.extraction_export import",
-            "from migration.legacy_source_projection import",
         ):
             self.assertIn(import_line, source)
 

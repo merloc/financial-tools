@@ -58,30 +58,20 @@ class QueryService:
 
     def envelope_for_source(self, source: dict[str, Any]) -> UnifiedResultEnvelope:
         payload = source.get("result_envelope")
-        if payload:
-            envelope = UnifiedResultEnvelope.from_dict(payload)
-            # Explicit decisions are canonical even if an older envelope copy is
-            # still present in a partially migrated task file.
-            decisions = []
-            for item in source.get("review_decisions") or []:
-                if isinstance(item, dict):
-                    decisions.append(ReviewDecision.from_dict(item))
-            for decision in decisions:
-                try:
-                    envelope.with_review(decision)
-                except KeyError:
-                    continue
-            return envelope
-        # Compatibility is lazy: canonical envelopes never load or instantiate
-        # the legacy adapter.
-        from migration.legacy_result_adapter import LegacyResultAdapter
-
-        return LegacyResultAdapter().adapt(
-            source=source,
-            previous_reviews=[ReviewDecision.from_dict(item)
-                              for item in source.get("review_decisions") or []
-                              if isinstance(item, dict)],
-        )
+        if not payload:
+            raise ValueError("任务缺少 canonical result_envelope")
+        envelope = UnifiedResultEnvelope.from_dict(payload)
+        decisions = [
+            ReviewDecision.from_dict(item)
+            for item in source.get("review_decisions") or []
+            if isinstance(item, dict)
+        ]
+        for decision in decisions:
+            try:
+                envelope.with_review(decision)
+            except KeyError:
+                continue
+        return envelope
 
     def envelopes_for_task(self, task: dict[str, Any]) -> list[UnifiedResultEnvelope]:
         return [self.envelope_for_source(source) for source in task.get("files", [])]
@@ -253,7 +243,7 @@ class QueryService:
         for envelope in self.envelopes_for_task(task):
             for check in envelope.checks:
                 number += 1
-                if check.key == key or (not key.startswith(envelope.source_id + ":") and check.legacy_id == key):
+                if check.key == key:
                     return DetailView.from_check(check, number)
         raise KeyError(key)
 

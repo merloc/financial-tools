@@ -36,7 +36,7 @@ class ExtractionService:
         }
 
     @staticmethod
-    def _legacy_records(
+    def _raw_records(
         source: dict[str, Any], key: str, statuses: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         return [
@@ -105,11 +105,11 @@ class ExtractionService:
                     review=review,
                 ))
             return records
-        legacy = [
-            *self._legacy_records(source, "extractions", ("confirmed", "extracted", "rejected")),
-            *self._legacy_records(source, "pending_items", ("review_required", "待确认")),
+        raw_records = [
+            *self._raw_records(source, "extractions", ("confirmed", "extracted", "rejected")),
+            *self._raw_records(source, "pending_items", ("review_required", "待确认")),
         ]
-        for item in legacy:
+        for item in raw_records:
             record_id = str(item.get("id") or "")
             review = reviews.get(record_id) or item.get("review")
             if isinstance(review, dict) and review.get("decision"):

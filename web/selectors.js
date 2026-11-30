@@ -37,7 +37,7 @@ export function filterResults(items, params, section) {
     if (params.get('source_id') && item.source.id !== params.get('source_id')) return false;
     if (!search) return true;
     return [
-      item.key, item.legacyId, item.title, item.description, item.scopePeriod,
+      item.key, item.id, item.title, item.description, item.scopePeriod,
       item.period, item.category, item.source.name, item.conclusion, item.reviewStatus,
     ].join(' ').toLowerCase().includes(search);
   });

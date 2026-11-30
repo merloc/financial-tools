@@ -16,7 +16,7 @@ export function renderResultTable(elements, task, section, query, onOpenDetail) 
       : '<span class="muted">未定位</span>';
     return `<tr>
       <td class="check-number">${item.number}</td>
-      <td><strong>${esc(item.legacyId)} · ${esc(item.title)}</strong><small>${esc(item.source.name)} · ${esc(item.category)}</small></td>
+      <td><strong>${esc(item.id)} · ${esc(item.title)}</strong><small>${esc(item.source.name)} · ${esc(item.category)}</small></td>
       <td>${esc(item.scopePeriod)}</td>
       <td>${calculated}<small>${disclosedLabel} ${esc(item.values?.disclosed)}</small></td>
       <td>${evidence}</td>

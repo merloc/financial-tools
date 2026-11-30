@@ -26,7 +26,6 @@ from audit_core.extraction.document import extract_document as extract
 from audit_core.extraction.layout import region_name
 from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract
 from audit_core.extractor import GenericExtractionPipeline
-from audit_core.task_diff import compare_tasks
 
 from application.diagnostic_service import diagnostic_log
 from application.export_service import ExportService
@@ -47,6 +46,7 @@ from application.task_service import (
 from local_server import LocalHTTPServer, save_port
 from presentation.extraction_export import export_task_extraction
 from presentation.rule_catalog import load_rules
+from presentation.view_models import ReviewView
 
 ROOT = Path(__file__).resolve().parent
 try:
@@ -137,11 +137,6 @@ def task_metadata(task):
     return _task_metadata(task, APP_VERSION)
 
 
-def _project_legacy_task(task, **kwargs):
-    """Load the old-task projection only when a compatibility route is used."""
-    from migration.legacy_source_projection import project_legacy_task
-
-    return project_legacy_task(task, **kwargs)
 
 
 def delete_tasks(task_ids):
@@ -248,27 +243,18 @@ class Handler(BaseHTTPRequestHandler):
                     for task in sorted(tasks, key=lambda item: item.get("created") or "", reverse=True)
                 ])
             if len(parts) >= 3 and parts[:2] == ["api", "tasks"]:
+                if len(parts) == 3:
+                    return self.respond(404, {"error": "接口不存在"})
                 use_view_snapshot = (
-                    len(parts) > 3
-                    and parts[3] == "view"
+                    parts[3] == "view"
                     and not (len(parts) > 4 and parts[4] == "extractions")
                 )
                 task = get_view_task(parts[2]) if use_view_snapshot else get_task(parts[2])
-                if len(parts) == 3 or parts[3] == "export":
+                if parts[3] == "export":
                     for source in task.get("files", []):
                         for region in source.get("candidate_regions", []):
                             if "display_name" not in region:
                                 region["display_name"] = region_name(region)
-                if len(parts) == 3:
-                    task = _project_legacy_task(
-                        task,
-                        acquisition=task.get("stage") == "extraction",
-                        generated_version=APP_VERSION,
-                    )
-                    task.setdefault("terminology_version", None)
-                    task.setdefault("terminology_digest", None)
-                    task.update(task_metadata(task))
-                    return self.respond(200, task)
                 if parts[3] == "view":
                     service = QueryService(current_version=APP_VERSION)
                     if len(parts) == 4:
@@ -288,38 +274,9 @@ class Handler(BaseHTTPRequestHandler):
                         extraction_service = ExtractionService(current_version=APP_VERSION)
                         return self.respond(200, extraction_service.detail(task, parts[5]))
                     raise FileNotFoundError("视图接口不存在")
-                if parts[3] == "extractions":
-                    extraction_service = ExtractionService(current_version=APP_VERSION)
-                    return self.respond(200, extraction_service.records(task, query))
-                if parts[3] == "pending":
-                    extraction_service = ExtractionService(current_version=APP_VERSION)
-                    return self.respond(200, extraction_service.records(task, query, pending=True))
                 if parts[3] == "diagnostics":
                     body = diagnostic_log(task, current_version=APP_VERSION, generated_at=now()).encode("utf-8")
                     return self.respond(200, body, "text/plain; charset=utf-8", "annual_report_diagnostics.txt")
-                if parts[3] == "note-tree":
-                    return self.respond(200, {"task_id": task["id"], "generated_version": task.get("generated_version"),
-                                              "sources": [{"source_id": source["id"], "source_name": source["name"],
-                                                           "sha256": source.get("sha256"),
-                                                           "regions": source.get("note_regions", []),
-                                                           "nodes": source.get("note_tree", []),
-                                                           "tables": source.get("note_tables", [])}
-                                                          for source in task["files"]]},
-                                        "application/json; charset=utf-8", "annual_note_tree.json")
-                if parts[3] == "comparison":
-                    parent = task.get("parent_task_id")
-                    if not parent:
-                        raise ValueError("任务没有来源任务")
-                    try:
-                        earlier = _project_legacy_task(
-                            get_task(parent), generated_version=APP_VERSION
-                        )
-                    except FileNotFoundError:
-                        return self.respond(200, {"old_task_id": parent, "new_task_id": task["id"],
-                                                  "status": "parent_deleted"})
-                    current = _project_legacy_task(task, generated_version=APP_VERSION)
-                    return self.respond(200, compare_tasks(earlier, current),
-                                        "application/json; charset=utf-8", "annual_task_comparison.json")
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]
                     if task.get("stage", "reconciliation") == "reconciliation" and query.get("format") == ["json"]:
@@ -441,14 +398,15 @@ class Handler(BaseHTTPRequestHandler):
                     save_task(task)
                     return self.respond(200, record)
                 raise FileNotFoundError("提取记录不存在")
-            if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "results" and parts[5] == "review":
+            if (len(parts) == 7 and parts[:2] == ["api", "tasks"] and parts[3] == "view"
+                    and parts[4] == "results" and parts[6] == "review"):
                 task = get_task(parts[2])
                 request = json.loads(body)
                 for source in task.get("files", []):
                     try:
-                        check, _ = ReviewService(timestamp=now()).save(
+                        _, review = ReviewService(timestamp=now()).save(
                             source,
-                            key=parts[4],
+                            key=parts[5],
                             decision=request.get("decision", ""),
                             reviewer=request.get("reviewer", ""),
                             reason=request.get("reason", ""),
@@ -458,9 +416,7 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     task["updated"] = now()
                     save_task(task)
-                    # Existing endpoint keeps its compatibility response.  New
-                    # clients read the same decision through /view.
-                    return self.respond(200, check.to_legacy_dict())
+                    return self.respond(200, ReviewView.from_decision(review).to_dict())
                 raise FileNotFoundError("检查项不存在")
             self.respond(404, {"error": "接口不存在"})
         except (ValueError, FileNotFoundError, KeyError, json.JSONDecodeError) as exc:

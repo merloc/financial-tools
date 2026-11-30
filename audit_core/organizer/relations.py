@@ -89,8 +89,8 @@ def _fact_evidence(fact: AmountFact, *, role: str, statement: str) -> dict[str, 
     }
 
 
-def _result_key(source_id: str, legacy_id: str) -> str:
-    return f"{source_id}:{legacy_id}" if source_id else legacy_id
+def _result_key(source_id: str, display_id: str) -> str:
+    return f"{source_id}:{display_id}" if source_id else display_id
 
 
 def _candidate_dicts(selection: FactSelection) -> list[dict[str, Any]]:
@@ -116,8 +116,8 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
     statement = str(rule["statement"])
     scope = target_fact.scope if target_fact else target.key.scope
     period = period_label(target_fact.period) if target_fact else "期间未知"
-    legacy_id = f"{rule['id']}-{scope}-{target.key.period}-{target.key.currency}-{target.key.unit}"
-    key = _result_key(source_id, legacy_id)
+    display_id = f"{rule['id']}-{scope}-{target.key.period}-{target.key.currency}-{target.key.unit}"
+    key = _result_key(source_id, display_id)
     formula = str(rule.get("formula_display") or " + ".join(
         str(operand["concept"]) for operand in rule["operands"]))
     missing = [selection.reason_code for selection in operands]
@@ -200,7 +200,7 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
         unit=target.key.unit,
         candidates=candidates,
         resolution_status=resolution_status,
-        legacy_id=legacy_id,
+        display_id=display_id,
         metadata=metadata,
     )
 

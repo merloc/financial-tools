@@ -15,7 +15,6 @@ $TreeFilters = @{
     "audit_core" = "*.py"
     "config" = "*.json"
     "hooks" = "*.py"
-    "migration" = "*.py"
     "presentation" = "*.py"
     "tests" = "*.py"
     "web" = "*.html", "*.css", "*.js"

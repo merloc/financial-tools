@@ -1,9 +1,6 @@
 """Stable producer and presentation contracts for audit results.
 
-The legacy analyser dictionaries are intentionally *not* part of this public
-contract.  They are converted once, at the migration boundary, into
-``UnifiedResultEnvelope`` objects.  Presentation code consumes the envelope (or
-the derived ViewModel), never an analyser-private result dictionary.
+Presentation code consumes ``UnifiedResultEnvelope`` or its derived ViewModel.
 """
 from __future__ import annotations
 
@@ -33,20 +30,6 @@ SECTION_BY_KIND = {
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value)
-
-
-def infer_kind(item: dict[str, Any]) -> str:
-    """Classify a legacy check without branching on an issuer name."""
-    engine = _text(item.get("engine"))
-    if item.get("kind") in CHECK_KINDS:
-        return str(item["kind"])
-    if engine == "同比变动筛查" or item.get("section") == "reasonableness":
-        return REASONABLENESS
-    if item.get("resolution_status") or engine.startswith("附注"):
-        return NOTE_RECONCILIATION
-    if item.get("coverage") and not item.get("status"):
-        return COVERAGE
-    return NUMERIC_RECONCILIATION
 
 
 def section_for_kind(kind: str) -> str:
@@ -123,7 +106,7 @@ class CheckResult:
     unit: str = ""
     candidates: list[dict[str, Any]] = field(default_factory=list)
     resolution_status: str = ""
-    legacy_id: str = ""
+    display_id: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -137,48 +120,6 @@ class CheckResult:
     @property
     def effective_conclusion(self) -> str:
         return self.review.decision if self.review and self.review.decision else self.conclusion
-
-    @classmethod
-    def from_legacy(cls, item: dict[str, Any], *, source_id: str, source_name: str,
-                    fallback_key: str = "") -> "CheckResult":
-        legacy_id = _text(item.get("id") or fallback_key)
-        key = _text(item.get("key")) or _result_key(source_id, legacy_id)
-        kind = infer_kind(item)
-        review_data = item.get("review")
-        review = (ReviewDecision.from_dict({**review_data, "result_key": key})
-                  if isinstance(review_data, dict) and review_data else None)
-        metadata = dict(item)
-        for name in ("key", "kind", "section", "source_name", "source_id", "title",
-                     "description", "conclusion", "difference", "review", "legacy_id"):
-            metadata.pop(name, None)
-        return cls(
-            key=key,
-            kind=kind,
-            source_id=_text(item.get("source_id") or source_id),
-            source_name=_text(item.get("source_name") or source_name),
-            category=_text(item.get("category")),
-            scope=_text(item.get("scope")),
-            period=_text(item.get("period")),
-            title=_text(item.get("title") or item.get("description")),
-            description=_text(item.get("description") or item.get("title")),
-            formula=_text(item.get("formula")),
-            calculated=item.get("calculated"),
-            disclosed=item.get("disclosed"),
-            difference=item.get("arithmetic_difference", item.get("difference")),
-            conclusion=_text(item.get("conclusion") or item.get("status")),
-            severity=_text(item.get("severity") or "—"),
-            confidence=float(item.get("confidence") or 0),
-            evidence=list(item.get("evidence") or []),
-            coverage=dict(item.get("coverage") or {}),
-            review=review,
-            section=_text(item.get("section") or section_for_kind(kind)),
-            currency=_text(item.get("currency")),
-            unit=_text(item.get("unit")),
-            candidates=list(item.get("candidates") or []),
-            resolution_status=_text(item.get("resolution_status")),
-            legacy_id=legacy_id,
-            metadata=metadata,
-        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -206,7 +147,7 @@ class CheckResult:
             "unit": self.unit,
             "candidates": list(self.candidates),
             "resolution_status": self.resolution_status,
-            "legacy_id": self.legacy_id,
+            "display_id": self.display_id,
             "metadata": dict(self.metadata),
         }
 
@@ -239,45 +180,12 @@ class CheckResult:
             unit=_text(data.get("unit")),
             candidates=list(data.get("candidates") or []),
             resolution_status=_text(data.get("resolution_status")),
-            legacy_id=_text(data.get("legacy_id")),
+            display_id=_text(data.get("display_id")),
             metadata=dict(data.get("metadata") or {}),
         )
 
-    def to_legacy_dict(self) -> dict[str, Any]:
-        """Migration-only projection for old endpoints and frozen snapshots."""
-        result = dict(self.metadata)
-        result.update({
-            "id": self.legacy_id,
-            "key": self.key,
-            "kind": self.kind,
-            "engine": result.get("engine", ""),
-            "category": self.category,
-            "scope": self.scope,
-            "period": self.period,
-            "description": self.description,
-            "formula": self.formula,
-            "calculated": self.calculated,
-            "disclosed": self.disclosed,
-            "arithmetic_difference": self.difference,
-            "status": self.effective_conclusion,
-            "conclusion": self.conclusion,
-            "severity": self.severity,
-            "confidence": self.confidence,
-            "source_id": self.source_id,
-            "source_name": self.source_name,
-            "currency": self.currency,
-            "unit": self.unit,
-            "evidence": list(self.evidence),
-            "evidence_count": len(self.evidence),
-            "review": self.review.to_dict() if self.review else None,
-            "candidates": list(self.candidates),
-            "resolution_status": self.resolution_status,
-        })
-        return result
 
 
-def _result_key(source_id: str, legacy_id: str) -> str:
-    return f"{source_id}:{legacy_id}" if source_id else legacy_id
 
 
 @dataclass
@@ -307,7 +215,7 @@ class UnifiedResultEnvelope:
 
     def check(self, key: str) -> CheckResult:
         for item in self.checks:
-            if item.key == key or (not key.startswith(self.source_id + ":") and item.legacy_id == key):
+            if item.key == key:
                 return item
         raise KeyError(key)
 
@@ -317,9 +225,6 @@ class UnifiedResultEnvelope:
         self.reviews = [review for review in self.reviews if review.result_key != decision.result_key]
         self.reviews.append(decision)
         return item
-
-    def compatibility_results(self) -> list[dict[str, Any]]:
-        return [item.to_legacy_dict() for item in self.checks]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -372,7 +277,7 @@ class ProcessingContext:
 
 @runtime_checkable
 class ResultProducer(Protocol):
-    """Single production boundary implemented by legacy and future organisers."""
+    """Single production boundary implemented by result organisers."""
 
     def produce(self, context: ProcessingContext) -> UnifiedResultEnvelope:
         ...
