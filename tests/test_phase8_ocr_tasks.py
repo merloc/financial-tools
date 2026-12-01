@@ -46,8 +46,39 @@ class CandidateClassifierTests(unittest.TestCase):
         self.assertEqual("prose_no_amount", result["status"])
         self.assertFalse(result["requires_ocr"])
 
+    def test_broken_prose_with_many_word_columns_is_not_a_table(self):
+        text = (
+            "本公司为全国性保险公司，成立于2020年6月，目前已成长为大型综合金融集团。"
+            "本公司通过多家子公司经营财产险业务，并通过其他成员公司管理保险资金。"
+        )
+        words = [
+            {"text": "本公司为全国性保险公司，成立于", "bbox": [40, 100, 300, 112]},
+            {"text": "2020年6月", "bbox": [330, 100, 410, 112]},
+            {"text": "目前已成长为大型综合金融集团。", "bbox": [40, 130, 360, 142]},
+            {"text": "本公司通过多家子公司经营财产险业务", "bbox": [40, 160, 380, 172]},
+            {"text": "并通过其他成员公司管理保险资金。", "bbox": [40, 190, 370, 202]},
+        ]
+        value = page(4, text, words=words)
+        coverage = analyze_document_coverage([value])[0]
+        result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
+        self.assertEqual("prose_no_amount", result["status"])
+        self.assertFalse(result["requires_ocr"])
+
+    def test_headerless_prose_is_not_promoted_by_numeric_references(self):
+        text = "报告期内公司实现净利润20亿元，同比增长15%。公司保费收入达到30亿元。"
+        value = page(5, text)
+        coverage = analyze_document_coverage([value])[0]
+        result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
+        self.assertFalse(result["requires_ocr"])
+
     def test_uncertain_page_defaults_to_ocr(self):
-        value = page(3, "其他事项说明\n相关信息将在后续披露")
+        words = [
+            {"text": "事项", "bbox": [40, 100, 100, 112]},
+            {"text": "说明", "bbox": [320, 100, 380, 112]},
+            {"text": "后续", "bbox": [40, 130, 100, 142]},
+            {"text": "披露", "bbox": [320, 130, 380, 142]},
+        ]
+        value = page(3, "其他事项说明\n相关信息将在后续披露", words=words)
         coverage = analyze_document_coverage([value])[0]
         result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
         self.assertEqual("uncertain_table", result["status"])

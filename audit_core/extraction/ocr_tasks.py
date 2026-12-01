@@ -79,16 +79,48 @@ def _word_rows(words: list[dict[str, Any]], height: float) -> list[dict[str, Any
     return sorted(rows, key=lambda item: (float(item["bbox"][1]), float(item["bbox"][0])))
 
 
-def _numeric_columns(words: list[dict[str, Any]], width: float, policy: dict[str, Any]) -> list[dict[str, Any]]:
+SENTENCE_PUNCTUATION = ("。", "；", ";", "！", "!", "？", "?", "，", ",", "：", ":")
+
+
+def _compact_word(value: Any) -> str:
+    return "".join(str(value or "").split())
+
+
+def _is_numeric_cell_text(value: Any) -> bool:
+    """A numeric table cell is short and contains little prose context."""
+    text = _compact_word(value)
+    if not text or not amount_tokens(text) or len(text) > 32:
+        return False
+    if any(marker in text for marker in ("。", "；", ";", "！", "!", "？", "?")):
+        return False
+    thousands_commas = all(
+        len(chunk.replace(",", "")) <= 3 for chunk in re.findall(r"\d[\d,]*", text)
+    )
+    if "," in text and not thousands_commas:
+        return False
+    cjk = sum(1 for char in text if "\u3400" <= char <= "\u9fff")
+    return cjk <= 4
+
+
+def _is_label_cell_text(value: Any) -> bool:
+    text = _compact_word(value)
+    if not text or len(text) > 60 or _is_numeric_cell_text(text):
+        return False
+    if any(marker in text for marker in ("。", "；", ";", "！", "!", "？", "?")):
+        return False
+    return bool(re.search(r"[\u3400-\u9fffA-Za-z]", text))
+
+
+def _column_clusters(words: list[dict[str, Any]], width: float,
+                     policy: dict[str, Any]) -> list[dict[str, Any]]:
     tolerance = max(8.0, width * float(policy.get("column_x_tolerance_ratio", 0.035)))
-    centers = []
-    for word in words:
-        if not amount_tokens(str(word.get("text") or "")) or not word.get("bbox"):
-            continue
-        box = [float(item) for item in word["bbox"][:4]]
-        centers.append(((box[0] + box[2]) / 2, box))
     clusters: list[dict[str, Any]] = []
-    for center, box in sorted(centers, key=lambda item: item[0]):
+    for word in sorted(
+        (item for item in words if item.get("bbox") and str(item.get("text") or "").strip()),
+        key=lambda item: (float(item["bbox"][0]) + float(item["bbox"][2])) / 2,
+    ):
+        box = [float(item) for item in word["bbox"][:4]]
+        center = (box[0] + box[2]) / 2
         if not clusters or abs(center - clusters[-1]["center"]) > tolerance:
             clusters.append({"center": center, "boxes": [box]})
         else:
@@ -109,6 +141,18 @@ def _numeric_columns(words: list[dict[str, Any]], width: float, policy: dict[str
     ]
 
 
+def _numeric_columns(words: list[dict[str, Any]], width: float,
+                     policy: dict[str, Any]) -> list[dict[str, Any]]:
+    numeric_words = [word for word in words if _is_numeric_cell_text(word.get("text"))]
+    return _column_clusters(numeric_words, width, policy)
+
+
+def _text_columns(words: list[dict[str, Any]], width: float,
+                  policy: dict[str, Any]) -> list[dict[str, Any]]:
+    label_words = [word for word in words if _is_label_cell_text(word.get("text"))]
+    return _column_clusters(label_words, width, policy)
+
+
 @dataclass
 class PageGeometry:
     page: int | None
@@ -116,6 +160,7 @@ class PageGeometry:
     tokens: list[dict[str, Any]] = field(default_factory=list)
     amount_tokens: list[dict[str, Any]] = field(default_factory=list)
     numeric_columns: list[dict[str, Any]] = field(default_factory=list)
+    text_columns: list[dict[str, Any]] = field(default_factory=list)
     table_regions: list[dict[str, Any]] = field(default_factory=list)
     table_segments: list[dict[str, Any]] = field(default_factory=list)
     coverage: dict[str, Any] = field(default_factory=dict)
@@ -128,6 +173,7 @@ class PageGeometry:
             "tokens": list(self.tokens),
             "amount_tokens": list(self.amount_tokens),
             "numeric_columns": list(self.numeric_columns),
+            "text_columns": list(self.text_columns),
             "table_regions": list(self.table_regions),
             "table_segments": list(self.table_segments),
             "coverage": dict(self.coverage),
@@ -140,6 +186,7 @@ class PageGeometry:
             page=data.get("page"), rows=list(data.get("rows") or []),
             tokens=list(data.get("tokens") or []), amount_tokens=list(data.get("amount_tokens") or []),
             numeric_columns=list(data.get("numeric_columns") or []),
+            text_columns=list(data.get("text_columns") or []),
             table_regions=list(data.get("table_regions") or []),
             table_segments=list(data.get("table_segments") or []),
             coverage=dict(data.get("coverage") or {}),
@@ -207,7 +254,7 @@ class PageGeometryBuilder:
         height = float(page.get("height") or 0)
         words = [dict(item) for item in page.get("words") or [] if isinstance(item, dict)]
         rows = _word_rows(words, height)
-        numeric = [word for word in words if amount_tokens(str(word.get("text") or ""))]
+        numeric = [word for word in words if _is_numeric_cell_text(word.get("text"))]
         contract_page = DocumentPage.from_dict(page)
         try:
             regions = [region.to_dict() for region in self.region_provider.detect(contract_page)]
@@ -231,6 +278,7 @@ class PageGeometryBuilder:
             page=_page_number(page), rows=rows, tokens=words,
             amount_tokens=numeric,
             numeric_columns=_numeric_columns(words, width, self.policy.get("regions") or {}),
+            text_columns=_text_columns(words, width, self.policy.get("regions") or {}),
             table_regions=regions,
             table_segments=[],
             coverage=coverage_payload,
@@ -378,34 +426,63 @@ class TableAmountCandidateClassifier:
         images = list(page.get("image_regions") or [])
         visual = bool(page.get("visual_table_evidence") or page.get("visual_tables"))
         numeric_columns = list((geometry.numeric_columns if geometry else []) or [])
+        text_columns = list((geometry.text_columns if geometry else []) or [])
         min_columns = int(self.policy.get("min_table_columns", 2))
-        aligned_rows = 0
+        min_rows = int(self.policy.get("min_label_rows", 2))
+        amount_cell_rows = 0
+        label_rows = 0
+        aligned_amount_rows = 0
         for row in (geometry.rows if geometry else []) or []:
             row_words = [word for word in row.get("words") or [] if str(word.get("text") or "").strip()]
-            if len(row_words) < 2:
-                continue
-            boxes = [word.get("bbox") for word in row_words if word.get("bbox")]
-            if boxes:
-                x_span = max(float(box[2]) for box in boxes) - min(float(box[0]) for box in boxes)
-                if x_span >= float(page.get("width") or 0) * 0.12:
-                    aligned_rows += 1
-        structure = bool(
-            visual or len(numeric_columns) >= min_columns
-            or aligned_rows >= int(self.policy.get("min_label_rows", 2))
-            or (regions and aligned_rows >= 1)
-        )
+            has_numeric_cell = any(_is_numeric_cell_text(word.get("text")) for word in row_words)
+            has_label_cell = any(_is_label_cell_text(word.get("text")) for word in row_words)
+            amount_cell_rows += int(has_numeric_cell)
+            label_rows += int(has_label_cell)
+            aligned_amount_rows += int(has_numeric_cell and has_label_cell)
         compact_text = "".join(text.split())
         table_like_toc = "目录" in compact_text or "目錄" in compact_text
         financial = any(token in text for token in self.FINANCIAL)
         non_financial = any(token in text for token in self.NON_FINANCIAL)
-        has_header = any(token in text for token in self.HEADER)
+        header_rows = []
+        for row in (geometry.rows if geometry else []) or []:
+            row_text = str(row.get("text") or "")
+            hits = sum(token in row_text for token in self.HEADER)
+            if hits >= 2 or ("项目" in row_text and hits >= 1) or (
+                "項目" in row_text and hits >= 1
+            ):
+                header_rows.append(row_text)
+        has_header = bool(header_rows)
+        structure_score = 0.0
+        structure_reasons: list[str] = []
+        if visual:
+            structure_score = max(structure_score, 0.90)
+            structure_reasons.append("visual_grid")
+        if numeric_columns and text_columns and aligned_amount_rows >= min_rows:
+            structure_score = max(structure_score, 0.88)
+            structure_reasons.append("numeric_label_columns_aligned")
+        elif len(numeric_columns) >= min_columns and amount_cell_rows >= min_rows:
+            structure_score = max(structure_score, 0.82)
+            structure_reasons.append("multiple_numeric_columns")
+        elif (
+            len(text_columns) >= max(3, min_columns + 1) and label_rows >= min_rows
+            and has_header and financial
+        ):
+            structure_score = max(structure_score, 0.74)
+            structure_reasons.append("header_and_text_columns")
+        elif regions and (numeric_columns or text_columns) and label_rows >= min_rows:
+            structure_score = max(structure_score, 0.60)
+            structure_reasons.append("region_with_column_support")
+        elif aligned_amount_rows >= min_rows:
+            structure_score = max(structure_score, 0.45)
+            structure_reasons.append("aligned_rows_without_columns")
+        structure = structure_score >= 0.65
         sentence_punctuation = sum(text.count(char) for char in "。；;！？!?")
         long_lines = sum(len(line) > 32 for line in lines)
         prose_confidence = min(0.95, 0.45 + (0.15 if sentence_punctuation >= 3 else 0)
                               + (0.15 if long_lines >= 2 else 0.10 if long_lines >= 1 else 0)
                               + (0.10 if cjk >= 40 else 0)
                               + (0.10 if not structure else 0))
-        strong_table = bool(visual or len(numeric_columns) >= min_columns)
+        strong_table = structure_score >= 0.75
         prose_core_confidence = prose_confidence - (0.10 if not structure else 0)
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
@@ -445,17 +522,28 @@ class TableAmountCandidateClassifier:
                     "table_header_gap", True, 0.75,
                     ["table_structure_present", "period_or_currency_header_missing"],
                     {"numeric_rows": numeric_rows, "amount_tokens": amount_count,
-                     "aligned_rows": aligned_rows, "table_regions": len(regions)},
+                     "aligned_amount_rows": aligned_amount_rows,
+                     "amount_cell_rows": amount_cell_rows,
+                     "numeric_columns": len(numeric_columns),
+                     "text_columns": len(text_columns),
+                     "structure_score": structure_score,
+                     "table_regions": len(regions)},
                 )
             if coverage.status != "native_sufficient":
                 return self._result(
                     "table_amount_gap", True, 0.9,
                     ["table_structure_present", "amount_coverage_insufficient"],
                     {"numeric_rows": numeric_rows, "amount_tokens": amount_count,
-                     "aligned_rows": aligned_rows, "table_regions": len(regions)},
+                     "aligned_amount_rows": aligned_amount_rows,
+                     "amount_cell_rows": amount_cell_rows,
+                     "numeric_columns": len(numeric_columns),
+                     "text_columns": len(text_columns),
+                     "structure_score": structure_score,
+                     "table_regions": len(regions)},
                 )
             return self._result("uncertain_table", True, 0.65, ["table_structure_native_numeric_sufficient"],
-                                {"numeric_rows": numeric_rows, "amount_tokens": amount_count})
+                                {"numeric_rows": numeric_rows, "amount_cell_rows": amount_cell_rows,
+                                 "amount_tokens": amount_count, "structure_score": structure_score})
         if table_like_toc and not structure:
             return self._result(
                 "prose_no_amount", False, max(0.88, prose_confidence),
@@ -468,9 +556,22 @@ class TableAmountCandidateClassifier:
                 ["no_table_structure", "prose_layout_confidence"],
                 {"sentence_punctuation": sentence_punctuation, "long_lines": long_lines},
             )
+        weak_table_signal = bool(
+            visual or regions or numeric_columns or len(text_columns) >= 2
+        )
+        if not weak_table_signal or (prose_confidence >= 0.70 and not has_header):
+            return self._result(
+                "prose_no_amount", False, max(0.70, prose_confidence),
+                ["no_amount_table_structure"],
+                {"cjk_characters": cjk, "amount_tokens": amount_count,
+                 "text_columns": len(text_columns), "has_header": has_header},
+            )
         return self._result("uncertain_table", True, 0.55, reasons + ["classification_uncertain"],
                             {"cjk_characters": cjk, "amount_tokens": amount_count,
-             "table_structure": structure, "aligned_rows": aligned_rows})
+             "table_structure": structure, "structure_score": structure_score,
+             "structure_reasons": structure_reasons, "aligned_amount_rows": aligned_amount_rows,
+             "amount_cell_rows": amount_cell_rows, "numeric_columns": len(numeric_columns),
+             "text_columns": len(text_columns), "has_header": has_header})
 
     def _result(self, status: str, requires_ocr: bool, confidence: float,
                 reasons: list[str], evidence: dict[str, Any]) -> dict[str, Any]:
