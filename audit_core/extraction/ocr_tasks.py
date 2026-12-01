@@ -553,8 +553,6 @@ class OcrTargetPlanner:
                                 "confidence": classification["confidence"],
                                 "reasons": classification["reasons"]})
                 continue
-            if not image_sources:
-                continue
             strategies = select_region_strategy(page, geometry, classification, self.policy)
             for strategy in strategies[:1]:
                 candidates.append(self._target(
@@ -706,13 +704,23 @@ class OcrTargetPlanner:
                     "reason": "table_band_fallback", "region_id": region.get("id", "")}
         return {"bbox": None, "region_kind": "full_page", "reason": "full_page_fallback"}
 
+    @staticmethod
+    def _infer_language(text: str) -> str:
+        simplified = sum(text.count(char) for char in "资产负债现币损权益营综总额应证计单报预录国")
+        traditional = sum(text.count(char) for char in "資產負債現幣損權益營綜總額應證計單報預錄國")
+        if traditional > simplified:
+            return "chi_tra+eng"
+        if simplified > traditional:
+            return "chi_sim+eng"
+        return "chi_sim+chi_tra+eng"
+
     def _target(self, page: dict[str, Any], bbox: list[float] | None, region_kind: str,
                 source: str, priority: int, reason: str, evidence: dict[str, Any],
                 round_number: int) -> OcrTarget:
         width = float(page.get("width") or 0)
         height = float(page.get("height") or 0)
         normalized_bbox = _normalized_bbox(bbox, width, height)
-        language = self.default_language
+        language = self.default_language or self._infer_language(_page_text(page))
         scale = self.default_scale
         psm = self.default_psm
         key = {
