@@ -39,7 +39,7 @@ class CandidateClassifierTests(unittest.TestCase):
         self.assertTrue(result["requires_ocr"])
 
     def test_high_confidence_prose_is_excluded(self):
-        text = "公司坚持稳健经营理念，持续完善风险管理体系。报告期内，公司围绕客户需求推进产品创新。公司将继续提升服务能力。董事会认为上述策略符合长期发展目标。"
+        text = "公司坚持稳健经营理念，持续完善风险管理体系。报告期内，公司围绕客户需求推进产品创新，投入资本20亿元。公司将继续提升服务能力。董事会认为上述策略符合长期发展目标，预计年度费用不超过30亿元。"
         value = page(2, text)
         coverage = analyze_document_coverage([value])[0]
         result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
@@ -81,6 +81,14 @@ class PlannerTests(unittest.TestCase):
         graph = plan_ocr_graph([value], coverage)
         self.assertEqual("table_band", graph["targets"][0]["region_kind"])
         self.assertIsNotNone(graph["targets"][0]["bbox"])
+
+    def test_native_sufficient_page_is_not_planned_for_ocr(self):
+        text = "项目 2025年 2024年\n货币资金 1,000 900\n应收账款 500 400\n合计 1,500 1,300"
+        value = page(15, text, visual=True)
+        coverage = analyze_document_coverage([value], regions=[{"pages": [15]}])
+        graph = plan_ocr_graph([value], coverage)
+        self.assertEqual(0, graph["target_count"])
+        self.assertTrue(any(item.get("reason") == "native_sufficient" for item in graph["skipped"]))
 
     def test_amount_columns_require_complete_header_and_provenance(self):
         text = "项目 2025年 2024年\n货币资金\n应收账款"

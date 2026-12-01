@@ -377,7 +377,10 @@ class TableAmountCandidateClassifier:
         regions = list((geometry.table_regions if geometry else []) or [])
         images = list(page.get("image_regions") or [])
         visual = bool(page.get("visual_table_evidence") or page.get("visual_tables"))
-        structure = bool(regions or visual or numeric_rows >= int(self.policy.get("min_numeric_rows", 2)))
+        numeric_columns = list((geometry.numeric_columns if geometry else []) or [])
+        min_columns = int(self.policy.get("min_table_columns", 2))
+        structure = bool(regions or visual or len(numeric_columns) >= min_columns)
+        table_like_toc = "目录" in text or "目錄" in text
         financial = any(token in text for token in self.FINANCIAL)
         non_financial = any(token in text for token in self.NON_FINANCIAL)
         has_header = any(token in text for token in self.HEADER)
@@ -390,7 +393,7 @@ class TableAmountCandidateClassifier:
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
             reasons.append("text_layer_gap")
-        if coverage.status == "image_dominated" or images:
+        if (coverage.status == "image_dominated" or images) and coverage.status != "native_sufficient":
             if structure or visual or financial or coverage.status == "image_dominated":
                 return self._result("image_table", True, 0.8, ["image_region_requires_ocr"], {
                     "text_layer_gap": coverage.status != "native_sufficient", "financial_terms": financial,
@@ -417,6 +420,12 @@ class TableAmountCandidateClassifier:
                 )
             return self._result("uncertain_table", True, 0.65, ["table_structure_native_numeric_sufficient"],
                                 {"numeric_rows": numeric_rows, "amount_tokens": amount_count})
+        if table_like_toc and not structure:
+            return self._result(
+                "prose_no_amount", False, max(0.88, prose_confidence),
+                ["no_table_structure", "table_of_contents_layout"],
+                {"sentence_punctuation": sentence_punctuation, "long_lines": long_lines},
+            )
         if prose_confidence >= 0.80 and cjk >= int(self.policy.get("min_cjk_characters", 20)):
             return self._result(
                 "prose_no_amount", False, prose_confidence,
