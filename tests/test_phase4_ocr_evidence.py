@@ -127,6 +127,50 @@ class EvidenceFusionTests(unittest.TestCase):
         self.assertEqual("pdf-text", page["token_sources"]["labels"])
         self.assertEqual("ocr", page["token_sources"]["numbers"])
 
+    def test_region_fusion_counts_only_numbers_missing_from_native_text(self):
+        page = {
+            "page": 1,
+            "text": "货币资金 1,000\n应收账款 500\n存货",
+            "raw": "货币资金 1,000\n应收账款 500\n存货",
+            "method": "pdf-text", "confidence": 0.9,
+            "words": [
+                {"text": "货币资金", "bbox": [40, 100, 160, 114]},
+                {"text": "1,000", "bbox": [430, 100, 490, 114]},
+                {"text": "应收账款", "bbox": [40, 130, 150, 144]},
+                {"text": "500", "bbox": [430, 130, 470, 144]},
+                {"text": "存货", "bbox": [40, 160, 100, 174]},
+            ],
+        }
+        diagnostic = fuse_page_evidence(
+            page, ocr_text="1,000\n500\n300", confidence=0.9,
+            method="ocr-batch",
+            ocr_words=[
+                {"text": "1,000", "bbox": [430, 100, 490, 114]},
+                {"text": "500", "bbox": [430, 130, 470, 144]},
+                {"text": "300", "bbox": [430, 160, 470, 174]},
+            ],
+            request={"region_kind": "amount_columns"},
+        )
+        self.assertTrue(diagnostic["accepted"])
+        self.assertEqual(1, diagnostic["novel_numeric_tokens"])
+
+    def test_header_region_can_be_accepted_without_numeric_gain(self):
+        page = {
+            "page": 1, "text": "项目\n货币资金\n应收账款", "raw": "项目\n货币资金\n应收账款",
+            "method": "pdf-text", "confidence": 0.9,
+            "words": [{"text": "货币资金", "bbox": [40, 100, 160, 114]},
+                      {"text": "应收账款", "bbox": [40, 130, 160, 144]}],
+        }
+        diagnostic = fuse_page_evidence(
+            page, ocr_text="项目 期末余额 期初余额", confidence=0.9,
+            method="ocr-batch",
+            ocr_words=[{"text": "期末余额", "bbox": [300, 70, 370, 82]},
+                       {"text": "期初余额", "bbox": [430, 70, 500, 82]}],
+            request={"region_kind": "table_header"},
+        )
+        self.assertTrue(diagnostic["accepted"])
+        self.assertTrue(diagnostic["header_evidence"])
+
     def test_low_confidence_ocr_is_not_fused(self):
         page = {
             "page": 1, "text": "货币资金 应收账款", "raw": "货币资金 应收账款",

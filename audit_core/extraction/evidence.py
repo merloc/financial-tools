@@ -34,6 +34,30 @@ def _has_numeric_token(word: dict[str, Any]) -> bool:
     return bool(amount_tokens(text))
 
 
+def _numeric_values(value: Any) -> set[str]:
+    return {
+        str(token).replace(",", "").strip()
+        for token in amount_tokens(str(value or ""))
+        if str(token).strip()
+    }
+
+
+def _numeric_values_from_words(words: Iterable[dict[str, Any]]) -> set[str]:
+    return {
+        value
+        for word in words
+        for value in _numeric_values(word.get("text"))
+    }
+
+
+def _header_token_count(words: Iterable[dict[str, Any]]) -> int:
+    markers = ("期末", "期初", "本期", "上期", "本年", "上年", "年度", "年末", "年初", "余额", "餘額")
+    return sum(
+        1 for word in words for marker in markers
+        if marker in str(word.get("text") or "")
+    )
+
+
 def _cjk_count(words: Iterable[dict[str, Any]]) -> int:
     return sum(
         1
@@ -72,10 +96,14 @@ def fuse_page_evidence(
         if isinstance(word, dict) and str(word.get("text") or "").strip()
     ]
     native_cjk = _cjk_count(native_words)
-    native_numeric = len(amount_tokens(native_text))
+    native_values = _numeric_values(native_text) | _numeric_values_from_words(native_words)
+    native_numeric = len(native_values)
     ocr_numeric = sum(_has_numeric_token(word) for word in normalized_ocr_words)
+    ocr_values = _numeric_values_from_words(normalized_ocr_words)
+    novel_values = ocr_values - native_values
+    region_kind = str((request or {}).get("region_kind") or "")
     sparse_native = native_cjk < int((policy.get("numeric_coverage") or {}).get("min_cjk_characters", 20))
-    use_all_ocr_words = sparse_native or not native_words
+    use_all_ocr_words = sparse_native or not native_words or region_kind == "table_header"
     if preserve_native and not use_all_ocr_words:
         selected_ocr_words = [word for word in normalized_ocr_words if _has_numeric_token(word)]
     else:
@@ -90,18 +118,25 @@ def fuse_page_evidence(
         seen.add(key)
         merged.append(word)
         added += 1
-    accepted_gain = ocr_numeric - native_numeric if not use_all_ocr_words else len(selected_ocr_words)
+    accepted_gain = len(novel_values)
+    header_evidence = region_kind == "table_header" and _header_token_count(normalized_ocr_words) >= 1
     accepted = bool(
         ocr_text
         and confidence >= min_confidence
-        and (accepted_gain >= min_gain or (use_all_ocr_words and selected_ocr_words))
+        and (
+            accepted_gain >= min_gain
+            or (use_all_ocr_words and selected_ocr_words)
+            or header_evidence
+        )
     )
     diagnostic = {
         "before_amounts": native_numeric,
-        "after_amounts": native_numeric + max(0, ocr_numeric if not use_all_ocr_words else len(amount_tokens(ocr_text))),
+        "after_amounts": native_numeric + accepted_gain,
         "native_label_tokens": native_cjk,
         "ocr_numeric_tokens": ocr_numeric,
-        "accepted_numeric_tokens": max(0, ocr_numeric if not use_all_ocr_words else len(amount_tokens(ocr_text))),
+        "novel_numeric_tokens": accepted_gain,
+        "accepted_numeric_tokens": accepted_gain,
+        "header_evidence": header_evidence,
         "label_source": "pdf-text" if native_cjk else "ocr",
         "numeric_source": "ocr",
         "conflicts": list(page.get("ocr_conflicts") or []),
