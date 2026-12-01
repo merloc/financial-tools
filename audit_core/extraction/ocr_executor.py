@@ -4,7 +4,9 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,6 +17,8 @@ from audit_core.extraction import document as document_module
 from audit_core.extraction.coverage import load_extraction_policy
 from audit_core.extraction.evidence import fuse_page_evidence
 from audit_core.extraction.ocr_tasks import OcrResult, OcrTarget
+
+_RENDER_LOCK = threading.Lock()
 
 
 def _sanitize_languages(requested: str, available: set[str]) -> str:
@@ -85,11 +89,14 @@ def _run_tesseract_batch(document: fitz.Document, targets: list[dict[str, Any]],
     images: list[Image.Image] = []
     clips: list[fitz.Rect] = []
     scales: list[float] = []
-    for target in targets:
-        image, clip = _render_target(document, target)
-        images.append(image)
-        clips.append(clip)
-        scales.append(float(target.get("resolution_scale") or 2.0))
+    # PyMuPDF documents are not guaranteed thread-safe.  Rendering is serialized
+    # while Tesseract processes may run concurrently on already rendered payloads.
+    with _RENDER_LOCK:
+        for target in targets:
+            image, clip = _render_target(document, target)
+            images.append(image)
+            clips.append(clip)
+            scales.append(float(target.get("resolution_scale") or 2.0))
     if not images:
         return []
     stream = io.BytesIO()
@@ -189,12 +196,41 @@ def execute_ocr_graph(
                 document = fitz.open(path)
             except Exception as exc:
                 graph["open_error"] = str(exc)
-        for batch in graph.get("batches") or []:
+        batches = list(graph.get("batches") or [])
+        batch_runs: list[tuple[dict[str, Any], list[dict[str, Any]], list[OcrResult]]] = []
+        if ocr_page is None and document is not None and batches:
+            max_workers = min(
+                max(1, int(batch_policy.get("max_workers", 2))),
+                max(1, int(batch_policy.get("max_inflight_batches", 2))),
+                len(batches),
+            )
+            if max_workers > 1:
+                prepared_runs = []
+                for batch in batches:
+                    targets = [target_by_id[target_id] for target_id in batch.get("target_ids") or []
+                               if target_id in target_by_id]
+                    if targets:
+                        prepared_runs.append((batch, targets))
+                futures = []
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                    for batch, targets in prepared_runs:
+                        process_starts += 1
+                        futures.append((batch, targets, executor.submit(
+                            _run_tesseract_batch, document, targets,
+                            language=str(batch.get("language") or ""),
+                            psm=int(batch.get("psm") or 6),
+                        )))
+                    for batch, targets, future in futures:
+                        batch_runs.append((batch, targets, future.result()))
+        for batch in batches:
             targets = [target_by_id[target_id] for target_id in batch.get("target_ids") or []
                        if target_id in target_by_id]
             if not targets:
                 continue
-            if ocr_page is not None:
+            parallel_run = next((item for item in batch_runs if item[0] is batch), None)
+            if parallel_run is not None:
+                _, _, batch_results = parallel_run
+            elif ocr_page is not None:
                 batch_results = []
                 for target in targets:
                     number = int(target["page"])
@@ -239,6 +275,17 @@ def execute_ocr_graph(
                     )
                     for target in targets
                 ]
+            if parallel_run is not None and document is not None:
+                failed_indices = {index for index, result in enumerate(batch_results) if result.error}
+                if failed_indices and bool(batch_policy.get("single_page_fallback", True)):
+                    for index in sorted(failed_indices):
+                        process_starts += 1
+                        single = _run_tesseract_batch(
+                            document, [targets[index]],
+                            language=str(targets[index].get("language") or batch.get("language") or ""),
+                            psm=int(targets[index].get("psm") or batch.get("psm") or 6),
+                        )
+                        batch_results[index] = single[0]
             batch["status"] = "executed" if any(result.text for result in batch_results) else "failed"
             for result in batch_results:
                 result.batch_id = str(batch.get("batch_id") or "")

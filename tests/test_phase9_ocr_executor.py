@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
-from audit_core.extraction.ocr_tasks import plan_ocr_graph
+from audit_core.extraction.ocr_tasks import OcrResult, plan_ocr_graph
 from audit_core.extraction.ocr_executor import _parse_tsv_page, execute_ocr_graph
 from audit_core.extraction.coverage import analyze_document_coverage
 
@@ -52,6 +52,54 @@ class OcrExecutorTests(unittest.TestCase):
                          graph["executed"][0]["target_id"])
         self.assertEqual("executed", graph["executed"][0]["status"])
 
+    def test_parallel_batches_keep_result_mapping(self):
+        targets = [
+            {"target_id": f"t{i}", "page": i, "bbox": [0, 0, 100, 100],
+             "region_kind": "table_band", "source": "coverage", "priority": 2,
+             "reason": "gap", "estimated_cost": 1000, "language": "chi_sim+eng",
+             "psm": 6, "resolution_scale": 2.0, "status": "planned"}
+            for i in (1, 2)
+        ]
+        graph = {
+            "targets": targets,
+            "batches": [
+                {"batch_id": f"b{i}", "target_ids": [target["target_id"]],
+                 "targets": [target], "language": "chi_sim+eng", "psm": 6,
+                 "resolution_scale": 2.0, "estimated_pixels": 1000}
+                for i, target in enumerate(targets, start=1)
+            ],
+        }
+        pages = [
+            {"page": i, "text": "项目 货币资金", "raw": "项目 货币资金",
+             "words": [], "method": "pdf-text", "confidence": 0.9}
+            for i in (1, 2)
+        ]
+
+        def fake_batch(document, batch_targets, *, language, psm):
+            target = batch_targets[0]
+            return [OcrResult(target["target_id"], target["page"], target["bbox"],
+                              "1,000", 0.9, "ocr-batch",
+                              [{"text": "1,000", "bbox": [400, 100, 470, 112]}])]
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.pdf"
+            document = fitz.open()
+            document.new_page()
+            document.new_page()
+            document.save(path)
+            document.close()
+            policy = {
+                "ocr": {"min_accept_numeric_gain": 1},
+                "fusion": {"preserve_native_labels": True},
+                "ocr_batch": {"max_workers": 2, "max_inflight_batches": 2,
+                              "single_page_fallback": True},
+            }
+            with patch("audit_core.extraction.ocr_executor._run_tesseract_batch", side_effect=fake_batch) as mocked:
+                execute_ocr_graph(path, pages, graph, policy=policy)
+        self.assertEqual(2, mocked.call_count)
+        self.assertEqual(2, graph["execution"]["process_starts"])
+        self.assertEqual(2, len(graph["results"]))
+
     def test_tsv_parser_keeps_batch_page_coordinates(self):
         output = (
             "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
@@ -82,8 +130,6 @@ class OcrExecutorTests(unittest.TestCase):
             result = []
             for target in graph["targets"]:
                 result.append(None)
-            from audit_core.extraction.ocr_tasks import OcrResult
-
             def fake_batch(document, targets, *, language, psm):
                 return [
                     OcrResult(str(target["target_id"]), int(target["page"]), target.get("bbox"),

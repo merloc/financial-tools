@@ -65,7 +65,7 @@
     "max_tasks_per_batch": 8,
     "max_pixels_per_batch": 12000000,
     "max_workers": 2,
-    "max_inflight_batches": 1,
+    "max_inflight_batches": 2,
     "single_page_fallback": true
   },
   "geometry_cache": {
