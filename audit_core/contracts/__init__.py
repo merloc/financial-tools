@@ -11,6 +11,7 @@ from .document import (
     TableGridCell,
     TableGridColumn,
     TableGridRow,
+    TableRegion,
 )
 from .audit_api import (
     AcceptanceOptions,
@@ -51,5 +52,5 @@ __all__ = [
     "REASONABLENESS", "RESULT_SCHEMA_VERSION", "ResultProducer", "ReviewDecision",
     "ReconciliationComparison", "ReconciliationFileResult", "ReconciliationRunRequest",
     "ReconciliationRunResult", "StatementSection", "TableGrid", "TableGridCell", "TableGridColumn",
-    "TableGridRow", "UnifiedResultEnvelope", "section_for_kind",
+    "TableGridRow", "TableRegion", "UnifiedResultEnvelope", "section_for_kind",
 ]

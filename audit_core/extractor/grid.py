@@ -1,6 +1,7 @@
 """Reconstruct issuer-neutral table grids from visual coordinates or DOCX cells."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections import Counter
@@ -14,7 +15,11 @@ from audit_core.contracts.document import (
     TableGridCell,
     TableGridColumn,
     TableGridRow,
+    TableRegion,
 )
+
+from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox
+from audit_core.extraction.coverage import load_extraction_policy
 
 from .grammar import load_grammar
 from .headers import bind_header, classify_statement, find_title_line, normalize_text
@@ -30,6 +35,7 @@ class GridBuildDiagnostics:
     multi_table_pages: list[int] = None
     rejected_pages: list[dict] = None
     rejected_regions: list[dict] = None
+    regions_detected: list[dict] = None
 
     def __post_init__(self):
         if self.multi_table_pages is None:
@@ -38,6 +44,8 @@ class GridBuildDiagnostics:
             self.rejected_pages = []
         if self.rejected_regions is None:
             self.rejected_regions = []
+        if self.regions_detected is None:
+            self.regions_detected = []
 
     def to_dict(self):
         return {
@@ -47,6 +55,7 @@ class GridBuildDiagnostics:
             "multi_table_pages": self.multi_table_pages,
             "rejected_pages": self.rejected_pages,
             "rejected_regions": self.rejected_regions,
+            "regions_detected": self.regions_detected,
         }
 
 
@@ -498,6 +507,46 @@ def _row_role(label, grammar):
     return "item"
 
 
+def grid_from_region(page, region: TableRegion | dict, grammar):
+    """Recover a grid from one explicit table region while preserving page APIs."""
+    region = region if isinstance(region, TableRegion) else TableRegion.from_dict(region)
+    lines = visual_lines(page, grammar)
+    if not region.bbox:
+        return None, "region_bbox_missing"
+    rx0, ry0, rx1, ry1 = region.bbox
+    selected = []
+    for line in lines:
+        box = line.bbox
+        if not box:
+            continue
+        overlap_x = max(0.0, min(float(box[2]), rx1) - max(float(box[0]), rx0))
+        overlap_y = max(0.0, min(float(box[3]), ry1) - max(float(box[1]), ry0))
+        if overlap_x > 0 and overlap_y > 0:
+            selected.append(line)
+    if not selected:
+        return None, "region_empty"
+    region_policy = load_extraction_policy().get("regions") or {}
+    relaxed = copy.deepcopy(grammar)
+    relaxed["table_signals"].update({
+        "min_rows": int(region_policy.get("min_table_rows", 2)),
+        "min_data_columns": int(region_policy.get("min_table_columns", 2)),
+        "min_row_support": int(region_policy.get("min_row_support", 2)),
+    })
+    table, reason = _make_grid(
+        selected, page.page_number, page.method, relaxed,
+        context_text=page.raw or page.text, width=page.width,
+    )
+    if table is None:
+        return None, reason
+    table.evidence[0]["region_id"] = region.id
+    table.evidence[0]["region_method"] = region.method
+    table.evidence[0]["region_confidence"] = region.confidence
+    for row in table.rows:
+        for cell in row.cells:
+            cell.region_id = region.id
+    return table, ""
+
+
 def grids_from_page(page, grammar):
     """Return every explicit table segment recovered from one page."""
     lines = visual_lines(page, grammar)
@@ -597,11 +646,14 @@ def docx_table_grids(pages, grammar):
 def build_table_grids(pages, grammar=None):
     grammar = grammar or load_grammar()[0]
     diagnostics = GridBuildDiagnostics(pages_seen=len(pages))
+    region_provider = DeterministicRegionProvider()
     tables = []
     if any(page.node_type == "table_row" for page in pages):
         tables.extend(docx_table_grids(pages, grammar))
     else:
         for page in pages:
+            regions = region_provider.detect(page)
+            diagnostics.regions_detected.extend(region.to_dict() for region in regions)
             page_tables, reasons = grids_from_page(page, grammar)
             if not page_tables:
                 if reasons or page.visual_table_evidence or amount_tokens(page.raw or page.text):
@@ -614,6 +666,14 @@ def build_table_grids(pages, grammar=None):
             diagnostics.table_candidates += len(page_tables)
             if len(page_tables) > 1:
                 diagnostics.multi_table_pages.append(page.page_number)
+            for table in page_tables:
+                region = region_for_bbox(regions, table.bbox)
+                if region is not None:
+                    table.evidence[0]["region_id"] = region.id
+                    table.evidence[0]["region_method"] = region.method
+                    for row in table.rows:
+                        for cell in row.cells:
+                            cell.region_id = region.id
             tables.extend(page_tables)
     diagnostics.tables_recovered = len(tables)
     _link_continuations(tables)

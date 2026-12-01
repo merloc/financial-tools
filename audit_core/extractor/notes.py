@@ -17,7 +17,9 @@ from decimal import Decimal
 from typing import Any, Iterable
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
-from audit_core.extraction.amounts import detect_currency_unit
+from audit_core.extraction.amounts import amount_tokens, detect_currency_unit
+from audit_core.extraction.coverage import load_extraction_policy
+from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox
 
 from .facts import _match_concept, _period_object, row_note_reference
 from .grid import _inherit_continuation_headers, _make_grid, visual_lines
@@ -103,6 +105,40 @@ def _heading(line):
     return None
 
 
+def _unnumbered_title(line, following_lines) -> str:
+    title = _compact(line.text)
+    if not title or not 2 <= len(title) <= 40:
+        return ""
+    if not re.search(r"[\u3400-\u9fff]", title):
+        return ""
+    if re.search(r"20\d{2}|单位|單位|项目|項目|期末余额|期末餘額|期初余额|期初餘額", title):
+        return ""
+    if amount_tokens(title):
+        return ""
+    header_markers = (
+        "期末余额", "期末餘額", "期初余额", "期初餘額", "本年", "上年",
+        "金额", "金額", "账面价值", "賬面價值", "账面余额", "賬面餘額",
+        "增减", "增減", "附注", "附註",
+    )
+    if any(marker in title for marker in header_markers):
+        return ""
+    numeric_following = sum(
+        bool(amount_tokens(item.text))
+        for item in following_lines
+    )
+    return title if numeric_following >= 2 else ""
+
+
+def _unnumbered_heading(lines):
+    for index, line in enumerate(lines[:-1]):
+        title = _unnumbered_title(line, lines[index + 1:index + 7])
+        if not title:
+            continue
+        identity = hashlib.sha256(normalize_text(title).encode("utf-8")).hexdigest()[:8]
+        return index, f"AUTO-{identity}", title
+    return None
+
+
 def _main_scopes(main_facts):
     return {
         str(fact.scope) for fact in main_facts
@@ -119,6 +155,8 @@ def discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown") -
     parent_title = ""
     pending_number = None
     previous_head: NoteHead | None = None
+    notes_policy = load_extraction_policy().get("notes") or {}
+    allow_unnumbered = bool(notes_policy.get("allow_unnumbered_headings", True))
     for number in sorted(note_page_numbers):
         page = next((item for item in pages if item.page_number == number), None)
         if page is None:
@@ -158,6 +196,11 @@ def discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown") -
                 parent_label = ""
             continuation = any(marker in line.text for marker in ("续", "續"))
             heading_starts.append((index, reference, title, parent_label, continuation))
+        if not heading_starts and allow_unnumbered:
+            unnumbered = _unnumbered_heading(lines)
+            if unnumbered is not None:
+                start, reference, title = unnumbered
+                heading_starts.append((start, reference, title, "", False))
         if not heading_starts:
             if previous_head is not None and previous_head.page is not None and number == previous_head.page + 1:
                 heads.append(NoteHead(
@@ -177,7 +220,8 @@ def discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown") -
                 parent_reference=reference if parent_label else "",
                 parent_title=parent_label,
                 continuation=continuation,
-                scope_basis="explicit_scope_heading" if page_scope != "unknown" else "fallback",
+                scope_basis=("unnumbered_title" if reference.startswith("AUTO-")
+                             else "explicit_scope_heading" if page_scope != "unknown" else "fallback"),
                 source_method=page.method, source_confidence=float(page.confidence or 0),
             )
             heads.append(head)
@@ -210,6 +254,13 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
         return None, reason
     identity = f"{head.scope}:{head.reference}:{head.page}:{head.start}:{head.title}"
     table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    region = region_for_bbox(DeterministicRegionProvider().detect(page), table.bbox)
+    if region is not None:
+        table.evidence[0]["region_id"] = region.id
+        table.evidence[0]["region_method"] = region.method
+        for row in table.rows:
+            for cell in row.cells:
+                cell.region_id = region.id
     table.title = head.title
     table.statement_type = NOTE_STATEMENT
     table.scope = head.scope if head.scope != "unknown" else table.scope
@@ -513,6 +564,9 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,
+                    "label_source": cell.label_source,
+                    "amount_source": cell.amount_source,
+                    "region_id": getattr(cell, "region_id", ""),
                 },
             )
             note_facts.append(fact)

@@ -209,6 +209,32 @@ class TableGridColumn:
 
 
 @dataclass
+class TableRegion:
+    id: str
+    page: int | None
+    bbox: list[float] | None
+    kind: str
+    confidence: float
+    method: str
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TableRegion":
+        return cls(
+            id=str(data.get("id") or ""),
+            page=data.get("page"),
+            bbox=_bbox(data.get("bbox")),
+            kind=str(data.get("kind") or "table_region"),
+            confidence=float(data.get("confidence") or 0),
+            method=str(data.get("method") or "deterministic"),
+            evidence=dict(data.get("evidence") or {}),
+        )
+
+
+@dataclass
 class TableGrid:
     id: str
     page: int | None
