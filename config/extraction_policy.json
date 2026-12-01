@@ -7,12 +7,12 @@
     "image_area_ratio_trigger": 0.45
   },
   "ocr": {
-    "page_budget": 40,
-    "section_budget": 20,
-    "primary_budget": 14,
-    "notes_budget": 14,
-    "supplement_budget": 6,
-    "other_budget": 4,
+    "page_budget": 10,
+    "section_budget": 6,
+    "primary_budget": 4,
+    "notes_budget": 6,
+    "supplement_budget": 2,
+    "other_budget": 2,
     "min_accept_numeric_gain": 2,
     "min_confidence": 0.45,
     "resolution_scale": 2.0,
