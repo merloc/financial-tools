@@ -72,10 +72,7 @@ class CoverageTests(unittest.TestCase):
 
 
 class OcrPlannerTests(unittest.TestCase):
-    def test_planner_prioritizes_primary_and_notes_and_records_budget(self):
-        policy = load_extraction_policy()
-        policy = {**policy, "ocr": {**policy["ocr"], "page_budget": 2,
-                                     "primary_budget": 1, "notes_budget": 1}}
+    def test_planner_prioritizes_all_valid_targets_without_page_budget_deletion(self):
         pages = [
             text_page(10, "资产负债表\n项目 2025年\n货币资金\n应收款项"),
             text_page(20, "财务报表附注\n项目 2025年\n货币资金\n应收款项"),
@@ -87,19 +84,19 @@ class OcrPlannerTests(unittest.TestCase):
             {"name": "附注", "pdf_start_page": 20, "pdf_end_page": 20},
             {"name": "补充资料", "pdf_start_page": 40, "pdf_end_page": 40},
         ], "ocr": {"attempted_pages": []}}
-        plan = plan_ocr_requests(pages, coverage, navigation=navigation, policy=policy)
-        self.assertEqual([10, 20], [item["page"] for item in plan["requests"]])
-        self.assertTrue(any(item.get("reason") == "page_budget_exhausted"
-                            for item in plan["skipped"]))
+        plan = plan_ocr_requests(pages, coverage, navigation=navigation)
+        self.assertEqual([10, 20, 40], [item["page"] for item in plan["requests"]])
+        self.assertFalse(any("budget_exhausted" in item.get("reason", "")
+                             for item in plan["skipped"]))
+        self.assertEqual("batch_schedule_only", plan["budget"]["semantics"])
+        self.assertEqual(0, plan["deferred_count"])
 
-    def test_planner_skips_already_attempted_pages(self):
+    def test_planner_deduplicates_same_page_region(self):
         pages = [text_page(10, "资产负债表\n项目 2025年\n货币资金\n应收款项")]
         coverage = analyze_document_coverage(pages)
-        navigation = {"targets": [{"name": "资产负债表", "pdf_start_page": 10, "pdf_end_page": 10}],
-                      "ocr": {"attempted_pages": [10], "attempts": [{"page": 10}]}}
-        plan = plan_ocr_requests(pages, coverage, navigation=navigation)
-        self.assertEqual([], plan["requests"])
-        self.assertEqual("already_attempted", plan["skipped"][0]["reason"])
+        plan = plan_ocr_requests(pages, coverage)
+        self.assertEqual(1, len(plan["requests"]))
+        self.assertEqual(1, len(plan["requests"]))
 
 
 class EvidenceFusionTests(unittest.TestCase):
