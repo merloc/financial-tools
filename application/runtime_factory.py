@@ -17,6 +17,7 @@ from audit_core import TerminologyStore
 from audit_core.extraction import document as document_module
 from audit_core.extraction import navigation as navigation_module
 from audit_core.extraction.document import extract_document
+from audit_core.extraction.providers import build_provider_registry
 from audit_core.extractor import GenericExtractionPipeline
 
 from application.processing_service import ProcessingService, runtime_diagnostics
@@ -66,6 +67,8 @@ class AuditRuntime:
     grammar_hash: str = ""
     note_rules_hash: str = ""
     present_rules_hash: str = ""
+    extraction_policy_hash: str = ""
+    provider_diagnostics: dict[str, Any] = field(default_factory=dict)
     ocr_enabled: bool = True
     ocr_available: bool = False
     ocr_languages: tuple[str, ...] = ()
@@ -96,6 +99,8 @@ def build_runtime(
     task_service = TaskService(tasks_dir, current_version=version)
     task_service.terminology_loader = lambda: terminology
     runtime_info = runtime_diagnostics(version)
+    provider_registry = build_provider_registry(terminology=terminology)
+    runtime_info["providers"] = provider_registry.to_diagnostics()
     extract_fn = extract_document if ocr_enabled else _extract_without_ocr
     processing_service = ProcessingService(
         task_service=task_service,
@@ -113,6 +118,7 @@ def build_runtime(
     note_rules = root_path / "config" / "note_aliases.json"
     presentation_rules = root_path / "config" / "presentation_rules.json"
     grammar = root_path / "config" / "generic_table_grammar.json"
+    extraction_policy = root_path / "config" / "extraction_policy.json"
     return AuditRuntime(
         root=root_path,
         work_dir=work,
@@ -129,6 +135,8 @@ def build_runtime(
         grammar_hash=_digest(grammar) if grammar.is_file() else "",
         note_rules_hash=_digest(note_rules) if note_rules.is_file() else "",
         present_rules_hash=_digest(presentation_rules) if presentation_rules.is_file() else "",
+        extraction_policy_hash=_digest(extraction_policy) if extraction_policy.is_file() else "",
+        provider_diagnostics=provider_registry.to_diagnostics(),
         ocr_enabled=ocr_enabled,
         ocr_available=bool(tesseract.get("installed")),
         ocr_languages=languages,

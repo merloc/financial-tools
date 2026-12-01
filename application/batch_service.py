@@ -888,6 +888,8 @@ class BatchService:
             "grammar_hash": runtime.grammar_hash if runtime else "",
             "note_rules_hash": runtime.note_rules_hash if runtime else "",
             "presentation_rules_hash": runtime.present_rules_hash if runtime else "",
+            "extraction_policy_hash": runtime.extraction_policy_hash if runtime else "",
+            "provider_runtime": runtime.provider_diagnostics if runtime else {},
             "acceptance_config_hash": acceptance_hash,
             "ocr_runtime": runtime.runtime_diagnostics.get("tesseract", {}) if runtime else {},
             "python_version": platform.python_version(),
