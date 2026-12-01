@@ -205,14 +205,14 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None, defer_ocr=Fal
                 _image_region_candidates(page_dict.get("blocks", []), page.rect),
                 seen_region_images,
             )
-            for region, signature in selected_regions:
+            for region in selected_regions:
                 image_regions.append({
                     "bbox": list(region),
-                    "signature": ":".join(str(item) for item in signature if item is not None),
+                    "signature": ":".join(str(round(float(item), 2)) for item in region),
                 })
             skipped_ocr_regions.extend(
                 {"bbox": list(region), "reason": "repeated_image"}
-                for region, _ in skipped_regions
+                for region in skipped_regions
             )
             sparse_text = len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20)
             if defer_ocr:
@@ -232,7 +232,7 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None, defer_ocr=Fal
                 elif len("".join(text.split())) < 30:
                     method, confidence = "unreadable", 0.0
             else:
-                for region, _ in selected_regions:
+                for region in selected_regions:
                     ocr_text, ocr_confidence, ocr_method, ocr_words = ocr_executor(page, clip=region)
                     ocr_regions.append({"bbox": list(region), "method": ocr_method,
                                         "confidence": round(ocr_confidence, 3),
