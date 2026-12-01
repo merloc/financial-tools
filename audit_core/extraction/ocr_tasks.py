@@ -454,7 +454,15 @@ class TableAmountCandidateClassifier:
         has_header = bool(header_rows)
         structure_score = 0.0
         structure_reasons: list[str] = []
-        if visual:
+        # A renderer supplied visual hint is only a candidate signal.  It can
+        # also be present on ordinary pages because of decorative rules or
+        # layout segmentation.  Promote it to table structure only when the
+        # page has independent tabular evidence.
+        visual_table_signal = bool(
+            visual and (has_header or amount_cell_rows >= min_rows
+                        or len(numeric_columns) >= min_columns)
+        )
+        if visual_table_signal:
             structure_score = max(structure_score, 0.90)
             structure_reasons.append("visual_grid")
         if numeric_columns and text_columns and aligned_amount_rows >= min_rows:
@@ -517,7 +525,7 @@ class TableAmountCandidateClassifier:
                     ["table_structure_without_financial_signal", "known_non_financial_heading"],
                     {"amount_tokens": amount_count, "has_header": has_header},
                 )
-            if numeric_rows >= 2 and not has_header and amount_count >= int(self.policy.get("min_amount_tokens", 2)):
+            if amount_cell_rows >= min_rows and not has_header and amount_count >= int(self.policy.get("min_amount_tokens", 2)):
                 return self._result(
                     "table_header_gap", True, 0.75,
                     ["table_structure_present", "period_or_currency_header_missing"],
@@ -529,10 +537,10 @@ class TableAmountCandidateClassifier:
                      "structure_score": structure_score,
                      "table_regions": len(regions)},
                 )
-            if coverage.status != "native_sufficient":
+            if coverage.status != "native_sufficient" and has_header:
                 return self._result(
                     "table_amount_gap", True, 0.9,
-                    ["table_structure_present", "amount_coverage_insufficient"],
+                    ["table_header_present", "amount_coverage_insufficient"],
                     {"numeric_rows": numeric_rows, "amount_tokens": amount_count,
                      "aligned_amount_rows": aligned_amount_rows,
                      "amount_cell_rows": amount_cell_rows,

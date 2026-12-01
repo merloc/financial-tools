@@ -31,7 +31,15 @@ class CandidateClassifierTests(unittest.TestCase):
         self.classifier = TableAmountCandidateClassifier(load_extraction_policy())
 
     def test_table_without_amounts_requires_ocr(self):
-        value = page(1, "资产负债表\n项目 2025年 2024年\n货币资金\n应收账款\n存货\n合计", visual=True)
+        words = [
+            {"text": "项目", "bbox": [40, 90, 100, 102]},
+            {"text": "2025年", "bbox": [300, 90, 360, 102]},
+            {"text": "2024年", "bbox": [430, 90, 490, 102]},
+            {"text": "货币资金", "bbox": [40, 120, 130, 132]},
+            {"text": "应收账款", "bbox": [40, 150, 130, 162]},
+            {"text": "存货", "bbox": [40, 180, 100, 192]},
+        ]
+        value = page(1, "资产负债表\n项目 2025年 2024年\n货币资金\n应收账款\n存货\n合计", words=words, visual=True)
         coverage = analyze_document_coverage([value])[0]
         geometry = PageGeometryBuilder().build(value, coverage)
         result = self.classifier.classify(value, coverage, geometry)
@@ -59,6 +67,25 @@ class CandidateClassifierTests(unittest.TestCase):
             {"text": "并通过其他成员公司管理保险资金。", "bbox": [40, 190, 370, 202]},
         ]
         value = page(4, text, words=words)
+        coverage = analyze_document_coverage([value])[0]
+        result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
+        self.assertEqual("prose_no_amount", result["status"])
+        self.assertFalse(result["requires_ocr"])
+
+    def test_visual_layout_lines_do_not_promote_prose_without_table_header(self):
+        text = (
+            "二零二四年年报\n前导信息\n核心竞争力\n历史悠久 品牌卓越\n"
+            "中国人寿的前身于1949年10月经中央政府批准组建，是国内最早经营保险业务的企业之一。\n"
+            "经改制重组后，本公司先后在境外和境内上市，持续完善公司治理并提升经营效率。\n"
+            "公司坚持以客户为中心，持续推进产品创新和服务升级。"
+        )
+        words = [
+            {"text": "二零二四年年报", "bbox": [300, 70, 420, 82]},
+            {"text": "前导信息", "bbox": [40, 100, 110, 112]},
+            {"text": "1949年10月", "bbox": [300, 140, 380, 152]},
+            {"text": "上市公司治理", "bbox": [40, 170, 180, 182]},
+        ]
+        value = page(6, text, words=words, visual=True)
         coverage = analyze_document_coverage([value])[0]
         result = self.classifier.classify(value, coverage, PageGeometryBuilder().build(value, coverage))
         self.assertEqual("prose_no_amount", result["status"])
