@@ -96,9 +96,16 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
         except (AttributeError, TypeError, ValueError):
             candidates = []
     if len(candidates) > 1:
-        return "", "", "", ["concept_ambiguous"]
+        return "", "", f"ambiguous:{len(candidates)}", ["concept_ambiguous"]
     if len(candidates) == 1:
         winner = candidates[0]
+        score = float(winner.get("match_score") or 0)
+        if winner.get("requires_review") or score < 0.94:
+            return (
+                "", "",
+                f"{winner.get('match_basis') or 'candidate'}:{score:.3f}",
+                ["concept_candidate_review"],
+            )
         return (
             str(winner.get("id") or ""),
             str(winner.get("standard_name") or ""),

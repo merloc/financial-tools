@@ -352,6 +352,8 @@ def _term(terminology, label):
     if len(matches) != 1:
         return "", "", ""
     winner = matches[0]
+    if winner.get("requires_review") or float(winner.get("match_score") or 0) < 0.94:
+        return "", "", f"{winner.get('match_basis') or 'candidate'}:{float(winner.get('match_score') or 0):.3f}"
     return str(winner.get("id") or ""), str(winner.get("standard_name") or ""), str(
         winner.get("match_basis") or "terminology"
     )

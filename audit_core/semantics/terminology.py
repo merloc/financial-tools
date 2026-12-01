@@ -9,13 +9,23 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from copy import deepcopy
+from difflib import SequenceMatcher
 from pathlib import Path
 
 SCHEMA_VERSION = 1
 SUPPORTED_SCHEMA_VERSIONS = {1, 2}
 OVERLAY_DOCUMENT_TYPE = "terminology_overlay"
 REQUIRED = {"id", "standard_name", "category", "statements", "aliases", "industries", "value_type", "enabled"}
+FUZZY_MIN_SCORE = 0.72
+AUTO_BIND_MIN_SCORE = 0.94
+CHINESE_COMPAT = str.maketrans({
+    "資": "资", "產": "产", "負": "负", "債": "债", "權": "权", "現": "现",
+    "損": "损", "營": "营", "總": "总", "額": "额", "應": "应", "證": "证",
+    "單": "单", "報": "报", "預": "预", "錄": "录", "國": "国", "餘": "余",
+    "賬": "账", "淨": "净", "萬": "万", "億": "亿", "貨": "货", "幣": "币",
+})
 
 
 class TerminologyStore:
@@ -210,14 +220,26 @@ class TerminologyStore:
             aliases.extend(term["aliases"])
         return tuple(dict.fromkeys(aliases))
 
-    def match(self, label, statement=None, industry=None):
-        """Return exact, alias and configured-variant matches with explanations."""
-        def normalize(value):
-            value = re.sub(r"\s+", "", str(value or ""))
-            value = value.replace("（", "(").replace("）", ")").replace("：", ":")
-            return value.casefold()
+    @staticmethod
+    def normalize_label(value):
+        text = unicodedata.normalize("NFKC", str(value or "")).translate(CHINESE_COMPAT)
+        text = re.sub(r"\s+", "", text).casefold()
+        text = text.replace("（", "(").replace("）", ")").replace("：", ":")
+        text = re.sub(r"[\(\[（【].*?[\)\]）】]", "", text)
+        return re.sub(r"[^0-9a-z\u3400-\u9fff]", "", text)
 
-        normalized = normalize(label)
+    @staticmethod
+    def _similarity(left, right):
+        if not left or not right:
+            return 0.0
+        sequence = SequenceMatcher(None, left, right).ratio()
+        character_sets = set(left), set(right)
+        jaccard = len(character_sets[0] & character_sets[1]) / len(character_sets[0] | character_sets[1])
+        return max(sequence, jaccard * 0.85 + sequence * 0.15)
+
+    def match(self, label, statement=None, industry=None):
+        """Return exact, normalized and conservative fuzzy candidates."""
+        normalized = self.normalize_label(label)
         candidates = []
         for term in self.entries:
             if not term["enabled"]:
@@ -226,17 +248,41 @@ class TerminologyStore:
                 continue
             if industry and term["industries"] and industry not in term["industries"]:
                 continue
-            names = [(term["standard_name"], "exact"), *((name, "alias") for name in term["aliases"]), *((name, "variant") for name in term.get("variants", []))]
+            names = [
+                (term["standard_name"], "exact"),
+                *((name, "alias") for name in term["aliases"]),
+                *((name, "variant") for name in term.get("variants", [])),
+            ]
+            best = None
             for name, basis in names:
-                if normalize(name) != normalized:
-                    continue
-                candidates.append({
-                    "id": term["id"], "standard_name": term["standard_name"],
-                    "category": term["category"], "value_type": term["value_type"],
-                    "level": term.get("level", 0), "priority": term.get("priority", 0),
-                    "match_basis": basis, "match_score": 1.0 if basis == "exact" else 0.95,
-                    "matched_text": name,
-                })
-                break
+                normalized_name = self.normalize_label(name)
+                if normalized_name == normalized:
+                    score = 1.0 if name == label else 0.98
+                    candidate_basis = basis if name == label else "normalized"
+                    best = (score, candidate_basis, name)
+                    break
+                score = self._similarity(normalized, normalized_name)
+                if score >= FUZZY_MIN_SCORE:
+                    candidate = (score, "fuzzy", name)
+                    if best is None or score > best[0]:
+                        best = candidate
+            if best is None:
+                continue
+            score, basis, matched_text = best
+            candidates.append({
+                "id": term["id"], "standard_name": term["standard_name"],
+                "category": term["category"], "value_type": term["value_type"],
+                "level": term.get("level", 0), "priority": term.get("priority", 0),
+                "match_basis": basis, "match_score": round(score, 4),
+                "matched_text": matched_text,
+            })
         candidates.sort(key=lambda item: (-item["match_score"], -item["priority"], item["standard_name"]))
+        candidates = candidates[:5]
+        for index, item in enumerate(candidates):
+            margin = item["match_score"] - (candidates[1]["match_score"] if index == 0 and len(candidates) > 1 else 0.0)
+            item["candidate_count"] = len(candidates)
+            item["requires_review"] = bool(
+                item["match_basis"] == "fuzzy"
+                and (item["match_score"] < AUTO_BIND_MIN_SCORE or margin < 0.08)
+            )
         return candidates
