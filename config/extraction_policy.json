@@ -17,7 +17,9 @@
     "min_confidence": 0.45,
     "resolution_scale": 2.0,
     "allow_full_page": true,
-    "allow_region": true
+    "allow_region": true,
+    "language": "",
+    "psm": 6
   },
   "fusion": {
     "row_y_tolerance_ratio": 0.018,
@@ -38,5 +40,43 @@
     "layout": "deterministic",
     "table_structure": "deterministic",
     "label_resolver": "deterministic"
+  },
+  "candidate_classifier": {
+    "min_table_columns": 2,
+    "min_numeric_rows": 2,
+    "min_label_rows": 2,
+    "min_column_support": 2,
+    "uncertain_defaults_to_ocr": true,
+    "min_amount_tokens": 2
+  },
+  "ocr_planning": {
+    "plan_before_execute": true,
+    "deduplicate_targets": true,
+    "allow_follow_up": true,
+    "max_follow_up_rounds": 2,
+    "deferred_must_resume": true
+  },
+  "region_strategy": {
+    "default": "table_band",
+    "allow_amount_columns_only": true,
+    "amount_columns_only_requires_complete_headers": true,
+    "fallback_chain": [
+      "amount_columns",
+      "table_body",
+      "table_band",
+      "full_page"
+    ]
+  },
+  "ocr_batch": {
+    "max_tasks_per_batch": 8,
+    "max_pixels_per_batch": 12000000,
+    "max_workers": 2,
+    "max_inflight_batches": 1,
+    "single_page_fallback": true
+  },
+  "geometry_cache": {
+    "enabled": true,
+    "max_pages": 512,
+    "stage_timing": true
   }
 }
