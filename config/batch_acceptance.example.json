@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "profile": "strict",
+  "rules": [
+    {
+      "id": "main_table_required",
+      "scope": "file",
+      "metric": "main_statement_count",
+      "operator": ">=",
+      "value": 1,
+      "severity": "warn",
+      "message": "未识别到主表"
+    },
+    {
+      "id": "cell_bound_rate_floor",
+      "scope": "file",
+      "metric": "bound_rate",
+      "operator": ">=",
+      "value": 0.3,
+      "severity": "warn",
+      "message": "金额单元格绑定率偏低"
+    },
+    {
+      "id": "numeric_check_present",
+      "scope": "file",
+      "metric": "numeric_check_count",
+      "operator": ">=",
+      "value": 1,
+      "severity": "warn",
+      "message": "未生成数字勾稽检查"
+    },
+    {
+      "id": "note_linking_when_notes_exist",
+      "scope": "file",
+      "metric": "note_linking_present",
+      "operator": "==",
+      "value": true,
+      "severity": "info",
+      "message": "未发现主表与附注关联"
+    }
+  ]
+}

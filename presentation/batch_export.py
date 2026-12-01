@@ -1,0 +1,594 @@
+"""Batch report generation from stable run results.
+
+Only this module knows JSON/CSV/XLSX/Markdown layout.  It consumes public
+contracts and the presentation-only batch view; it never reads PDFs, invokes
+OCR or imports application services.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+
+from audit_core.contracts.audit_api import ExportArtifact, ExportRequest, ReconciliationRunResult
+from presentation.batch_view import (
+    BatchCheckView,
+    BatchFactView,
+    BatchFileView,
+    BatchMetricView,
+    BatchPendingView,
+    BatchReportView,
+    BatchWarningView,
+)
+
+
+REPORT_SCHEMA_VERSION = 1
+CONTENT_TYPES = {
+    "json": "application/json; charset=utf-8",
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "markdown": "text/markdown; charset=utf-8",
+}
+
+
+def _metric_view(name: str, metric: Any, definitions: dict[str, dict[str, Any]]) -> BatchMetricView:
+    definition = definitions.get(name, {})
+    return BatchMetricView(
+        name=name,
+        value=metric.value,
+        unit=metric.unit,
+        numerator=metric.numerator,
+        denominator=metric.denominator,
+        status=metric.status,
+        definition_version=metric.definition_version,
+        formula=str(definition.get("formula") or ""),
+        zero_policy=str(definition.get("zero_policy") or ""),
+    )
+
+
+def _check_view(item: Any, sha256: str, relative_path: str) -> BatchCheckView:
+    return BatchCheckView(
+        sha256=sha256,
+        relative_path=relative_path,
+        key=item.key,
+        display_id=item.display_id,
+        kind=item.kind,
+        section=item.section,
+        category=item.category,
+        scope=item.scope,
+        period=item.period,
+        title=item.title,
+        description=item.description,
+        formula=item.formula,
+        calculated=item.calculated,
+        disclosed=item.disclosed,
+        difference=item.difference,
+        conclusion=item.conclusion,
+        severity=item.severity,
+        confidence=item.confidence,
+        currency=item.currency,
+        unit=item.unit,
+        resolution_status=item.resolution_status,
+        evidence=list(item.evidence),
+        candidates=list(item.candidates),
+        review=item.review.to_dict() if item.review else None,
+    )
+
+
+def _fact_view(item: dict[str, Any], sha256: str, relative_path: str) -> BatchFactView:
+    evidence = dict(item.get("evidence") or {})
+    return BatchFactView(
+        sha256=sha256,
+        relative_path=relative_path,
+        fact_id=str(item.get("id") or ""),
+        concept_id=str(item.get("concept_id") or ""),
+        raw_amount=str(item.get("raw_amount") or ""),
+        value=str(item.get("value") or ""),
+        scope=str(item.get("scope") or ""),
+        period=dict(item.get("period") or {}),
+        measure_role=str(item.get("measure_role") or ""),
+        currency=str(item.get("currency") or ""),
+        unit=str(item.get("unit") or ""),
+        page=item.get("page"),
+        location=str(item.get("location") or ""),
+        method=str(item.get("method") or ""),
+        confidence=float(item.get("confidence") or 0.0),
+        source_type=str(item.get("source_type") or ""),
+        source_path=[str(path) for path in item.get("source_path") or ()],
+        raw_label=str(evidence.get("raw_label") or ""),
+        statement_type=str(evidence.get("statement_type") or ""),
+        note_reference=str(evidence.get("note_reference") or ""),
+    )
+
+
+def build_report_view(
+    result: ReconciliationRunResult,
+    *,
+    metric_definitions: dict[str, dict[str, Any]] | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> BatchReportView:
+    definitions = metric_definitions or {}
+    files: list[BatchFileView] = []
+    checks: list[BatchCheckView] = []
+    facts: list[BatchFactView] = []
+    pending: list[BatchPendingView] = []
+    failures: list[BatchWarningView] = []
+    warnings: list[BatchWarningView] = []
+    for item in result.files:
+        file_view = BatchFileView(
+            sha256=item.sha256,
+            relative_path=item.relative_path,
+            status=item.status,
+            error=item.error,
+            company=item.company,
+            year=item.year,
+            page_count=item.page_count,
+            duration_seconds=item.duration_seconds,
+            metrics={name: _metric_view(name, metric, definitions)
+                     for name, metric in item.metrics.items()},
+            acceptance_status=item.acceptance.status if item.acceptance else "not_evaluated",
+            failures=list(item.acceptance.failures) if item.acceptance else [],
+            warnings=list(item.acceptance.warnings) if item.acceptance else [],
+            artifacts=dict(item.artifacts),
+        )
+        files.append(file_view)
+        for failure in file_view.failures:
+            warnings_entry = BatchWarningView(
+                scope="file", source=item.relative_path,
+                rule_id=str(failure.get("rule_id") or ""),
+                severity=str(failure.get("severity") or "fail"),
+                message=str(failure.get("message") or ""),
+                metric=str(failure.get("metric") or ""),
+                value=failure.get("value"), threshold=failure.get("threshold"),
+            )
+            failures.append(warnings_entry)
+        for warning in file_view.warnings:
+            warnings.append(BatchWarningView(
+                scope="file", source=item.relative_path,
+                rule_id=str(warning.get("rule_id") or warning.get("kind") or ""),
+                severity=str(warning.get("severity") or "warn"),
+                message=str(warning.get("message") or ""),
+                metric=str(warning.get("metric") or ""),
+                value=warning.get("value"), threshold=warning.get("threshold"),
+            ))
+        if item.envelope:
+            checks.extend(
+                _check_view(check, item.sha256, item.relative_path)
+                for check in item.envelope.checks
+            )
+            facts.extend(
+                _fact_view(dict(fact), item.sha256, item.relative_path)
+                for fact in item.envelope.facts
+            )
+        note_diagnostics = dict(item.diagnostics.get("note_fact_producer") or {})
+        for pending_item in note_diagnostics.get("pending_items") or []:
+            pending.append(BatchPendingView(
+                sha256=item.sha256, relative_path=item.relative_path,
+                item=dict(pending_item) if isinstance(pending_item, dict) else {"value": pending_item},
+            ))
+    for failure in result.acceptance.failures:
+        failures.append(BatchWarningView(
+            scope=str(failure.get("scope") or "run"), source="",
+            rule_id=str(failure.get("rule_id") or ""),
+            severity=str(failure.get("severity") or "fail"),
+            message=str(failure.get("message") or ""),
+            metric=str(failure.get("metric") or ""),
+            value=failure.get("value"), threshold=failure.get("threshold"),
+        ))
+    for warning in result.acceptance.warnings:
+        warnings.append(BatchWarningView(
+            scope=str(warning.get("scope") or "run"), source=str(warning.get("source") or ""),
+            rule_id=str(warning.get("rule_id") or warning.get("kind") or ""),
+            severity=str(warning.get("severity") or "warn"),
+            message=str(warning.get("message") or ""),
+            metric=str(warning.get("metric") or ""),
+            value=warning.get("value"), threshold=warning.get("threshold"),
+        ))
+    return BatchReportView(
+        schema_version=REPORT_SCHEMA_VERSION,
+        run_id=result.run_id,
+        status=result.status,
+        app_version=result.app_version,
+        api_version=result.api_version,
+        pipeline_version=result.pipeline_version,
+        started_at=result.started_at,
+        finished_at=result.finished_at,
+        duration_seconds=result.duration_seconds,
+        input_root=result.input_root,
+        output_dir=result.output_dir,
+        run_metrics={name: _metric_view(name, metric, definitions)
+                     for name, metric in result.metrics.items()},
+        files=files,
+        checks=checks,
+        facts=facts,
+        pending=pending,
+        failures=failures,
+        warnings=warnings,
+        acceptance=result.acceptance.to_dict(),
+        comparison=result.comparison.to_dict() if result.comparison else None,
+        artifacts=dict(result.artifacts),
+        manifest=dict(manifest or {}),
+    )
+
+
+def _json_bytes(view: BatchReportView) -> bytes:
+    payload = {
+        "export_schema_version": REPORT_SCHEMA_VERSION,
+        "report": {
+            "run_id": view.run_id,
+            "status": view.status,
+            "app_version": view.app_version,
+            "api_version": view.api_version,
+            "pipeline_version": view.pipeline_version,
+            "started_at": view.started_at,
+            "finished_at": view.finished_at,
+            "duration_seconds": view.duration_seconds,
+            "input_root": view.input_root,
+            "output_dir": view.output_dir,
+            "metrics": {
+                name: {
+                    "value": metric.value, "unit": metric.unit,
+                    "numerator": metric.numerator, "denominator": metric.denominator,
+                    "status": metric.status, "definition_version": metric.definition_version,
+                }
+                for name, metric in view.run_metrics.items()
+            },
+            "files": [
+                {
+                    "sha256": file.sha256, "relative_path": file.relative_path,
+                    "status": file.status, "error": file.error, "company": file.company,
+                    "year": file.year, "page_count": file.page_count,
+                    "duration_seconds": file.duration_seconds,
+                    "metrics": {
+                        name: {"value": metric.value, "status": metric.status,
+                               "unit": metric.unit, "numerator": metric.numerator,
+                               "denominator": metric.denominator}
+                        for name, metric in file.metrics.items()
+                    },
+                    "acceptance_status": file.acceptance_status,
+                    "failures": file.failures, "warnings": file.warnings,
+                    "artifacts": file.artifacts,
+                }
+                for file in view.files
+            ],
+            "checks": [check.__dict__ for check in view.checks],
+            "facts": [fact.__dict__ for fact in view.facts],
+            "pending": [item.item for item in view.pending],
+            "failures": [item.__dict__ for item in view.failures],
+            "warnings": [item.__dict__ for item in view.warnings],
+            "acceptance": view.acceptance,
+            "comparison": view.comparison,
+            "artifacts": view.artifacts,
+            "manifest": view.manifest,
+        },
+    }
+    return (json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n").encode("utf-8")
+
+
+def _write_csv_files(view: BatchReportView, output_dir: Path, request: ExportRequest) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    file_results_path = output_dir / "file_results.csv"
+    metric_names = sorted({name for file in view.files for name in file.metrics})
+    with file_results_path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        headers = [
+            "sha256", "relative_path", "status", "company", "year", "page_count",
+            "duration_seconds", "acceptance_status", "error", *metric_names,
+        ]
+        writer.writerow(headers)
+        for file in view.files:
+            writer.writerow([
+                file.sha256, file.relative_path, file.status, file.company, file.year,
+                file.page_count, file.duration_seconds, file.acceptance_status, file.error,
+                *[file.metrics.get(name).value if file.metrics.get(name) else None
+                  for name in metric_names],
+            ])
+    with (output_dir / "metrics.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["scope", "identity", "metric", "value", "unit", "numerator",
+                         "denominator", "status", "definition_version"])
+        for name, metric in view.run_metrics.items():
+            writer.writerow(["run", view.run_id, name, metric.value, metric.unit,
+                             metric.numerator, metric.denominator, metric.status,
+                             metric.definition_version])
+        for file in view.files:
+            for name, metric in file.metrics.items():
+                writer.writerow(["file", file.sha256, name, metric.value, metric.unit,
+                                 metric.numerator, metric.denominator, metric.status,
+                                 metric.definition_version])
+    if request.include_checks:
+        with (output_dir / "checks.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "sha256", "relative_path", "key", "display_id", "kind", "section",
+                "category", "scope", "period", "title", "formula", "calculated",
+                "disclosed", "difference", "conclusion", "severity", "confidence",
+                "currency", "unit", "resolution_status", "evidence", "review",
+            ])
+            for check in view.checks:
+                writer.writerow([
+                    check.sha256, check.relative_path, check.key, check.display_id,
+                    check.kind, check.section, check.category, check.scope, check.period,
+                    check.title, check.formula, check.calculated, check.disclosed,
+                    check.difference, check.conclusion, check.severity, check.confidence,
+                    check.currency, check.unit, check.resolution_status,
+                    json.dumps(check.evidence, ensure_ascii=False),
+                    json.dumps(check.review, ensure_ascii=False) if check.review else "",
+                ])
+    if request.include_facts:
+        with (output_dir / "facts.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "sha256", "relative_path", "fact_id", "concept_id", "raw_amount", "value",
+                "scope", "period", "measure_role", "currency", "unit", "page", "location",
+                "method", "confidence", "source_type", "source_path", "raw_label",
+                "statement_type", "note_reference",
+            ])
+            for fact in view.facts:
+                writer.writerow([
+                    fact.sha256, fact.relative_path, fact.fact_id, fact.concept_id,
+                    fact.raw_amount, fact.value, fact.scope,
+                    json.dumps(fact.period, ensure_ascii=False), fact.measure_role,
+                    fact.currency, fact.unit, fact.page, fact.location, fact.method,
+                    fact.confidence, fact.source_type,
+                    json.dumps(fact.source_path, ensure_ascii=False), fact.raw_label,
+                    fact.statement_type, fact.note_reference,
+                ])
+    if request.include_pending:
+        with (output_dir / "pending.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["sha256", "relative_path", "item"])
+            for item in view.pending:
+                writer.writerow([item.sha256, item.relative_path,
+                                 json.dumps(item.item, ensure_ascii=False)])
+    with (output_dir / "failures_warnings.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["scope", "source", "severity", "rule_id", "metric", "value",
+                         "threshold", "message"])
+        for item in [*view.failures, *view.warnings]:
+            writer.writerow([item.scope, item.source, item.severity, item.rule_id,
+                             item.metric, item.value, item.threshold, item.message])
+    return file_results_path
+
+
+def _style_sheet(sheet: Any) -> None:
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for cell in sheet[1]:
+        cell.fill = PatternFill("solid", fgColor="17343B")
+        cell.font = Font(color="FFFFFF", bold=True)
+    for column in sheet.columns:
+        letter = column[0].column_letter
+        width = max((len(str(cell.value or "")) for cell in list(column)[:100]), default=8)
+        sheet.column_dimensions[letter].width = min(54, max(12, width + 2))
+
+
+def _append_sheet(workbook: Workbook, title: str, headers: list[str], rows: Iterable[Iterable[Any]]) -> Any:
+    sheet = workbook.create_sheet(title)
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(["" if value is None else value for value in row])
+    _style_sheet(sheet)
+    return sheet
+
+
+def _xlsx_bytes(view: BatchReportView) -> bytes:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    _append_sheet(
+        workbook,
+        "批次汇总",
+        ["文件", "SHA256", "状态", "公司", "年度", "页数", "耗时(秒)", "事实数",
+         "检查项", "关键指标", "验收状态", "错误"],
+        [[
+            file.relative_path, file.sha256, file.status, file.company, file.year,
+            file.page_count, file.duration_seconds,
+            file.metrics.get("fact_count").value if file.metrics.get("fact_count") else None,
+            file.metrics.get("check_count").value if file.metrics.get("check_count") else None,
+            "bound_rate={}; note_link_gap_count={}; review_required_count={}".format(
+                file.metrics.get("bound_rate").value if file.metrics.get("bound_rate") else None,
+                file.metrics.get("note_link_gap_count").value if file.metrics.get("note_link_gap_count") else None,
+                file.metrics.get("review_required_count").value if file.metrics.get("review_required_count") else None,
+            ),
+            file.acceptance_status, file.error,
+        ] for file in view.files],
+    )
+    _append_sheet(
+        workbook,
+        "指标明细",
+        ["文件", "指标", "值", "单位", "分子", "分母", "状态", "定义版本", "公式", "零值策略"],
+        [[
+            file.relative_path, metric.name, metric.value, metric.unit, metric.numerator,
+            metric.denominator, metric.status, metric.definition_version, metric.formula,
+            metric.zero_policy,
+        ] for file in view.files for metric in file.metrics.values()],
+    )
+    _append_sheet(
+        workbook,
+        "检查项",
+        ["文件", "检查编号", "类型", "部分", "类别", "口径", "期间", "标题", "公式",
+         "计算值", "披露值", "差异", "结论", "严重程度", "置信度", "页码", "复核状态"],
+        [[
+            check.relative_path, check.display_id or check.key, check.kind, check.section,
+            check.category, check.scope, check.period, check.title, check.formula,
+            check.calculated, check.disclosed, check.difference, check.conclusion,
+            check.severity, check.confidence,
+            ",".join(str(item.get("page")) for item in check.evidence if item.get("page") is not None),
+            check.resolution_status,
+        ] for check in view.checks],
+    )
+    _append_sheet(
+        workbook,
+        "失败与警告",
+        ["作用域", "来源", "严重级别", "规则", "指标", "实际值", "阈值", "说明"],
+        [[
+            item.scope, item.source, item.severity, item.rule_id, item.metric,
+            item.value, item.threshold, item.message,
+        ] for item in [*view.failures, *view.warnings]],
+    )
+    comparison = view.comparison or {}
+    comparison_rows: list[list[Any]] = []
+    for item in comparison.get("regressions", []):
+        comparison_rows.append(["regression", item.get("identity") or item.get("metric"),
+                                item.get("metric"), item.get("baseline"),
+                                item.get("candidate"), item.get("delta")])
+    for item in comparison.get("improvements", []):
+        comparison_rows.append(["improvement", item.get("identity") or item.get("metric"),
+                                item.get("metric"), item.get("baseline"),
+                                item.get("candidate"), item.get("delta")])
+    for item in comparison.get("new_failures", []):
+        comparison_rows.append(["new_failure", item.get("identity"), item.get("failure"),
+                                item.get("baseline_status"), item.get("candidate_status"), ""])
+    for item in comparison.get("resolved_failures", []):
+        comparison_rows.append(["resolved_failure", item.get("identity"), item.get("failure"),
+                                item.get("baseline_status"), item.get("candidate_status"), ""])
+    _append_sheet(
+        workbook, "基线对比",
+        ["类型", "身份/指标", "指标", "基线", "候选", "增减"], comparison_rows,
+    )
+    definitions = sorted(
+        {metric.name: metric for metric in [
+            *view.run_metrics.values(),
+            *(metric for file in view.files for metric in file.metrics.values()),
+        ]}.values(),
+        key=lambda metric: metric.name,
+    )
+    _append_sheet(
+        workbook, "指标定义",
+        ["指标", "定义版本", "公式", "分母", "零值策略"],
+        [[metric.name, metric.definition_version, metric.formula, "", metric.zero_policy]
+         for metric in definitions],
+    )
+    _append_sheet(
+        workbook, "运行配置",
+        ["配置项", "值"],
+        [
+            ["run_id", view.run_id], ["status", view.status],
+            ["app_version", view.app_version], ["api_version", view.api_version],
+            ["pipeline_version", view.pipeline_version], ["input_root", view.input_root],
+            ["output_dir", view.output_dir], ["started_at", view.started_at],
+            ["finished_at", view.finished_at], ["duration_seconds", view.duration_seconds],
+            ["acceptance", json.dumps(view.acceptance, ensure_ascii=False)],
+            ["manifest", json.dumps(view.manifest, ensure_ascii=False)],
+        ],
+    )
+    stream = io.BytesIO()
+    workbook.save(stream)
+    return stream.getvalue()
+
+
+def _markdown_bytes(view: BatchReportView) -> bytes:
+    acceptance = view.acceptance
+    lines = [
+        f"# 批量抽取验收报告 {view.run_id}",
+        "",
+        f"- 批次状态：{view.status}",
+        f"- 验收状态：{acceptance.get('status', 'not_evaluated')}",
+        f"- 文件数：{len(view.files)}",
+        f"- 耗时：{view.duration_seconds:.3f} 秒",
+        f"- 语义准确率：{'已评估' if acceptance.get('accuracy_evaluated') else '未评估'}",
+        f"- 准确率说明：{acceptance.get('accuracy_reason', '')}",
+        "",
+        "## 文件结果",
+        "",
+        "| 文件 | 状态 | 页数 | 事实 | 检查项 | 绑定率 | 验收 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for file in view.files:
+        fact_count = file.metrics.get("fact_count")
+        check_count = file.metrics.get("check_count")
+        bound_rate = file.metrics.get("bound_rate")
+        lines.append(
+            f"| {file.relative_path} | {file.status} | {file.page_count or ''} | "
+            f"{fact_count.value if fact_count else ''} | {check_count.value if check_count else ''} | "
+            f"{bound_rate.value if bound_rate else ''} | {file.acceptance_status} |"
+        )
+    lines.extend(["", "## 失败与警告", ""])
+    entries = [*view.failures, *view.warnings]
+    if entries:
+        for item in entries:
+            lines.append(
+                f"- [{item.severity}] {item.rule_id or item.metric}: {item.message} "
+                f"(实际={item.value}, 阈值={item.threshold})"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "## 产物", ""])
+    for name, path in view.artifacts.items():
+        lines.append(f"- {name}: {path}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+class BatchExporter:
+    """Write one requested batch report format."""
+
+    def export(
+        self,
+        result: ReconciliationRunResult,
+        request: ExportRequest,
+        *,
+        metric_definitions: dict[str, dict[str, Any]] | None = None,
+        manifest: dict[str, Any] | None = None,
+    ) -> ExportArtifact:
+        if request.format not in CONTENT_TYPES:
+            raise ValueError(f"不支持的导出格式: {request.format}")
+        view = build_report_view(
+            result, metric_definitions=metric_definitions, manifest=manifest,
+        )
+        output = Path(request.output_path) if request.output_path else self._default_output(result)
+        if request.format == "csv":
+            directory = output if output.suffix == "" else output.parent
+            target = _write_csv_files(view, directory, request)
+        elif output.suffix.lower() != self._suffix(request.format):
+            output.mkdir(parents=True, exist_ok=True)
+            target = output / self._default_filename(request.format)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            target = output
+        if request.format == "json":
+            payload = _json_bytes(view)
+        elif request.format == "xlsx":
+            payload = _xlsx_bytes(view)
+        elif request.format == "markdown":
+            payload = _markdown_bytes(view)
+        else:
+            payload = b""
+        if payload:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_name(target.name + ".tmp")
+            temp.write_bytes(payload)
+            temp.replace(target)
+        elif not target.exists():
+            raise FileNotFoundError(f"CSV 导出未生成文件: {target}")
+        size = target.stat().st_size
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        return ExportArtifact(
+            format=request.format,
+            path=str(target.resolve()),
+            sha256=digest,
+            size_bytes=size,
+            content_type=CONTENT_TYPES[request.format],
+        )
+
+    @staticmethod
+    def _default_output(result: ReconciliationRunResult) -> Path:
+        if result.output_dir:
+            return Path(result.output_dir) / "reports"
+        return Path.cwd() / "batch_reports"
+
+    @staticmethod
+    def _suffix(format_name: str) -> str:
+        return ".md" if format_name == "markdown" else "." + format_name
+
+    @staticmethod
+    def _default_filename(format_name: str) -> str:
+        return "batch_summary.md" if format_name == "markdown" else "batch_summary." + format_name
+
+
+__all__ = ["BatchExporter", "REPORT_SCHEMA_VERSION", "build_report_view"]

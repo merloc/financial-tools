@@ -28,3 +28,4 @@ temp-user-vocab/
 *.pfx
 *.log
 !config/*.json
+!tests/contracts/*.json

@@ -44,3 +44,16 @@ Windows 可直接双击 `启动工具.bat`：它会检查 Python 依赖、启动
 - `audit_core/extractor/pipeline.py`：只输出事实、表格、报表分区和覆盖诊断，不输出审核结论。
 
 提取结果将表格几何、报表分区和金额单元格写入 `generic_tables`、`generic_statement_sections`、`generic_amount_cells` 与 `generic_extraction`；事实和待复核项只保存在 canonical `result_envelope`/`FactCollection` 中。通用提取失败不会中断已验证的既有审核链。专项测试为 `python -m unittest tests.test_generic_extraction -v`。
+
+## 批量抽取验收工具（源码/内部使用）
+
+方案和冻结接口见 `docs/批量抽取验收工具方案.md` 与 `docs/勾稽关系审计工具架构整理.md`。该工具只用于源码或内部验收环境，不进入客户默认运行路径。
+
+```bash
+python tools/batch_eval.py inventory --input-dir 年报 --output-dir 产出/验收/baseline-inventory
+python tools/batch_eval.py run --input-dir 年报 --output-dir 产出/验收/baseline --profile report
+python tools/batch_eval.py run --input-dir 年报 --output-dir 产出/验收/candidate --profile regression --baseline 产出/验收/baseline
+python tools/batch_eval.py compare --baseline 产出/验收/baseline --candidate 产出/验收/candidate --output-dir 产出/验收/compare
+```
+
+批量运行使用独立 `work/files`、`work/tasks` 和 `work/config`，逐文件复用当前生产处理链，不写入 GUI 的生产任务库。默认输出 `manifest.json`、`audit_result.json`、`inventory.json`、逐文件 task/诊断/CSV 产物，以及 JSON、CSV、XLSX 和 Markdown 汇总报告。无 golden 数据时报告会明确标记语义准确率未评估。
