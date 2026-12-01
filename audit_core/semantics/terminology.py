@@ -276,6 +276,11 @@ class TerminologyStore:
                 "match_basis": basis, "match_score": round(score, 4),
                 "matched_text": matched_text,
             })
+        # Exact and deterministic-normalized matches outrank fuzzy candidates.
+        # Fuzzy search is only a fallback when no exact/normalized term exists.
+        high_confidence = [item for item in candidates if item["match_score"] >= 0.98]
+        if high_confidence:
+            candidates = high_confidence
         candidates.sort(key=lambda item: (-item["match_score"], -item["priority"], item["standard_name"]))
         candidates = candidates[:5]
         for index, item in enumerate(candidates):

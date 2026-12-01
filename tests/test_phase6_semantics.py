@@ -35,6 +35,21 @@ class SemanticMatchingTests(unittest.TestCase):
         self.assertEqual("normalized", basis)
         self.assertEqual([], reasons)
 
+    def test_exact_match_is_not_downgraded_by_similar_terms(self):
+        base = store()
+        entries = [dict(item) for item in base.entries]
+        entries.append({
+            "id": "bs-monetary-assets", "standard_name": "货币资产", "category": "资产",
+            "statements": ["资产负债表"], "aliases": ["货币资产"], "industries": [],
+            "value_type": "amount", "enabled": True, "variants": [], "level": 0,
+            "priority": 0, "parent_id": None, "note_patterns": [],
+        })
+        expanded = TerminologyStore(entries, 1, "test")
+        candidates = expanded.match("货币资金", statement="资产负债表")
+        self.assertEqual(1, len(candidates))
+        self.assertEqual("bs-cash", candidates[0]["id"])
+        self.assertEqual("exact", candidates[0]["match_basis"])
+
     def test_fuzzy_candidate_is_reported_but_not_auto_bound(self):
         candidates = store().match("货币资全", statement="资产负债表")
         self.assertEqual(1, len(candidates))
