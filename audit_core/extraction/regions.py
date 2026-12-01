@@ -147,6 +147,14 @@ class DeterministicRegionProvider:
         return regions
 
 
+def regions_for_page(page: DocumentPage) -> list[TableRegion]:
+    """Return the shared page geometry or compute it once as a fallback."""
+    geometry = page.geometry or {}
+    if "table_regions" in geometry:
+        return [TableRegion.from_dict(item) for item in geometry.get("table_regions") or []]
+    return DeterministicRegionProvider().detect(page)
+
+
 def region_for_bbox(regions: list[TableRegion], bbox: list[float] | None) -> TableRegion | None:
     if not bbox:
         return None

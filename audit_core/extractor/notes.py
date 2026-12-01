@@ -19,7 +19,7 @@ from typing import Any, Iterable
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 from audit_core.extraction.amounts import amount_tokens, detect_currency_unit
 from audit_core.extraction.coverage import load_extraction_policy
-from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox
+from audit_core.extraction.regions import region_for_bbox, regions_for_page
 
 from .facts import _match_concept, _period_object, row_note_reference
 from .grid import _inherit_continuation_headers, _make_grid, visual_lines
@@ -254,7 +254,7 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
         return None, reason
     identity = f"{head.scope}:{head.reference}:{head.page}:{head.start}:{head.title}"
     table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
-    region = region_for_bbox(DeterministicRegionProvider().detect(page), table.bbox)
+    region = region_for_bbox(regions_for_page(page), table.bbox)
     if region is not None:
         table.evidence[0]["region_id"] = region.id
         table.evidence[0]["region_method"] = region.method

@@ -18,7 +18,7 @@ from audit_core.contracts.document import (
     TableRegion,
 )
 
-from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox
+from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox, regions_for_page
 from audit_core.extraction.coverage import load_extraction_policy
 
 from .grammar import load_grammar
@@ -656,8 +656,8 @@ def build_table_grids(pages, grammar=None):
         tables.extend(docx_table_grids(pages, grammar))
     else:
         for page in pages:
-            if page.geometry.get("table_regions"):
-                regions = [TableRegion.from_dict(item) for item in page.geometry["table_regions"]]
+            if "table_regions" in (page.geometry or {}):
+                regions = regions_for_page(page)
                 diagnostics.geometry_cache_hits += 1
             else:
                 regions = region_provider.detect(page)

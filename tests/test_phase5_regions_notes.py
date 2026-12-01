@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from audit_core.contracts.document import DocumentPage, TableRegion
 from audit_core.facts import AmountFact, Period
-from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox
+from audit_core.extraction.regions import DeterministicRegionProvider, region_for_bbox, regions_for_page
 from audit_core.extractor.grid import grid_from_region, load_grammar
 from audit_core.extractor.notes import discover_note_heads, extract_note_facts, extract_note_tables
 
@@ -56,6 +56,8 @@ class DeterministicRegionTests(unittest.TestCase):
         self.assertEqual(region.to_dict(), TableRegion.from_dict(region.to_dict()).to_dict())
         selected = region_for_bbox([region], [10, 20, 80, 90])
         self.assertEqual("REG-1", selected.id)
+        page = DocumentPage(page_number=1, geometry={"table_regions": [region.to_dict()]})
+        self.assertEqual(["REG-1"], [item.id for item in regions_for_page(page)])
 
 
 class UnnumberedNoteTests(unittest.TestCase):

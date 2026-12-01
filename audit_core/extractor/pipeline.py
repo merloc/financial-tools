@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from time import perf_counter
 from audit_core.contracts.document import GenericExtractionResult
 
 from .facts import extract_table_facts
@@ -60,20 +61,27 @@ class GenericExtractionPipeline:
             ocr_plan = {}
             page_geometry = []
             preparation_timings = {}
+        pipeline_started = perf_counter()
         pages = coerce_pages(pages)
+        stage_started = perf_counter()
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
+        grid_seconds = round(perf_counter() - stage_started, 3)
         document_sha256 = str(
             source.get("sha256")
             or (source.get("diagnostics") or {}).get("input", {}).get("sha256")
             or ""
         )
+        stage_started = perf_counter()
         amount_cells, facts, pending = extract_table_facts(
             tables, self.terminology, document_sha256,
             entity=str(meta.get("company") or source.get("company") or ""),
             industry=str(meta.get("industry") or ""),
             profile_hints=self.profile_hints,
         )
+        fact_seconds = round(perf_counter() - stage_started, 3)
+        stage_started = perf_counter()
         sections = build_sections(tables)
+        section_seconds = round(perf_counter() - stage_started, 3)
         bound = sum(cell.status == "bound" for cell in amount_cells)
         total_cells = len(amount_cells)
         diagnostics = {
@@ -114,6 +122,12 @@ class GenericExtractionPipeline:
             "statement_coverage": {
                 statement: sum(table.statement_type == statement for table in tables)
                 for statement in sorted({table.statement_type for table in tables})
+            },
+            "timings": {
+                "grid_seconds": grid_seconds,
+                "fact_extraction_seconds": fact_seconds,
+                "section_seconds": section_seconds,
+                "total_seconds": round(perf_counter() - pipeline_started, 3),
             },
             "boundary": "GENERIC_EXTRACTION_ONLY; no audit conclusion was generated",
         }
