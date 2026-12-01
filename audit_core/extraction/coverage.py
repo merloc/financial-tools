@@ -130,7 +130,10 @@ def analyze_page_coverage(
     if method == "unreadable":
         status = "unreadable"
         reasons.append("text_layer_unreadable")
-    elif image_ratio >= float(thresholds.get("image_area_ratio_trigger", 0.45)):
+    elif (
+        image_ratio >= float(thresholds.get("image_area_ratio_trigger", 0.45))
+        and (len("".join(text.split())) < 30 or cjk < 3)
+    ):
         status = "image_dominated"
         reasons.append("image_area_dominated")
     elif len("".join(text.split())) < 30 or cjk < 3:

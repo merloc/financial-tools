@@ -55,6 +55,13 @@ class CoverageTests(unittest.TestCase):
         coverage = analyze_page_coverage(text_page(1, text), table_region_count=1)
         self.assertEqual("native_sufficient", coverage.status)
 
+    def test_large_background_image_does_not_hide_sufficient_text_layer(self):
+        text = "项目 2025年 2024年\n货币资金 1,000 900\n应收账款 500 400\n合计 1,500 1,300"
+        page = text_page(1, text)
+        page["image_area_ratio"] = 0.8
+        coverage = analyze_page_coverage(page, table_region_count=1)
+        self.assertEqual("native_sufficient", coverage.status)
+
     def test_document_coverage_is_serializable(self):
         pages = [text_page(1, "项目 2025年 2024年\n货币资金"), text_page(2, "图片页")]
         pages[1]["image_area_ratio"] = 0.8

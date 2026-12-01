@@ -410,12 +410,21 @@ class TableAmountCandidateClassifier:
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
             reasons.append("text_layer_gap")
-        if (coverage.status == "image_dominated" or images) and coverage.status != "native_sufficient":
-            if structure or visual or financial or coverage.status == "image_dominated":
-                return self._result("image_table", True, 0.8, ["image_region_requires_ocr"], {
-                    "text_layer_gap": coverage.status != "native_sufficient", "financial_terms": financial,
-                    "visual_table": visual, "image_regions": len(images),
-                })
+        if images and coverage.status == "image_dominated":
+            return self._result("image_table", True, 0.85, ["image_dominated_requires_ocr"], {
+                "text_layer_gap": True, "financial_terms": financial,
+                "visual_table": visual, "image_regions": len(images),
+            })
+        if images and coverage.status in {"unreadable", "sparse_text"} and (structure or visual or financial):
+            return self._result("image_table", True, 0.78, ["sparse_text_with_image_table_signal"], {
+                "text_layer_gap": True, "financial_terms": financial,
+                "visual_table": visual, "image_regions": len(images),
+            })
+        if images and structure and financial and coverage.status != "native_sufficient":
+            return self._result("image_table", True, 0.75, ["image_region_with_table_structure"], {
+                "text_layer_gap": False, "financial_terms": True,
+                "visual_table": visual, "image_regions": len(images),
+            })
         if prose_core_confidence >= 0.80 and cjk >= int(self.policy.get("min_cjk_characters", 20)) \
                 and not strong_table:
             return self._result(
