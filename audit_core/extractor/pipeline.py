@@ -38,6 +38,8 @@ class GenericExtractionPipeline:
             preparation_quality = dict(prepared.quality_report)
             page_coverage = list(prepared.page_coverage)
             ocr_plan = dict(prepared.ocr_plan)
+            page_geometry = list(prepared.page_geometry)
+            preparation_timings = dict(prepared.timings)
         elif pages is None:
             if path is None:
                 raise ValueError("path or pages is required")
@@ -48,12 +50,16 @@ class GenericExtractionPipeline:
             preparation_quality = dict(prepared.quality_report)
             page_coverage = list(prepared.page_coverage)
             ocr_plan = dict(prepared.ocr_plan)
+            page_geometry = list(prepared.page_geometry)
+            preparation_timings = dict(prepared.timings)
         else:
             navigation = {}
             candidate_regions = []
             preparation_quality = {}
             page_coverage = []
             ocr_plan = {}
+            page_geometry = []
+            preparation_timings = {}
         pages = coerce_pages(pages)
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
         document_sha256 = str(
@@ -84,13 +90,18 @@ class GenericExtractionPipeline:
                 "quality": preparation_quality,
                 "page_coverage": page_coverage,
                 "ocr_plan": ocr_plan,
+                "page_geometry": page_geometry,
+                "timings": preparation_timings,
             },
             "coverage": {
                 "statuses": dict(Counter(item.get("status") or "unknown" for item in page_coverage)),
-                "ocr_requested": len(ocr_plan.get("requests") or []),
+                "ocr_requested": len(ocr_plan.get("requests") or ocr_plan.get("targets") or []),
                 "ocr_executed": len(ocr_plan.get("executed") or []),
                 "ocr_failed": len(ocr_plan.get("failed") or []),
                 "ocr_skipped": len(ocr_plan.get("skipped") or []),
+                "ocr_deferred": int(ocr_plan.get("deferred_count") or 0),
+                "ocr_batches": len(ocr_plan.get("batches") or []),
+                "ocr_process_starts": int((ocr_plan.get("execution") or {}).get("process_starts") or 0),
             },
             "grid": grid_diagnostics,
             "tables": len(tables),

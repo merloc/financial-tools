@@ -544,6 +544,11 @@ class OcrTargetPlanner:
             page_coverage = coverage_by_page.get(int(number))
             if page_coverage is None:
                 continue
+            if page_coverage.status == "native_sufficient":
+                skipped.append({"page": number, "source": "coverage",
+                                "reason": "native_sufficient",
+                                "confidence": 1.0})
+                continue
             geometry = self.geometry_builder.build(page, page_coverage)
             classification = self.classifier.classify(page, page_coverage, geometry)
             classifications.append({"page": number, **classification})

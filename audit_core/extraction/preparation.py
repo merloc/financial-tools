@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable
 
 import pymupdf as fitz
@@ -25,8 +26,12 @@ from audit_core.extraction.navigation import (
     recover_target_pages,
 )
 from audit_core.extraction.coverage import analyze_document_coverage, load_extraction_policy
-from audit_core.extraction.evidence import execute_ocr_requests
-from audit_core.extraction.ocr_planner import plan_ocr_requests
+from audit_core.extraction.ocr_executor import execute_ocr_graph
+from audit_core.extraction.ocr_tasks import (
+    OcrTargetPlanner,
+    PageGeometryBuilder,
+    plan_ocr_graph,
+)
 
 
 @dataclass
@@ -39,6 +44,8 @@ class PreparedDocument:
     quality_report: dict[str, Any]
     page_coverage: list[dict[str, Any]] = field(default_factory=list)
     ocr_plan: dict[str, Any] = field(default_factory=dict)
+    page_geometry: list[dict[str, Any]] = field(default_factory=list)
+    timings: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -48,6 +55,8 @@ class PreparedDocument:
             "quality_report": dict(self.quality_report),
             "page_coverage": list(self.page_coverage),
             "ocr_plan": dict(self.ocr_plan),
+            "page_geometry": list(self.page_geometry),
+            "timings": dict(self.timings),
         }
 
     @classmethod
@@ -59,6 +68,8 @@ class PreparedDocument:
             quality_report=dict(data.get("quality_report") or {}),
             page_coverage=list(data.get("page_coverage") or []),
             ocr_plan=dict(data.get("ocr_plan") or {}),
+            page_geometry=list(data.get("page_geometry") or []),
+            timings=dict(data.get("timings") or {}),
         )
 
 
@@ -172,12 +183,22 @@ def _quality_report(pages, navigation, candidate_regions, coverage=None, ocr_pla
         int(item.get("page")): item for item in (coverage or []) if item.get("page") is not None
     }
     page_quality = [_page_quality(page, coverage_by_page.get(page.get("page") or page.get("page_number"))) for page in pages]
-    ocr_attempts = (navigation.get("ocr") or {}).get("attempts") or []
+    ocr_plan = dict(ocr_plan or {})
+    planned_pages = {
+        int(item.get("page")) for item in ocr_plan.get("requests") or []
+        if item.get("page") is not None
+    }
+    executed_pages = {
+        int(item.get("page")) for item in ocr_plan.get("executed") or []
+        if item.get("page") is not None
+    }
+    attempted_pages = sorted(planned_pages | executed_pages)
     return {
         "pages_read": len(pages),
         "methods": dict(Counter(item["method"] for item in page_quality)),
         "ocr_pages": sum(item["ocr_used"] for item in page_quality),
-        "ocr_attempted_pages": sorted({item.get("page") for item in ocr_attempts if item.get("page") is not None}),
+        "ocr_attempted_pages": attempted_pages,
+        "ocr_executed_pages": sorted(executed_pages),
         "ocr_unavailable": not bool(tesseract_runtime()[0]),
         "unreadable_pages": [item["page"] for item in page_quality if item["unreadable"]],
         "suspect_pages": [item["page"] for item in page_quality if item["page_suspect"]],
@@ -197,24 +218,27 @@ def _quality_report(pages, navigation, candidate_regions, coverage=None, ocr_pla
         },
         "page_details": page_quality,
         "coverage": list(coverage or []),
-        "ocr_plan": dict(ocr_plan or {}),
+        "ocr_plan": ocr_plan,
     }
 
 
 def _prepare_pdf_navigation(path: Path, pages, *, ocr_page=None, policy, toc_ocr_budget=None,
-                            target_ocr_budget=None, max_front_pages=None):
+                            target_ocr_budget=None, max_front_pages=None, defer_ocr=True):
+    """Discover navigation targets without starting OCR when deferred."""
     try:
         with fitz.open(path) as document:
             navigation = locate_report(
                 pages, document=document, ocr_page=ocr_page,
                 max_front_pages=max_front_pages, toc_ocr_budget=toc_ocr_budget,
-                policy=policy,
+                policy=policy, defer_ocr=defer_ocr,
             )
-            budget = policy.target_ocr_budget if target_ocr_budget is None else target_ocr_budget
-            recovery = recover_target_pages(
-                pages, navigation.get("targets") or [], document=document,
-                ocr_page=ocr_page, max_attempts=budget, policy=policy,
-            )
+            if not defer_ocr:
+                budget = policy.target_ocr_budget if target_ocr_budget is None else target_ocr_budget
+                recovery = recover_target_pages(
+                    pages, navigation.get("targets") or [], document=document,
+                    ocr_page=ocr_page, max_attempts=budget, policy=policy,
+                )
+                navigation.setdefault("ocr", {}).update(recovery)
     except (OSError, RuntimeError, ValueError) as exc:
         return {
             "status": "unavailable",
@@ -223,11 +247,55 @@ def _prepare_pdf_navigation(path: Path, pages, *, ocr_page=None, policy, toc_ocr
             "targets": [],
             "ocr": {},
         }
-    navigation.setdefault("ocr", {}).update(recovery)
     navigation["status"] = "located" if navigation.get("targets") else "fallback"
     if not navigation.get("targets"):
         navigation["reason"] = "目录未定位到可验证的主表范围，已回退全文扫描"
     return navigation
+
+
+def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeometryBuilder) -> dict[str, Any]:
+    requests: list[dict[str, Any]] = []
+    executed: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    batches: list[dict[str, Any]] = []
+    classifications: list[dict[str, Any]] = []
+    process_starts = 0
+    duration = 0.0
+    for graph in rounds:
+        requests.extend(graph.get("targets") or [])
+        executed.extend(graph.get("executed") or [])
+        failed.extend(graph.get("failed") or [])
+        skipped.extend(graph.get("skipped") or [])
+        batches.extend(graph.get("batches") or [])
+        classifications.extend(graph.get("classifications") or [])
+        execution = graph.get("execution") or {}
+        process_starts += int(execution.get("process_starts") or 0)
+        duration += float(execution.get("duration_seconds") or 0)
+    return {
+        "schema_version": 2,
+        "requests": requests,
+        "executed": executed,
+        "failed": failed,
+        "skipped": skipped,
+        "batches": batches,
+        "classifications": classifications,
+        "rounds": rounds,
+        "target_count": len(requests),
+        "executed_count": len(executed),
+        "failed_count": len(failed),
+        "deferred_count": sum(item.get("status") == "deferred" for item in requests),
+        "deduplicated_count": sum(int(graph.get("deduplicated") or 0) for graph in rounds),
+        "execution": {
+            "process_starts": process_starts,
+            "duration_seconds": round(duration, 3),
+            "batch_count": len(batches),
+            "target_count": len(requests),
+            "executed_count": len(executed),
+            "failed_count": len(failed),
+        },
+        "geometry_cache": geometry_builder.cache.stats(),
+    }
 
 
 def prepare_document(
@@ -248,19 +316,26 @@ def prepare_document(
     fallback.  OCR unavailability never prevents service startup.
     """
     path = Path(path)
-    reader = extract_fn or extract_document
-    pages = list(reader(path, progress_callback=progress_callback) or [])
+    started = perf_counter()
+    if extract_fn is None:
+        pages = list(extract_document(
+            path, progress_callback=progress_callback, defer_ocr=True,
+        ) or [])
+    else:
+        pages = list(extract_fn(path, progress_callback=progress_callback) or [])
+    timings = {"read_seconds": round(perf_counter() - started, 3)}
     for index, page in enumerate(pages):
         page.setdefault("page", page.get("page_number"))
         if page.get("page") is None and page.get("node_type") != "table_row":
             page["page"] = index + 1
 
     extraction_policy = load_extraction_policy()
+    stage = perf_counter()
     if path.suffix.lower() == ".pdf":
         navigation = _prepare_pdf_navigation(
             path, pages, ocr_page=ocr_page, policy=policy,
             toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
-            max_front_pages=max_front_pages,
+            max_front_pages=max_front_pages, defer_ocr=True,
         )
     else:
         navigation = {
@@ -270,29 +345,98 @@ def prepare_document(
             "targets": [],
             "ocr": {},
         }
+    timings["navigation_seconds"] = round(perf_counter() - stage, 3)
+
+    stage = perf_counter()
     candidate_regions = _candidate_regions(pages, navigation)
     page_coverage = analyze_document_coverage(
         pages, regions=candidate_regions, policy=extraction_policy,
     )
+    geometry_builder = PageGeometryBuilder(extraction_policy)
+    page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
+    timings["geometry_and_coverage_seconds"] = round(perf_counter() - stage, 3)
+
     ocr_plan: dict[str, Any] = {}
+    round_graphs: list[dict[str, Any]] = []
     if path.suffix.lower() == ".pdf":
-        ocr_plan = plan_ocr_requests(
-            pages,
-            page_coverage,
-            navigation=navigation,
-            candidate_regions=candidate_regions,
-            policy=extraction_policy,
+        stage = perf_counter()
+        graph = plan_ocr_graph(
+            pages, page_coverage, navigation=navigation,
+            candidate_regions=candidate_regions, policy=extraction_policy,
+            round_number=0,
         )
-        execute_ocr_requests(
-            path, pages, ocr_plan, ocr_page=ocr_page, policy=extraction_policy,
+        timings["ocr_planning_seconds"] = round(perf_counter() - stage, 3)
+        round_graphs.append(graph)
+        if graph.get("targets"):
+            stage = perf_counter()
+            execute_ocr_graph(path, pages, graph, ocr_page=ocr_page, policy=extraction_policy)
+            timings["ocr_execution_seconds"] = round(perf_counter() - stage, 3)
+
+        stage = perf_counter()
+        # Navigation can improve after TOC OCR. Re-run only deterministic
+        # parsing and let follow-up planning decide whether extra OCR is needed.
+        navigation = _prepare_pdf_navigation(
+            path, pages, ocr_page=ocr_page, policy=policy,
+            toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
+            max_front_pages=max_front_pages, defer_ocr=True,
         )
         candidate_regions = _candidate_regions(pages, navigation)
         page_coverage = analyze_document_coverage(
             pages, regions=candidate_regions, policy=extraction_policy,
         )
+        page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
+        timings["ocr_reanalysis_seconds"] = round(perf_counter() - stage, 3)
+
+        planner = OcrTargetPlanner(extraction_policy, geometry_builder=geometry_builder)
+        max_follow_up = int((extraction_policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
+        previous_graph = graph
+        for round_number in range(1, max_follow_up + 1):
+            failed_ids = [str(item.get("target_id")) for item in previous_graph.get("failed") or []
+                          if item.get("target_id")]
+            follow_up = planner.plan_follow_up(
+                pages, page_coverage, previous_graph,
+                round_number=round_number, failed_target_ids=failed_ids,
+            )
+            if not follow_up.get("targets"):
+                break
+            follow_graph = {
+                **follow_up,
+                "targets": [target.to_dict() if hasattr(target, "to_dict") else dict(target)
+                            for target in follow_up.get("targets") or []],
+            }
+            from audit_core.extraction.ocr_tasks import OcrBatchScheduler
+            follow_graph["batches"] = [
+                batch.to_dict() for batch in OcrBatchScheduler(extraction_policy).schedule(follow_graph["targets"])
+            ]
+            follow_graph["target_count"] = len(follow_graph["targets"])
+            follow_graph["batch_count"] = len(follow_graph["batches"])
+            stage = perf_counter()
+            execute_ocr_graph(path, pages, follow_graph, ocr_page=ocr_page, policy=extraction_policy)
+            timings[f"ocr_follow_up_round_{round_number}_seconds"] = round(perf_counter() - stage, 3)
+            round_graphs.append(follow_graph)
+            previous_graph = follow_graph
+            page_coverage = analyze_document_coverage(
+                pages, regions=candidate_regions, policy=extraction_policy,
+            )
+            page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
+
+        ocr_plan = _combined_ocr_plan(round_graphs, geometry_builder)
+        navigation.setdefault("ocr", {}).update({
+            "attempted_pages": sorted({int(item.get("page")) for item in ocr_plan.get("executed") or []
+                                       if item.get("page") is not None}),
+            "attempts": list(ocr_plan.get("executed") or []),
+            "skipped": list(ocr_plan.get("skipped") or []),
+            "deferred_count": int(ocr_plan.get("deferred_count") or 0),
+            "execution": dict(ocr_plan.get("execution") or {}),
+        })
+    else:
+        page_geometry = []
+    timings["total_seconds"] = round(perf_counter() - started, 3)
     coverage_payload = [item.to_dict() for item in page_coverage]
-    for page, coverage in zip(pages, coverage_payload):
+    for index, (page, coverage) in enumerate(zip(pages, coverage_payload)):
         page["coverage"] = coverage
+        if index < len(page_geometry):
+            page["page_geometry"] = page_geometry[index].to_dict()
     quality_report = _quality_report(
         pages, navigation, candidate_regions,
         coverage=coverage_payload, ocr_plan=ocr_plan,
@@ -304,6 +448,8 @@ def prepare_document(
         quality_report=quality_report,
         page_coverage=coverage_payload,
         ocr_plan=ocr_plan,
+        page_geometry=[geometry.to_dict() for geometry in page_geometry],
+        timings=timings,
     )
 
 

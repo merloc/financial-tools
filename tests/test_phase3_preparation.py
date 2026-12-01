@@ -56,18 +56,19 @@ class Phase3PreparationTests(unittest.TestCase):
                 "ocr": {},
             }
 
-        def fake_recover(pages, targets, **kwargs):
-            page = pages[0]
-            page["original_text"] = page["text"]
-            page["original_raw"] = page["raw"]
-            page["raw"] = page["text"] = "合并资产负债表\n单位：人民币百万元\n货币资金 100 90"
-            page["method"] = "target-ocr"
-            page["confidence"] = 0.71
-            page["ocr_alternative"] = {
-                "text": page["raw"], "confidence": 0.71,
-                "method": "ocr", "words": [{"text": "货币资金", "bbox": [10, 50, 80, 60]}],
-            }
-            return {"attempts": [{"page": 1, "before": 0, "after": 2}], "attempted_pages": [1]}
+        def fake_ocr(number):
+            return (
+                "合并资产负债表\n单位：人民币百万元\n货币资金 100 90",
+                0.71,
+                "ocr-batch",
+                [
+                    {"text": "合并资产负债表", "bbox": [10, 30, 180, 42]},
+                    {"text": "单位：人民币百万元", "bbox": [10, 45, 180, 56]},
+                    {"text": "货币资金", "bbox": [10, 60, 80, 72]},
+                    {"text": "100", "bbox": [300, 60, 340, 72]},
+                    {"text": "90", "bbox": [390, 60, 420, 72]},
+                ],
+            )
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.pdf"
@@ -75,9 +76,8 @@ class Phase3PreparationTests(unittest.TestCase):
             document.new_page()
             document.save(path)
             document.close()
-            with patch("audit_core.extraction.preparation.locate_report", side_effect=fake_locate), \
-                 patch("audit_core.extraction.preparation.recover_target_pages", side_effect=fake_recover):
-                prepared = prepare_document(path, extract_fn=fake_extract)
+            with patch("audit_core.extraction.preparation.locate_report", side_effect=fake_locate):
+                prepared = prepare_document(path, extract_fn=fake_extract, ocr_page=fake_ocr)
         self.assertEqual([1], prepared.navigation["toc_pages"])
         self.assertEqual([1], prepared.navigation["ocr"]["attempted_pages"])
         self.assertEqual("target-ocr", prepared.pages[0]["method"])

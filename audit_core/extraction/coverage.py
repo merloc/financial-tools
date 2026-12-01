@@ -104,7 +104,26 @@ def analyze_page_coverage(
     thresholds = policy.get("numeric_coverage") or {}
     text = _page_text(page)
     numeric_tokens, numeric_rows = _numeric_stats(text)
-    cjk = sum(1 for char in text if "\u3400" <= char <= "\u9fff")
+    merge = dict(page.get("ocr_merge") or {})
+    if merge.get("accepted"):
+        ocr_evidence = list(page.get("ocr_evidence") or [])
+        if not ocr_evidence:
+            ocr_evidence = list((page.get("ocr_alternative") or {}).get("words") or [])
+        ocr_numeric = sum(
+            len(amount_tokens(str(word.get("text") or "")))
+            for word in ocr_evidence if isinstance(word, dict)
+        )
+        numeric_tokens = max(numeric_tokens, ocr_numeric)
+        numeric_rows = max(numeric_rows, int(merge.get("added_words") or 0))
+        cjk = max(
+            sum(1 for char in text if "\u3400" <= char <= "\u9fff"),
+            sum(
+                1 for word in ocr_evidence if isinstance(word, dict)
+                for char in str(word.get("text") or "") if "\u3400" <= char <= "\u9fff"
+            ),
+        )
+    else:
+        cjk = sum(1 for char in text if "\u3400" <= char <= "\u9fff")
     image_ratio = float(page.get("image_area_ratio") or 0.0)
     method = str(page.get("method") or "")
     reasons: list[str] = []
@@ -148,7 +167,7 @@ def analyze_page_coverage(
             "method": method,
             "confidence": float(page.get("confidence") or 0),
             "has_visual_table": bool(page.get("visual_table_evidence") or page.get("visual_tables")),
-            "ocr_merge": dict(page.get("ocr_merge") or {}),
+            "ocr_merge": merge,
         },
     )
 

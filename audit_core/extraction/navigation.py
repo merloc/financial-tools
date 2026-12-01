@@ -581,7 +581,8 @@ def recover_target_pages(pages, targets, document=None, ocr_page=None, max_attem
             "skipped": skipped, "budget": max_attempts}
 
 
-def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc_ocr_budget=None, policy=DEFAULT_NAVIGATION_POLICY):
+def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc_ocr_budget=None,
+                  policy=DEFAULT_NAVIGATION_POLICY, defer_ocr=False):
     """Locate TOC entries, establish page mappings and verify statement ranges."""
     max_front_pages = policy.max_front_pages if max_front_pages is None else max_front_pages
     toc_ocr_budget = policy.toc_ocr_budget if toc_ocr_budget is None else toc_ocr_budget
@@ -600,13 +601,18 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
         entries_by_page[page.get("page")] = parse_toc_page(page, policy)
         toc_candidates.append(page)
 
-    # OCR only candidate TOC pages whose text layer lacks page numbers.
+    # OCR only candidate TOC pages whose text layer lacks page numbers.  In
+    # deferred mode these become graph targets instead of starting processes.
     used_toc_ocr = []
+    pending_toc_ocr = []
     for page in toc_candidates:
-        if len(used_toc_ocr) >= toc_ocr_budget:
-            break
         entries = entries_by_page.get(page.get("page"), [])
         if _entry_has_number(entries) < 1 or sum(bool(entry.get("category")) for entry in entries) < 1:
+            if defer_ocr:
+                pending_toc_ocr.append(page.get("page"))
+                continue
+            if len(used_toc_ocr) >= toc_ocr_budget:
+                break
             _with_ocr(page, path="toc", document=document, ocr_page=ocr_page)
             used_toc_ocr.append(page.get("page"))
             entries_by_page[page.get("page")] = parse_toc_page(page, policy)
@@ -637,7 +643,12 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
         "entries_by_page": {str(key): value for key, value in entries_by_page.items() if value},
         "mapping": mapping,
         "targets": targets,
-        "ocr": {"toc_attempted_pages": used_toc_ocr, "toc_budget": toc_ocr_budget},
+        "ocr": {
+            "toc_attempted_pages": used_toc_ocr,
+            "toc_candidates": pending_toc_ocr,
+            "toc_budget": toc_ocr_budget,
+            "deferred": bool(defer_ocr),
+        },
     }
 
 

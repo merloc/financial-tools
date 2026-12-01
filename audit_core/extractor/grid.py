@@ -36,6 +36,8 @@ class GridBuildDiagnostics:
     rejected_pages: list[dict] = None
     rejected_regions: list[dict] = None
     regions_detected: list[dict] = None
+    geometry_cache_hits: int = 0
+    geometry_cache_misses: int = 0
 
     def __post_init__(self):
         if self.multi_table_pages is None:
@@ -56,6 +58,8 @@ class GridBuildDiagnostics:
             "rejected_pages": self.rejected_pages,
             "rejected_regions": self.rejected_regions,
             "regions_detected": self.regions_detected,
+            "geometry_cache_hits": self.geometry_cache_hits,
+            "geometry_cache_misses": self.geometry_cache_misses,
         }
 
 
@@ -652,7 +656,12 @@ def build_table_grids(pages, grammar=None):
         tables.extend(docx_table_grids(pages, grammar))
     else:
         for page in pages:
-            regions = region_provider.detect(page)
+            if page.geometry.get("table_regions"):
+                regions = [TableRegion.from_dict(item) for item in page.geometry["table_regions"]]
+                diagnostics.geometry_cache_hits += 1
+            else:
+                regions = region_provider.detect(page)
+                diagnostics.geometry_cache_misses += 1
             diagnostics.regions_detected.extend(region.to_dict() for region in regions)
             page_tables, reasons = grids_from_page(page, grammar)
             if not page_tables:

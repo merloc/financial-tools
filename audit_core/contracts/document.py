@@ -47,6 +47,7 @@ class DocumentPage:
     token_sources: dict[str, Any] = field(default_factory=dict)
     coverage: dict[str, Any] = field(default_factory=dict)
     ocr_evidence: list[dict[str, Any]] = field(default_factory=list)
+    geometry: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +79,7 @@ class DocumentPage:
             token_sources=dict(data.get("token_sources") or {}),
             coverage=dict(data.get("coverage") or {}),
             ocr_evidence=list(data.get("ocr_evidence") or []),
+            geometry=dict(data.get("geometry", data.get("page_geometry")) or {}),
             extra=dict(data.get("extra") or {}),
         )
 

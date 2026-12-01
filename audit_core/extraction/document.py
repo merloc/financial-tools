@@ -182,7 +182,7 @@ def _image_area_ratio(page_dict, page_rect):
     return min(1.0, image_area / area)
 
 
-def extract_pdf(path: Path, progress_callback=None, ocr_page=None):
+def extract_pdf(path: Path, progress_callback=None, ocr_page=None, defer_ocr=False):
     pages = []
     ocr_executor = ocr_page or _ocr_page
     seen_region_images = set()
@@ -200,7 +200,28 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None):
             method, confidence = PDF_TEXT, 0.9
             ocr_regions = []
             skipped_ocr_regions = []
-            if len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20):
+            image_regions = []
+            selected_regions, skipped_regions = _unique_image_regions(
+                _image_region_candidates(page_dict.get("blocks", []), page.rect),
+                seen_region_images,
+            )
+            for region, signature in selected_regions:
+                image_regions.append({
+                    "bbox": list(region),
+                    "signature": ":".join(str(item) for item in signature if item is not None),
+                })
+            skipped_ocr_regions.extend(
+                {"bbox": list(region), "reason": "repeated_image"}
+                for region, _ in skipped_regions
+            )
+            sparse_text = len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20)
+            if defer_ocr:
+                # OCR is a document-level planning concern.  The reader only
+                # identifies text/image gaps here so navigation, coverage, table
+                # and image targets can be planned and batch-executed together.
+                if sparse_text:
+                    method, confidence = "unreadable", min(confidence, 0.2)
+            elif sparse_text:
                 ocr_text, ocr_confidence, ocr_method, ocr_words = ocr_executor(page, hint=text)
                 if ocr_text and len(ocr_text.strip()) >= len(text.strip()):
                     text, confidence, method = ocr_text, ocr_confidence, ocr_method
@@ -211,15 +232,7 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None):
                 elif len("".join(text.split())) < 30:
                     method, confidence = "unreadable", 0.0
             else:
-                selected_regions, skipped_regions = _unique_image_regions(
-                    _image_region_candidates(page_dict.get("blocks", []), page.rect),
-                    seen_region_images,
-                )
-                skipped_ocr_regions.extend(
-                    {"bbox": list(region), "reason": "repeated_image"}
-                    for region in skipped_regions
-                )
-                for region in selected_regions:
+                for region, _ in selected_regions:
                     ocr_text, ocr_confidence, ocr_method, ocr_words = ocr_executor(page, clip=region)
                     ocr_regions.append({"bbox": list(region), "method": ocr_method,
                                         "confidence": round(ocr_confidence, 3),
@@ -241,6 +254,7 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None):
                 "confidence": round(confidence, 3), "method": method,
                 "blocks": blocks, "words": words, "ocr_regions": ocr_regions,
                 "skipped_ocr_regions": skipped_ocr_regions,
+                "image_regions": image_regions, "ocr_deferred": bool(defer_ocr),
                 "width": page.rect.width, "height": page.rect.height,
                 "visual_tables": _visual_tables(page), "source_version": "pymupdf",
                 "image_area_ratio": round(_image_area_ratio(page_dict, page.rect), 4),
@@ -288,10 +302,11 @@ def extract_docx(path: Path):
     return nodes
 
 
-def extract_document(path: Path, progress_callback=None, ocr_page=None):
+def extract_document(path: Path, progress_callback=None, ocr_page=None, defer_ocr=False):
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf(path, progress_callback=progress_callback, ocr_page=ocr_page)
+        return extract_pdf(path, progress_callback=progress_callback, ocr_page=ocr_page,
+                           defer_ocr=defer_ocr)
     if suffix == ".docx":
         pages = extract_docx(path)
         if progress_callback is not None:
