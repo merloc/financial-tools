@@ -57,7 +57,7 @@ def _confidence(value, fallback=0.0):
         return fallback
 
 
-def _amount_matches(text, bbox, base_offset=0, confidence=0.0):
+def _amount_matches(text, bbox, base_offset=0, confidence=0.0, source="native"):
     if not bbox:
         return []
     x0, y0, x1, y1 = map(float, bbox[:4])
@@ -77,6 +77,7 @@ def _amount_matches(text, bbox, base_offset=0, confidence=0.0):
             "x_center": (token_x0 + token_x1) / 2,
             "y_center": (y0 + y1) / 2,
             "confidence": confidence,
+            "source": source,
             "start": start, "end": end,
         })
     return results
@@ -92,6 +93,8 @@ def _word_line_tokens(words):
         tokens.append({
             "text": text, "bbox": [float(item) for item in bbox[:4]],
             "confidence": _confidence(word.get("confidence"), 0.0),
+            "source": str(word.get("source") or "native"),
+            "method": str(word.get("method") or ""),
             "block": word.get("block"), "line": word.get("line"),
         })
     tokens.sort(key=lambda item: item["bbox"][0])
@@ -142,8 +145,11 @@ def visual_lines(page, grammar):
                     max(item["bbox"][2] for item in tokens), max(item["bbox"][3] for item in tokens)]
             numeric_tokens = []
             for token in tokens:
-                numeric_tokens.extend(_amount_matches(token["text"], token["bbox"],
-                                                     confidence=token.get("confidence") or page.confidence))
+                numeric_tokens.extend(_amount_matches(
+                    token["text"], token["bbox"],
+                    confidence=token.get("confidence") or page.confidence,
+                    source=token.get("source") or "native",
+                ))
             result.append(GridLine(index=len(result), text=_join_tokens(tokens), bbox=bbox,
                                    tokens=tokens, numeric_tokens=numeric_tokens,
                                    confidence=page.confidence))
@@ -157,8 +163,8 @@ def visual_lines(page, grammar):
         # estimated and will be marked as such in the table evidence.
         token_bbox = [0.0, float(source_index * 12), estimated_width, float(source_index * 12 + 11)]
         line_tokens = [{"text": text, "bbox": token_bbox, "confidence": page.confidence,
-                        "estimated": True}]
-        numeric_tokens = _amount_matches(text, token_bbox, confidence=page.confidence)
+                        "source": "native", "estimated": True}]
+        numeric_tokens = _amount_matches(text, token_bbox, confidence=page.confidence, source="native")
         result.append(GridLine(index=len(result), text=text, bbox=token_bbox,
                                tokens=line_tokens, numeric_tokens=numeric_tokens,
                                confidence=page.confidence))
@@ -451,10 +457,14 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
             cells.append(TableGridCell(
                 row=row_index, column=index if index is not None else -1,
                 raw_text=token["raw"], bbox=token.get("bbox"), page=page_number,
-                method=page_method, confidence=float(token.get("confidence") or 0),
+                method=str(token.get("method") or page_method),
+                confidence=float(token.get("confidence") or 0),
                 normalized_value=value, amount_kind=amount_kind,
                 status="structure_recovered" if index is not None else "field_pending",
                 reasons=reasons,
+                label_source=next((str(item.get("source") or "") for item in line.tokens), page_method),
+                amount_source=str(token.get("source") or page_method),
+                region_id=str(table.evidence[0].get("region_id") or ""),
             ))
         table.rows.append(TableGridRow(
             index=row_index, label=label, cells=cells, bbox=line.bbox,
@@ -526,9 +536,9 @@ def _docx_lines(rows, width=1000):
                 continue
             bbox = [float(cell_index * 180), float(row_index * 24),
                     float(cell_index * 180 + 170), float(row_index * 24 + 20)]
-            token = {"text": text, "bbox": bbox, "confidence": 0.8}
+            token = {"text": text, "bbox": bbox, "confidence": 0.8, "source": "docx"}
             tokens.append(token)
-            numbers.extend(_amount_matches(text, bbox, confidence=0.8))
+            numbers.extend(_amount_matches(text, bbox, confidence=0.8, source="docx"))
         if tokens:
             lines.append(GridLine(index=len(lines), text=" | ".join(str(cell or "").strip() for cell in cells),
                                   bbox=[min(item["bbox"][0] for item in tokens), min(item["bbox"][1] for item in tokens),

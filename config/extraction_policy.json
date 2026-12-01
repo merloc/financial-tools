@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "numeric_coverage": {
+    "min_cjk_characters": 20,
+    "min_amount_tokens_for_native": 4,
+    "min_numeric_row_ratio": 0.15,
+    "image_area_ratio_trigger": 0.45
+  },
+  "ocr": {
+    "page_budget": 40,
+    "section_budget": 20,
+    "primary_budget": 14,
+    "notes_budget": 14,
+    "supplement_budget": 6,
+    "other_budget": 4,
+    "min_accept_numeric_gain": 2,
+    "min_confidence": 0.45,
+    "resolution_scale": 2.0,
+    "allow_full_page": true,
+    "allow_region": true
+  },
+  "fusion": {
+    "row_y_tolerance_ratio": 0.018,
+    "require_label_numeric_same_row": true,
+    "preserve_native_labels": true
+  },
+  "regions": {
+    "min_table_rows": 2,
+    "min_table_columns": 2,
+    "min_row_support": 2
+  },
+  "notes": {
+    "allow_unnumbered_headings": true,
+    "allow_multi_table_page": true,
+    "allow_continuation": true
+  },
+  "providers": {
+    "layout": "deterministic",
+    "table_structure": "deterministic",
+    "label_resolver": "deterministic"
+  }
+}

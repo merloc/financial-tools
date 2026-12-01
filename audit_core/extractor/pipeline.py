@@ -19,7 +19,7 @@ class GenericExtractionPipeline:
     All unresolved cells remain explicit pending evidence.
     """
 
-    version = "generic-extraction-1"
+    version = "generic-extraction-2"
 
     def __init__(self, terminology=None, grammar_path=None, profile_hints=None):
         self.terminology = terminology
@@ -36,6 +36,8 @@ class GenericExtractionPipeline:
             navigation = dict(prepared.navigation)
             candidate_regions = list(prepared.candidate_regions)
             preparation_quality = dict(prepared.quality_report)
+            page_coverage = list(prepared.page_coverage)
+            ocr_plan = dict(prepared.ocr_plan)
         elif pages is None:
             if path is None:
                 raise ValueError("path or pages is required")
@@ -44,10 +46,14 @@ class GenericExtractionPipeline:
             navigation = dict(prepared.navigation)
             candidate_regions = list(prepared.candidate_regions)
             preparation_quality = dict(prepared.quality_report)
+            page_coverage = list(prepared.page_coverage)
+            ocr_plan = dict(prepared.ocr_plan)
         else:
             navigation = {}
             candidate_regions = []
             preparation_quality = {}
+            page_coverage = []
+            ocr_plan = {}
         pages = coerce_pages(pages)
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
         document_sha256 = str(
@@ -76,6 +82,15 @@ class GenericExtractionPipeline:
                 "target_count": len(navigation.get("targets") or []),
                 "candidate_region_count": len(candidate_regions),
                 "quality": preparation_quality,
+                "page_coverage": page_coverage,
+                "ocr_plan": ocr_plan,
+            },
+            "coverage": {
+                "statuses": dict(Counter(item.get("status") or "unknown" for item in page_coverage)),
+                "ocr_requested": len(ocr_plan.get("requests") or []),
+                "ocr_executed": len(ocr_plan.get("executed") or []),
+                "ocr_failed": len(ocr_plan.get("failed") or []),
+                "ocr_skipped": len(ocr_plan.get("skipped") or []),
             },
             "grid": grid_diagnostics,
             "tables": len(tables),
@@ -94,4 +109,5 @@ class GenericExtractionPipeline:
         return GenericExtractionResult(
             pages=pages, tables=tables, sections=sections, amount_cells=amount_cells,
             facts=facts, pending_items=pending, diagnostics=diagnostics,
+            page_coverage=page_coverage, ocr_plan=ocr_plan,
         )

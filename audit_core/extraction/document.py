@@ -14,7 +14,7 @@ from docx import Document
 from docx.table import Table
 
 from .amounts import amount_tokens
-from .methods import DOCX, OCR_FAILED, OCR_UNAVAILABLE, PDF_OCR, PDF_TEXT, REGION_OCR
+from .methods import DOCX, OCR_FAILED, OCR_UNAVAILABLE, PDF_OCR, PDF_TEXT, PDF_TEXT_REGION_OCR, REGION_OCR
 from .tesseract_setup import probe_runtime
 
 
@@ -169,8 +169,22 @@ def _visual_tables(page):
     return [{"horizontal": len(horizontal), "vertical": len(vertical)}] if len(horizontal) >= 3 and len(vertical) >= 2 else []
 
 
-def extract_pdf(path: Path, progress_callback=None):
+def _image_area_ratio(page_dict, page_rect):
+    area = max(1.0, float(page_rect.width) * float(page_rect.height))
+    image_area = 0.0
+    for block in page_dict.get("blocks", []):
+        if block.get("type") != 1 or not block.get("bbox"):
+            continue
+        rect = fitz.Rect(block["bbox"])
+        if rect.is_empty:
+            continue
+        image_area += max(0.0, rect.get_area())
+    return min(1.0, image_area / area)
+
+
+def extract_pdf(path: Path, progress_callback=None, ocr_page=None):
     pages = []
+    ocr_executor = ocr_page or _ocr_page
     seen_region_images = set()
     with fitz.open(path) as document:
         total_pages = len(document)
@@ -187,10 +201,13 @@ def extract_pdf(path: Path, progress_callback=None):
             ocr_regions = []
             skipped_ocr_regions = []
             if len("".join(text.split())) < 30 or text.count("\ufffd") > max(3, len(text) // 20):
-                ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, hint=text)
+                ocr_text, ocr_confidence, ocr_method, ocr_words = ocr_executor(page, hint=text)
                 if ocr_text and len(ocr_text.strip()) >= len(text.strip()):
                     text, confidence, method = ocr_text, ocr_confidence, ocr_method
-                    raw, words, blocks = ocr_text, ocr_words, []
+                    raw, words, blocks = ocr_text, [
+                        {**word, "source": "ocr", "method": ocr_method}
+                        for word in ocr_words
+                    ], []
                 elif len("".join(text.split())) < 30:
                     method, confidence = "unreadable", 0.0
             else:
@@ -203,16 +220,22 @@ def extract_pdf(path: Path, progress_callback=None):
                     for region in skipped_regions
                 )
                 for region in selected_regions:
-                    ocr_text, ocr_confidence, ocr_method, ocr_words = _ocr_page(page, clip=region)
+                    ocr_text, ocr_confidence, ocr_method, ocr_words = ocr_executor(page, clip=region)
                     ocr_regions.append({"bbox": list(region), "method": ocr_method,
                                         "confidence": round(ocr_confidence, 3),
                                         "characters": len(ocr_text or "")})
                     if ocr_text and ocr_confidence >= 0.8:
                         text += "\n" + ocr_text
                         raw += "\n" + ocr_text
-                        words.extend(ocr_words)
+                        words.extend([
+                            {**word, "source": "ocr", "method": ocr_method}
+                            for word in ocr_words
+                        ])
                         method = "pdf-text+region-ocr"
                         confidence = min(confidence, ocr_confidence)
+            for word in words:
+                word.setdefault("source", "native")
+                word.setdefault("method", method)
             pages.append({
                 "page": index + 1, "text": text, "raw": raw,
                 "confidence": round(confidence, 3), "method": method,
@@ -220,6 +243,11 @@ def extract_pdf(path: Path, progress_callback=None):
                 "skipped_ocr_regions": skipped_ocr_regions,
                 "width": page.rect.width, "height": page.rect.height,
                 "visual_tables": _visual_tables(page), "source_version": "pymupdf",
+                "image_area_ratio": round(_image_area_ratio(page_dict, page.rect), 4),
+                "token_sources": {
+                    "labels": "pdf-text",
+                    "numbers": "ocr" if method in {PDF_OCR, PDF_TEXT_REGION_OCR} else "pdf-text",
+                },
             })
             if progress_callback is not None:
                 progress_callback(index + 1, total_pages)
@@ -260,10 +288,10 @@ def extract_docx(path: Path):
     return nodes
 
 
-def extract_document(path: Path, progress_callback=None):
+def extract_document(path: Path, progress_callback=None, ocr_page=None):
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf(path, progress_callback=progress_callback)
+        return extract_pdf(path, progress_callback=progress_callback, ocr_page=ocr_page)
     if suffix == ".docx":
         pages = extract_docx(path)
         if progress_callback is not None:

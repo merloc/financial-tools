@@ -277,14 +277,13 @@ class MetricEvaluator:
         methods = _dict(quality.get("methods"))
         if not methods and page_details:
             methods = dict(Counter(str(item.get("method") or "unknown") for item in page_details))
-        ocr_methods = {"ocr", "region-ocr", "target-ocr"}
+        ocr_methods = {"ocr", "region-ocr", "target-ocr", "pdf-text+ocr-fusion"}
         native_count = sum(
-            _int(item.get("numeric_tokens")) for item in page_details
-            if str(item.get("method") or "unknown") not in ocr_methods
+            _int(item.get("native_numeric_tokens", item.get("numeric_tokens")))
+            for item in page_details
         )
         ocr_count = sum(
-            _int(item.get("numeric_tokens")) for item in page_details
-            if str(item.get("method") or "unknown") in ocr_methods
+            _int(item.get("ocr_numeric_tokens")) for item in page_details
         )
         navigation = _dict(source.get("navigation"))
         ocr_payload = _dict(navigation.get("ocr"))
@@ -297,6 +296,15 @@ class MetricEvaluator:
             _int(_dict(item).get("after")) - _int(_dict(item).get("before"))
             for item in attempts
         )
+        plan = _dict(quality.get("ocr_plan"))
+        plan_requests = [_dict(item) for item in _list(plan.get("requests"))]
+        plan_executed = [_dict(item) for item in _list(plan.get("executed"))]
+        plan_failed = [_dict(item) for item in _list(plan.get("failed"))]
+        plan_skipped = [_dict(item) for item in _list(plan.get("skipped"))]
+        ocr_numeric_gain += sum(
+            _int(_dict(item.get("diagnostic")).get("accepted_numeric_tokens"))
+            for item in plan_executed
+        )
         attempted_pages = set()
         attempted = _list(ocr_payload.get("attempted_pages"))
         for item in attempts:
@@ -306,6 +314,9 @@ class MetricEvaluator:
         for page in attempted:
             if page is not None:
                 attempted_pages.add(page)
+        for item in [*plan_requests, *plan_executed, *plan_failed]:
+            if item.get("page") is not None:
+                attempted_pages.add(item["page"])
         if not attempted_pages:
             attempted_pages.update(_list(quality.get("ocr_attempted_pages")))
 
@@ -401,7 +412,9 @@ class MetricEvaluator:
             "ocr_pages": _metric("ocr_pages", _int(quality.get("ocr_pages")
                                                   or source.get("ocr_pages"))),
             "ocr_attempted_pages": _metric("ocr_attempted_pages", len(attempted_pages)),
-            "ocr_accepted_pages": _metric("ocr_accepted_pages", len(accepted_attempts)),
+            "ocr_accepted_pages": _metric(
+                "ocr_accepted_pages", len(accepted_attempts) + len(plan_executed),
+            ),
             "unreadable_pages": _metric("unreadable_pages", len(_list(quality.get("unreadable_pages"))),
                                         status="ok" if page_details else "incomplete"),
             "replacement_character_pages": _metric(
@@ -442,8 +455,8 @@ class MetricEvaluator:
             "ocr_numeric_gain": _metric("ocr_numeric_gain", ocr_numeric_gain),
             "ocr_budget_exhausted_count": _metric(
                 "ocr_budget_exhausted_count",
-                sum(str(_dict(item).get("reason") or "") == "target_ocr_budget_exhausted"
-                    for item in skipped_ocr),
+                sum(str(_dict(item).get("reason") or "").endswith("budget_exhausted")
+                    for item in [*skipped_ocr, *plan_skipped]),
             ),
             "ocr_accept_rate": _rate("ocr_accept_rate", len(accepted_attempts),
                                      len(attempted_pages)),

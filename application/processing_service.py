@@ -172,7 +172,8 @@ def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
         key: result.diagnostics.get(key)
         for key in (
             "pipeline_version", "grammar", "tables", "sections", "amount_cells",
-            "bound_cells", "pending_cells", "facts", "bound_rate", "boundary",
+            "bound_cells", "pending_cells", "facts", "bound_rate", "coverage",
+            "ocr_plan", "boundary",
         )
     }
 

@@ -168,6 +168,9 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 method=grid_cell.method or table.source_method,
                 confidence=grid_cell.confidence or table.confidence,
                 status=status, reasons=reasons,
+                label_source=grid_cell.label_source,
+                amount_source=grid_cell.amount_source,
+                region_id=grid_cell.region_id,
             )
             cells.append(cell)
             if status != "bound":
@@ -185,7 +188,13 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "row_level": row.level,
                         "parent_row": row.parent_row,
                         "parent_label": parent_label,
+                        "label_source": grid_cell.label_source,
+                        "amount_source": grid_cell.amount_source,
+                        "region_id": grid_cell.region_id,
                     },
+                    region_id=grid_cell.region_id,
+                    label_source=grid_cell.label_source,
+                    amount_source=grid_cell.amount_source,
                 ))
     return cells, pending
 

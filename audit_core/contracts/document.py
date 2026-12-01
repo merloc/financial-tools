@@ -44,6 +44,9 @@ class DocumentPage:
     original_raw: str = ""
     ocr_alternative: dict[str, Any] = field(default_factory=dict)
     ocr_merge: dict[str, Any] = field(default_factory=dict)
+    token_sources: dict[str, Any] = field(default_factory=dict)
+    coverage: dict[str, Any] = field(default_factory=dict)
+    ocr_evidence: list[dict[str, Any]] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +75,9 @@ class DocumentPage:
             original_raw=str(data.get("original_raw") or ""),
             ocr_alternative=dict(data.get("ocr_alternative") or {}),
             ocr_merge=dict(data.get("ocr_merge") or {}),
+            token_sources=dict(data.get("token_sources") or {}),
+            coverage=dict(data.get("coverage") or {}),
+            ocr_evidence=list(data.get("ocr_evidence") or []),
             extra=dict(data.get("extra") or {}),
         )
 
@@ -104,6 +110,9 @@ class TableGridCell:
     amount_kind: str = "missing"
     status: str = "field_pending"
     reasons: list[str] = field(default_factory=list)
+    label_source: str = ""
+    amount_source: str = ""
+    region_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -122,6 +131,9 @@ class TableGridCell:
             amount_kind=str(data.get("amount_kind") or "missing"),
             status=str(data.get("status") or "field_pending"),
             reasons=list(data.get("reasons") or []),
+            label_source=str(data.get("label_source") or ""),
+            amount_source=str(data.get("amount_source") or ""),
+            region_id=str(data.get("region_id") or ""),
         )
 
 
@@ -308,6 +320,9 @@ class AmountCell:
     confidence: float = 0.0
     status: str = "bound"
     reasons: list[str] = field(default_factory=list)
+    label_source: str = ""
+    amount_source: str = ""
+    region_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -332,6 +347,9 @@ class AmountCell:
             parent_label=str(data.get("parent_label") or ""),
             method=str(data.get("method") or ""), confidence=float(data.get("confidence") or 0),
             status=str(data.get("status") or "bound"), reasons=list(data.get("reasons") or []),
+            label_source=str(data.get("label_source") or ""),
+            amount_source=str(data.get("amount_source") or ""),
+            region_id=str(data.get("region_id") or ""),
         )
 
 
@@ -348,6 +366,9 @@ class PendingAmount:
     method: str = ""
     confidence: float = 0.0
     evidence: dict[str, Any] = field(default_factory=dict)
+    region_id: str = ""
+    label_source: str = ""
+    amount_source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -361,6 +382,9 @@ class PendingAmount:
             reasons=list(data.get("reasons") or []), bbox=_bbox(data.get("bbox")),
             method=str(data.get("method") or ""), confidence=float(data.get("confidence") or 0),
             evidence=dict(data.get("evidence") or {}),
+            region_id=str(data.get("region_id") or ""),
+            label_source=str(data.get("label_source") or ""),
+            amount_source=str(data.get("amount_source") or ""),
         )
 
 
@@ -374,6 +398,8 @@ class GenericExtractionResult:
     pending_items: list[PendingAmount] = field(default_factory=list)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     schema_version: int = GENERIC_EXTRACTION_SCHEMA_VERSION
+    page_coverage: list[dict[str, Any]] = field(default_factory=list)
+    ocr_plan: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -385,6 +411,8 @@ class GenericExtractionResult:
             "facts": [fact.to_dict() if hasattr(fact, "to_dict") else dict(fact) for fact in self.facts],
             "pending_items": [item.to_dict() for item in self.pending_items],
             "diagnostics": self.diagnostics,
+            "page_coverage": list(self.page_coverage),
+            "ocr_plan": dict(self.ocr_plan),
         }
 
     @classmethod
@@ -400,4 +428,6 @@ class GenericExtractionResult:
             pending_items=[PendingAmount.from_dict(item) for item in data.get("pending_items") or []],
             diagnostics=dict(data.get("diagnostics") or {}),
             schema_version=int(data.get("schema_version") or GENERIC_EXTRACTION_SCHEMA_VERSION),
+            page_coverage=list(data.get("page_coverage") or []),
+            ocr_plan=dict(data.get("ocr_plan") or {}),
         )

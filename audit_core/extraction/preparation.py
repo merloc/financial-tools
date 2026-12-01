@@ -24,6 +24,9 @@ from audit_core.extraction.navigation import (
     locate_report,
     recover_target_pages,
 )
+from audit_core.extraction.coverage import analyze_document_coverage, load_extraction_policy
+from audit_core.extraction.evidence import execute_ocr_requests
+from audit_core.extraction.ocr_planner import plan_ocr_requests
 
 
 @dataclass
@@ -34,6 +37,8 @@ class PreparedDocument:
     navigation: dict[str, Any]
     candidate_regions: list[dict[str, Any]]
     quality_report: dict[str, Any]
+    page_coverage: list[dict[str, Any]] = field(default_factory=list)
+    ocr_plan: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -41,6 +46,8 @@ class PreparedDocument:
             "navigation": dict(self.navigation),
             "candidate_regions": list(self.candidate_regions),
             "quality_report": dict(self.quality_report),
+            "page_coverage": list(self.page_coverage),
+            "ocr_plan": dict(self.ocr_plan),
         }
 
     @classmethod
@@ -50,6 +57,8 @@ class PreparedDocument:
             navigation=dict(data.get("navigation") or {}),
             candidate_regions=list(data.get("candidate_regions") or []),
             quality_report=dict(data.get("quality_report") or {}),
+            page_coverage=list(data.get("page_coverage") or []),
+            ocr_plan=dict(data.get("ocr_plan") or {}),
         )
 
 
@@ -68,20 +77,28 @@ def _has_table_signal(page: dict[str, Any]) -> bool:
                 or numeric_lines >= 3)
 
 
-def _page_quality(page: dict[str, Any]) -> dict[str, Any]:
+def _page_quality(page: dict[str, Any], coverage: dict[str, Any] | None = None) -> dict[str, Any]:
     text = _page_text(page)
     method = str(page.get("method") or "unknown")
+    merge = dict(page.get("ocr_merge") or {})
+    native_text = str(page.get("original_raw") or page.get("original_text") or text)
+    native_numeric_tokens = sum(
+        len(amount_tokens(line))
+        for line in native_text.splitlines()
+        if not str(line or "").startswith(("单位:", "單位:"))
+    )
+    ocr_numeric_tokens = int(merge.get("ocr_numeric_tokens") or 0)
     return {
+        "coverage": dict(coverage or page.get("coverage") or {}),
+        "ocr_merge": merge,
         "page": page.get("page") or page.get("page_number"),
         "method": method,
         "confidence": round(float(page.get("confidence") or 0), 3),
         "characters": len(text),
         "cjk_characters": sum(1 for char in text if "\u3400" <= char <= "\u9fff"),
-        "numeric_tokens": sum(
-            len(amount_tokens(line))
-            for line in text.splitlines()
-            if not str(line or "").startswith(("单位:", "單位:"))
-        ),
+        "native_numeric_tokens": native_numeric_tokens,
+        "ocr_numeric_tokens": ocr_numeric_tokens,
+        "numeric_tokens": native_numeric_tokens + ocr_numeric_tokens,
         "replacement_characters": text.count("\ufffd"),
         "ocr_used": method in OCR_METHODS,
         "unreadable": method == UNREADABLE,
@@ -150,8 +167,11 @@ def _candidate_regions(pages, navigation):
     return regions
 
 
-def _quality_report(pages, navigation, candidate_regions):
-    page_quality = [_page_quality(page) for page in pages]
+def _quality_report(pages, navigation, candidate_regions, coverage=None, ocr_plan=None):
+    coverage_by_page = {
+        int(item.get("page")): item for item in (coverage or []) if item.get("page") is not None
+    }
+    page_quality = [_page_quality(page, coverage_by_page.get(page.get("page") or page.get("page_number"))) for page in pages]
     ocr_attempts = (navigation.get("ocr") or {}).get("attempts") or []
     return {
         "pages_read": len(pages),
@@ -176,6 +196,8 @@ def _quality_report(pages, navigation, candidate_regions):
             ),
         },
         "page_details": page_quality,
+        "coverage": list(coverage or []),
+        "ocr_plan": dict(ocr_plan or {}),
     }
 
 
@@ -233,6 +255,7 @@ def prepare_document(
         if page.get("page") is None and page.get("node_type") != "table_row":
             page["page"] = index + 1
 
+    extraction_policy = load_extraction_policy()
     if path.suffix.lower() == ".pdf":
         navigation = _prepare_pdf_navigation(
             path, pages, ocr_page=ocr_page, policy=policy,
@@ -248,12 +271,39 @@ def prepare_document(
             "ocr": {},
         }
     candidate_regions = _candidate_regions(pages, navigation)
-    quality_report = _quality_report(pages, navigation, candidate_regions)
+    page_coverage = analyze_document_coverage(
+        pages, regions=candidate_regions, policy=extraction_policy,
+    )
+    ocr_plan: dict[str, Any] = {}
+    if path.suffix.lower() == ".pdf":
+        ocr_plan = plan_ocr_requests(
+            pages,
+            page_coverage,
+            navigation=navigation,
+            candidate_regions=candidate_regions,
+            policy=extraction_policy,
+        )
+        execute_ocr_requests(
+            path, pages, ocr_plan, ocr_page=ocr_page, policy=extraction_policy,
+        )
+        candidate_regions = _candidate_regions(pages, navigation)
+        page_coverage = analyze_document_coverage(
+            pages, regions=candidate_regions, policy=extraction_policy,
+        )
+    coverage_payload = [item.to_dict() for item in page_coverage]
+    for page, coverage in zip(pages, coverage_payload):
+        page["coverage"] = coverage
+    quality_report = _quality_report(
+        pages, navigation, candidate_regions,
+        coverage=coverage_payload, ocr_plan=ocr_plan,
+    )
     return PreparedDocument(
         pages=pages,
         navigation=navigation,
         candidate_regions=candidate_regions,
         quality_report=quality_report,
+        page_coverage=coverage_payload,
+        ocr_plan=ocr_plan,
     )
 
 
