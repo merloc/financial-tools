@@ -23,6 +23,7 @@ def _page():
             {"text": "货币资金", "bbox": [30, 100, 110, 112], "source": "native"},
             {"text": "应收账款", "bbox": [30, 130, 110, 142], "source": "native"},
         ],
+        "visual_tables": [{"horizontal": 5, "vertical": 4}],
     }
 
 
