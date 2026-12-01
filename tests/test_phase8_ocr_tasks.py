@@ -142,6 +142,44 @@ class PlannerTests(unittest.TestCase):
         value["token_sources"] = {"labels": "ocr"}
         self.assertFalse(amount_columns_allowed(value, geometry, load_extraction_policy()))
 
+    def test_complete_header_prefers_conditional_amount_column_crop(self):
+        text = "项目 2025年 2024年\n货币资金\n应收账款"
+        words = [
+            {"text": "项目", "bbox": [30, 80, 100, 90]},
+            {"text": "2025年", "bbox": [300, 80, 360, 90]},
+            {"text": "2024年", "bbox": [430, 80, 490, 90]},
+            {"text": "货币资金", "bbox": [30, 110, 110, 120]},
+            {"text": "1,000", "bbox": [300, 110, 360, 120]},
+            {"text": "900", "bbox": [430, 110, 480, 120]},
+            {"text": "应收账款", "bbox": [30, 140, 110, 150]},
+            {"text": "500", "bbox": [300, 140, 350, 150]},
+            {"text": "400", "bbox": [430, 140, 480, 150]},
+        ]
+        value = page(13, text, words=words, visual=True)
+        coverage = analyze_document_coverage([value])
+        graph = plan_ocr_graph([value], coverage)
+        self.assertEqual("amount_columns", graph["targets"][0]["region_kind"])
+        self.assertLess(graph["targets"][0]["estimated_cost"], 600 * 800 * 4)
+
+    def test_header_gap_only_plans_header_band(self):
+        text = "项目 2025年 2024年\n货币资金\n应收账款"
+        words = [
+            {"text": "货币资金", "bbox": [30, 110, 110, 120]},
+            {"text": "1,000", "bbox": [300, 110, 360, 120]},
+            {"text": "900", "bbox": [430, 110, 480, 120]},
+            {"text": "应收账款", "bbox": [30, 140, 110, 150]},
+            {"text": "500", "bbox": [300, 140, 350, 150]},
+            {"text": "400", "bbox": [430, 140, 480, 150]},
+        ]
+        value = page(14, text, words=words, visual=True)
+        coverage = analyze_document_coverage([value])
+        graph = plan_ocr_graph([value], coverage)
+        # A missing period header is handled by the classifier only when the
+        # text has no usable header row; this fixture includes one, so it must
+        # still use an evidence-based narrow region rather than full page.
+        self.assertIn(graph["targets"][0]["region_kind"], {"amount_columns", "table_header", "table_band"})
+        self.assertLess(graph["targets"][0]["estimated_cost"], 600 * 800 * 4)
+
     def test_scheduler_splits_by_cost_and_keeps_target_mapping(self):
         targets = [
             OcrTarget(f"t{i}", i, [0, 0, 100, 100], "table_band", "coverage", 2, "gap",

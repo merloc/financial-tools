@@ -605,8 +605,37 @@ def select_region_strategy(page: dict[str, Any], geometry: PageGeometry,
         region = regions[min(fallback_rank, len(regions) - 1)]
         if fallback_rank >= len(regions):
             return [{"bbox": None, "region_kind": "full_page", "reason": "table_region_fallback"}]
+        region_bbox = list(region.get("bbox") or [0, 0, width, height])
+        if classification["status"] == "table_amount_gap" and amount_columns_allowed(
+            page, geometry, policy
+        ):
+            columns = geometry.numeric_columns
+            return [{
+                "bbox": [
+                    min(float(item["bbox"][0]) for item in columns),
+                    min(float(item["bbox"][1]) for item in columns),
+                    max(float(item["bbox"][2]) for item in columns),
+                    max(float(item["bbox"][3]) for item in columns),
+                ],
+                "region_kind": "amount_columns",
+                "reason": "complete_headers_and_aligned_numeric_columns",
+                "region_id": str(region.get("id") or ""),
+            }]
+        if classification["status"] == "table_header_gap":
+            numeric_boxes = [word["bbox"] for word in geometry.amount_tokens if word.get("bbox")]
+            first_numeric_y = min((float(box[1]) for box in numeric_boxes), default=region_bbox[1] + (region_bbox[3] - region_bbox[1]) * 0.30)
+            header_bottom = min(
+                first_numeric_y + max(8.0, height * 0.02),
+                region_bbox[1] + (region_bbox[3] - region_bbox[1]) * 0.45,
+            )
+            return [{
+                "bbox": [region_bbox[0], region_bbox[1], region_bbox[2], max(region_bbox[1] + 12, header_bottom)],
+                "region_kind": "table_header",
+                "reason": "header_gap_only_crop_header_band",
+                "region_id": str(region.get("id") or ""),
+            }]
         return [{
-            "bbox": list(region.get("bbox") or [0, 0, width, height]),
+            "bbox": region_bbox,
             "region_kind": "table_band",
             "reason": "table_band_contains_header_labels_and_amounts",
             "region_id": str(region.get("id") or ""),
