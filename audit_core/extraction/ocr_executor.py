@@ -261,7 +261,7 @@ def execute_ocr_graph(
                     method=result.method, ocr_words=result.words,
                     policy=policy, request=request,
                 )
-                entry = {**request, "diagnostic": diagnostic,
+                entry = {**request, "status": "executed", "diagnostic": diagnostic,
                          "duration_seconds": round(result.duration_seconds, 3),
                          "batch_id": result.batch_id}
                 if diagnostic["accepted"]:

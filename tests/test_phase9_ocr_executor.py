@@ -50,6 +50,7 @@ class OcrExecutorTests(unittest.TestCase):
         self.assertIn("1,000", [item["text"] for item in page["words"]])
         self.assertEqual(graph["targets"][0]["target_id"],
                          graph["executed"][0]["target_id"])
+        self.assertEqual("executed", graph["executed"][0]["status"])
 
     def test_tsv_parser_keeps_batch_page_coordinates(self):
         output = (
