@@ -623,13 +623,18 @@ def select_region_strategy(page: dict[str, Any], geometry: PageGeometry,
             }]
         if classification["status"] == "table_header_gap":
             numeric_boxes = [word["bbox"] for word in geometry.amount_tokens if word.get("bbox")]
-            first_numeric_y = min((float(box[1]) for box in numeric_boxes), default=region_bbox[1] + (region_bbox[3] - region_bbox[1]) * 0.30)
+            first_numeric_y = min(
+                (float(box[1]) for box in numeric_boxes),
+                default=region_bbox[1] + height * 0.10,
+            )
             header_bottom = min(
-                first_numeric_y + max(8.0, height * 0.02),
-                region_bbox[1] + (region_bbox[3] - region_bbox[1]) * 0.45,
+                first_numeric_y + max(8.0, height * 0.012),
+                region_bbox[1] + height * 0.12,
+                region_bbox[1] + (region_bbox[3] - region_bbox[1]) * 0.30,
             )
             return [{
-                "bbox": [region_bbox[0], region_bbox[1], region_bbox[2], max(region_bbox[1] + 12, header_bottom)],
+                "bbox": [region_bbox[0], region_bbox[1], region_bbox[2],
+                        max(region_bbox[1] + 12, header_bottom)],
                 "region_kind": "table_header",
                 "reason": "header_gap_only_crop_header_band",
                 "region_id": str(region.get("id") or ""),
@@ -803,12 +808,14 @@ class OcrTargetPlanner:
 
     def plan_follow_up(self, pages: list[dict[str, Any]], coverage: Iterable[PageCoverage | dict[str, Any]],
                        previous_graph: dict[str, Any], *, round_number: int,
-                       failed_target_ids: Iterable[str] = ()) -> dict[str, Any]:
+                       failed_target_ids: Iterable[str] = (),
+                       failure_reasons: dict[str, str] | None = None) -> dict[str, Any]:
         max_rounds = int((self.policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
         if round_number > max_rounds:
             return {"schema_version": 1, "round": round_number, "targets": [],
                     "skipped": [{"reason": "max_follow_up_rounds_reached"}], "classifications": []}
         failed = set(failed_target_ids or [])
+        failure_reasons = dict(failure_reasons or {})
         previous = [OcrTarget.from_dict(item) if isinstance(item, dict) else item
                     for item in previous_graph.get("targets") or []]
         page_by_number = {_page_number(page): page for page in pages}
@@ -829,6 +836,16 @@ class OcrTargetPlanner:
                 continue
             page = page_by_number.get(target.page)
             if page is None:
+                continue
+            failure_reason = failure_reasons.get(target.target_id, "")
+            if failure_reason == "fusion_not_accepted" and target.region_kind not in {
+                "amount_columns", "table_header"
+            }:
+                skipped.append({
+                    "target_id": target.target_id, "page": target.page,
+                    "reason": "fusion_no_novel_amount_no_wider_retry",
+                    "previous_region_kind": target.region_kind,
+                })
                 continue
             page_coverage = coverage_by_page.get(target.page)
             if page_coverage is None:

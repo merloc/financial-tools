@@ -180,6 +180,43 @@ class PlannerTests(unittest.TestCase):
         self.assertIn(graph["targets"][0]["region_kind"], {"amount_columns", "table_header", "table_band"})
         self.assertLess(graph["targets"][0]["estimated_cost"], 600 * 800 * 4)
 
+    def test_fusion_failure_does_not_retry_wider_region_without_crop_evidence(self):
+        from audit_core.extraction.ocr_tasks import OcrTargetPlanner
+        text = "项目 2025年 2024年\n货币资金\n应收账款"
+        value = page(16, text, visual=True)
+        coverage = analyze_document_coverage([value])
+        graph = plan_ocr_graph([value], coverage)
+        planner = OcrTargetPlanner(load_extraction_policy())
+        follow = planner.plan_follow_up(
+            [value], coverage, graph, round_number=1,
+            failed_target_ids=[graph["targets"][0]["target_id"]],
+            failure_reasons={graph["targets"][0]["target_id"]: "fusion_not_accepted"},
+        )
+        self.assertEqual([], follow["targets"])
+        self.assertEqual("fusion_no_novel_amount_no_wider_retry", follow["skipped"][0]["reason"])
+
+    def test_empty_narrow_region_can_generate_follow_up(self):
+        from audit_core.extraction.ocr_tasks import OcrTargetPlanner
+        text = ("资产负债表\n项目 2025年 2024年\n"
+                "货币资金 1,000 900\n应收账款 500 400")
+        value = page(17, text, visual=True)
+        coverage = analyze_document_coverage([value])
+        graph = {
+            "targets": [{
+                "target_id": "narrow", "page": 17, "bbox": [280, 80, 500, 160],
+                "region_kind": "amount_columns", "source": "coverage", "priority": 2,
+                "reason": "gap", "estimated_cost": 1000, "language": "chi_sim+eng",
+                "psm": 6, "resolution_scale": 2.0, "status": "failed",
+            }],
+        }
+        planner = OcrTargetPlanner(load_extraction_policy())
+        follow = planner.plan_follow_up(
+            [value], coverage, graph, round_number=1,
+            failed_target_ids=["narrow"],
+            failure_reasons={"narrow": "ocr_empty:ocr-failed"},
+        )
+        self.assertEqual(1, len(follow["targets"]))
+
     def test_scheduler_splits_by_cost_and_keeps_target_mapping(self):
         targets = [
             OcrTarget(f"t{i}", i, [0, 0, 100, 100], "table_band", "coverage", 2, "gap",

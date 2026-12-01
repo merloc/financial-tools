@@ -391,11 +391,17 @@ def prepare_document(
         max_follow_up = int((extraction_policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
         previous_graph = graph
         for round_number in range(1, max_follow_up + 1):
-            failed_ids = [str(item.get("target_id")) for item in previous_graph.get("failed") or []
-                          if item.get("target_id")]
+            failed_items = [item for item in previous_graph.get("failed") or []
+                            if item.get("target_id")]
+            failed_ids = [str(item.get("target_id")) for item in failed_items]
+            failure_reasons = {
+                str(item.get("target_id")): str(item.get("reason") or "")
+                for item in failed_items
+            }
             follow_up = planner.plan_follow_up(
                 pages, page_coverage, previous_graph,
                 round_number=round_number, failed_target_ids=failed_ids,
+                failure_reasons=failure_reasons,
             )
             if not follow_up.get("targets"):
                 break
