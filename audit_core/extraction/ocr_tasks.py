@@ -379,8 +379,23 @@ class TableAmountCandidateClassifier:
         visual = bool(page.get("visual_table_evidence") or page.get("visual_tables"))
         numeric_columns = list((geometry.numeric_columns if geometry else []) or [])
         min_columns = int(self.policy.get("min_table_columns", 2))
-        structure = bool(regions or visual or len(numeric_columns) >= min_columns)
-        table_like_toc = "目录" in text or "目錄" in text
+        aligned_rows = 0
+        for row in (geometry.rows if geometry else []) or []:
+            row_words = [word for word in row.get("words") or [] if str(word.get("text") or "").strip()]
+            if len(row_words) < 2:
+                continue
+            boxes = [word.get("bbox") for word in row_words if word.get("bbox")]
+            if boxes:
+                x_span = max(float(box[2]) for box in boxes) - min(float(box[0]) for box in boxes)
+                if x_span >= float(page.get("width") or 0) * 0.12:
+                    aligned_rows += 1
+        structure = bool(
+            visual or len(numeric_columns) >= min_columns
+            or aligned_rows >= int(self.policy.get("min_label_rows", 2))
+            or (regions and aligned_rows >= 1)
+        )
+        compact_text = "".join(text.split())
+        table_like_toc = "目录" in compact_text or "目錄" in compact_text
         financial = any(token in text for token in self.FINANCIAL)
         non_financial = any(token in text for token in self.NON_FINANCIAL)
         has_header = any(token in text for token in self.HEADER)
@@ -390,6 +405,8 @@ class TableAmountCandidateClassifier:
                               + (0.15 if long_lines >= 2 else 0.10 if long_lines >= 1 else 0)
                               + (0.10 if cjk >= 40 else 0)
                               + (0.10 if not structure else 0))
+        strong_table = bool(visual or len(numeric_columns) >= min_columns)
+        prose_core_confidence = prose_confidence - (0.10 if not structure else 0)
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
             reasons.append("text_layer_gap")
@@ -399,6 +416,14 @@ class TableAmountCandidateClassifier:
                     "text_layer_gap": coverage.status != "native_sufficient", "financial_terms": financial,
                     "visual_table": visual, "image_regions": len(images),
                 })
+        if prose_core_confidence >= 0.80 and cjk >= int(self.policy.get("min_cjk_characters", 20)) \
+                and not strong_table:
+            return self._result(
+                "prose_no_amount", False, prose_core_confidence,
+                ["no_strong_table_structure", "prose_layout_confidence"],
+                {"sentence_punctuation": sentence_punctuation, "long_lines": long_lines,
+                 "numeric_columns": len(numeric_columns), "visual_table": visual},
+            )
         if structure:
             if non_financial and not financial and amount_count == 0:
                 return self._result(
@@ -410,13 +435,15 @@ class TableAmountCandidateClassifier:
                 return self._result(
                     "table_header_gap", True, 0.75,
                     ["table_structure_present", "period_or_currency_header_missing"],
-                    {"numeric_rows": numeric_rows, "amount_tokens": amount_count},
+                    {"numeric_rows": numeric_rows, "amount_tokens": amount_count,
+                     "aligned_rows": aligned_rows, "table_regions": len(regions)},
                 )
             if coverage.status != "native_sufficient":
                 return self._result(
                     "table_amount_gap", True, 0.9,
                     ["table_structure_present", "amount_coverage_insufficient"],
-                    {"numeric_rows": numeric_rows, "amount_tokens": amount_count},
+                    {"numeric_rows": numeric_rows, "amount_tokens": amount_count,
+                     "aligned_rows": aligned_rows, "table_regions": len(regions)},
                 )
             return self._result("uncertain_table", True, 0.65, ["table_structure_native_numeric_sufficient"],
                                 {"numeric_rows": numeric_rows, "amount_tokens": amount_count})
@@ -433,7 +460,8 @@ class TableAmountCandidateClassifier:
                 {"sentence_punctuation": sentence_punctuation, "long_lines": long_lines},
             )
         return self._result("uncertain_table", True, 0.55, reasons + ["classification_uncertain"],
-                            {"cjk_characters": cjk, "amount_tokens": amount_count, "table_structure": structure})
+                            {"cjk_characters": cjk, "amount_tokens": amount_count,
+             "table_structure": structure, "aligned_rows": aligned_rows})
 
     def _result(self, status: str, requires_ocr: bool, confidence: float,
                 reasons: list[str], evidence: dict[str, Any]) -> dict[str, Any]:
