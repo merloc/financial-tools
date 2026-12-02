@@ -135,6 +135,8 @@ class BatchReportView:
     comparison: dict[str, Any] | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
     manifest: dict[str, Any] = field(default_factory=dict)
+    detail_mode: str = "summary"
+    artifact_index: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 __all__ = [

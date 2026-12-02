@@ -613,6 +613,9 @@ class ExportRequest:
     include_facts: bool = True
     include_checks: bool = True
     include_pending: bool = True
+    # "summary" keeps batch_summary lightweight; "full" explicitly embeds
+    # canonical facts/checks/pending when the selected format supports them.
+    detail_mode: str = "summary"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -621,6 +624,7 @@ class ExportRequest:
             "include_facts": self.include_facts,
             "include_checks": self.include_checks,
             "include_pending": self.include_pending,
+            "detail_mode": self.detail_mode,
         }
 
     @classmethod
@@ -631,6 +635,7 @@ class ExportRequest:
             include_facts=bool(data.get("include_facts", True)),
             include_checks=bool(data.get("include_checks", True)),
             include_pending=bool(data.get("include_pending", True)),
+            detail_mode=str(data.get("detail_mode") or "summary"),
         )
 
 

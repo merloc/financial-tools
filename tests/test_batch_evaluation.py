@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from docx import Document
 from openpyxl import load_workbook
@@ -20,6 +21,7 @@ from audit_core.contracts.audit_api import (
 from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 from application import audit_api
 from application.batch_service import scan_input_inventory
+from application.result_writer import write_reconciliation_result_json
 from application.evaluation_metrics import MetricEvaluator, stable_result_fingerprint
 from application.evaluation_rules import (
     AcceptanceConfig,
@@ -274,7 +276,119 @@ class AcceptanceAndComparisonTests(unittest.TestCase):
         self.assertIn("未提供 golden", acceptance.accuracy_reason)
 
 
+class StreamingResultWriterTests(unittest.TestCase):
+    def test_audit_result_is_streamed_and_roundtrips(self):
+        result = make_result()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "audit_result.json"
+            with patch.object(
+                ReconciliationRunResult, "to_dict",
+                side_effect=AssertionError("must not materialize the whole run"),
+            ):
+                write_reconciliation_result_json(result, target)
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual("run", payload["run_id"])
+            self.assertEqual("1", payload["schema_version"])
+            self.assertEqual(1, len(payload["files"]))
+            self.assertEqual("未提供", payload["acceptance"]["accuracy_reason"][:3])
+            loaded = audit_api.load_reconciliation_result(target)
+            self.assertEqual(result.run_id, loaded.run_id)
+            self.assertEqual(1, len(loaded.files))
+            self.assertIsNotNone(loaded.files[0].envelope)
+
+    def test_audit_result_failure_keeps_previous_file_and_temporary_output(self):
+        result = make_result()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "audit_result.json"
+            target.write_text('{"previous": true}\n', encoding="utf-8")
+            with patch.object(
+                ReconciliationFileResult, "to_dict",
+                side_effect=RuntimeError("injected serialization failure"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    write_reconciliation_result_json(result, target)
+            self.assertEqual('{"previous": true}\n', target.read_text(encoding="utf-8"))
+            self.assertTrue(list(Path(directory).glob("audit_result.json.*.tmp")))
+
+
 class BatchExportTests(unittest.TestCase):
+    def test_summary_json_is_lightweight_and_marks_detail_mode(self):
+        result = make_result()
+        result.files[0].artifacts = {
+            "task": "artifacts/a/task.json",
+            "summary": "artifacts/a/summary.json",
+            "diagnostics": "artifacts/a/diagnostics.json",
+            "checks": "artifacts/a/checks.csv",
+            "facts": "artifacts/a/facts.csv",
+            "pending": "artifacts/a/pending.csv",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = BatchExporter().export(
+                result,
+                ExportRequest(format="json", output_path=directory),
+            )
+            payload = json.loads(Path(artifact.path).read_text(encoding="utf-8"))
+            report = payload["report"]
+            self.assertEqual("summary", payload["detail_mode"])
+            self.assertEqual("summary", report["detail_mode"])
+            self.assertNotIn("checks", report)
+            self.assertNotIn("facts", report)
+            self.assertNotIn("pending", report)
+            self.assertEqual(
+                set(result.files[0].artifacts),
+                set(report["artifact_index"]["sample.pdf"]),
+            )
+
+    def test_full_details_explicitly_embeds_canonical_items(self):
+        result = make_result()
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = BatchExporter().export(
+                result,
+                ExportRequest(
+                    format="json", output_path=directory, detail_mode="full",
+                ),
+            )
+            report = json.loads(Path(artifact.path).read_text(encoding="utf-8"))["report"]
+            self.assertEqual("full", report["detail_mode"])
+            self.assertEqual(1, len(report["checks"]))
+            self.assertEqual(1, len(report["facts"]))
+            self.assertIn("pending", report)
+
+    def test_json_export_failure_preserves_previous_report(self):
+        result = make_result()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "batch_summary.json"
+            output.write_text('{"previous": true}\n', encoding="utf-8")
+            with patch(
+                "presentation.batch_export._json_bytes",
+                side_effect=RuntimeError("injected export failure"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    BatchExporter().export(
+                        result, ExportRequest(format="json", output_path=str(output)),
+                    )
+            self.assertEqual('{"previous": true}\n', output.read_text(encoding="utf-8"))
+
+    def test_csv_export_failure_preserves_previous_file_set(self):
+        result = make_result()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "file_results.csv").write_text("previous\n", encoding="utf-8")
+            with patch(
+                "presentation.batch_export._fact_view",
+                side_effect=RuntimeError("injected CSV failure"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    BatchExporter().export(
+                        result, ExportRequest(format="csv", output_path=str(output)),
+                    )
+            self.assertEqual(
+                "previous\n",
+                (output / "file_results.csv").read_text(encoding="utf-8"),
+            )
+            self.assertFalse((output / "checks.csv").exists())
+            self.assertFalse(list(output.glob(".batch-report-*")))
+
     def test_json_csv_xlsx_and_markdown_exports(self):
         result = make_result()
         with tempfile.TemporaryDirectory() as directory:
@@ -305,6 +419,8 @@ class BatchExportTests(unittest.TestCase):
                 ["批次汇总", "指标明细", "检查项", "失败与警告", "基线对比", "指标定义", "运行配置"],
                 workbook.sheetnames,
             )
+            checks = list(workbook["检查项"].values)
+            self.assertEqual("BS-1", checks[1][1])
             self.assertIn("批量抽取验收报告", Path(markdown_artifact.path).read_text(encoding="utf-8"))
 
 

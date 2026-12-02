@@ -108,9 +108,14 @@ def _run_request(args) -> audit_api.ReconciliationRunRequest:
     )
 
 
-def _export_formats(result: audit_api.ReconciliationRunResult, output_dir: str,
-                    formats: Iterable[str], *, include_facts: bool = True
-                    ) -> list[audit_api.ExportArtifact]:
+def _export_formats(
+    result: audit_api.ReconciliationRunResult,
+    output_dir: str,
+    formats: Iterable[str],
+    *,
+    include_facts: bool = True,
+    full_details: bool = False,
+) -> list[audit_api.ExportArtifact]:
     artifacts = []
     for format_name in formats:
         artifacts.append(audit_api.export_reconciliation_result(
@@ -119,6 +124,7 @@ def _export_formats(result: audit_api.ReconciliationRunResult, output_dir: str,
                 format=format_name,
                 output_path=str(Path(output_dir) / "reports"),
                 include_facts=include_facts,
+                detail_mode="full" if full_details else "summary",
             ),
         ))
     return artifacts
@@ -184,6 +190,8 @@ def _run_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--keep-workdir", action="store_true")
     parser.add_argument("--no-ocr", action="store_true")
     parser.add_argument("--no-facts-csv", action="store_true")
+    parser.add_argument("--full-details", action="store_true",
+                        help="在 JSON 报告中显式内嵌完整 facts/checks/pending")
     parser.add_argument("--format", action="append", choices=("json", "csv", "xlsx", "markdown"),
                         default=[])
     parser.add_argument("--verbose", action="store_true")
@@ -203,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--output-dir", required=True)
     compare.add_argument("--format", action="append", choices=("json", "csv", "xlsx", "markdown"),
                          default=[])
+    compare.add_argument("--full-details", action="store_true",
+                         help="在 JSON 报告中显式内嵌完整 facts/checks/pending")
     compare.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -245,7 +255,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             formats = args.format or ["json", "csv", "xlsx", "markdown"]
             artifacts = _export_formats(
-                result, args.output_dir, formats, include_facts=not args.no_facts_csv,
+                result, args.output_dir, formats,
+                include_facts=not args.no_facts_csv,
+                full_details=args.full_details,
             )
             _print_run_summary(result, artifacts)
             return _batch_exit_code(result)
@@ -255,7 +267,9 @@ def main(argv: list[str] | None = None) -> int:
         comparison = audit_api.compare_reconciliation_results(baseline, candidate)
         candidate.comparison = comparison
         formats = args.format or ["json", "csv", "xlsx", "markdown"]
-        artifacts = _export_formats(candidate, args.output_dir, formats)
+        artifacts = _export_formats(
+            candidate, args.output_dir, formats, full_details=args.full_details,
+        )
         print(
             f"compare: added={len(comparison.added_files)} "
             f"removed={len(comparison.removed_files)} "

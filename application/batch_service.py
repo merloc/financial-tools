@@ -41,6 +41,7 @@ from application.evaluation_rules import (
     evaluate_acceptance,
     load_acceptance_rules,
 )
+from application.result_writer import write_reconciliation_result_json
 from application.runtime_factory import AuditRuntime, build_runtime
 
 
@@ -851,8 +852,10 @@ class BatchService:
                 "sha256": item.sha256,
                 "relative_path": item.relative_path,
                 "status": item.status,
+                "error": item.error,
                 "company_detected": item.company,
                 "year_detected": item.year,
+                "page_count": item.page_count,
                 "duration_seconds": item.duration_seconds,
                 "metrics": {name: metric.value for name, metric in item.metrics.items()},
                 "acceptance": item.acceptance.to_dict() if item.acceptance else None,
@@ -908,9 +911,12 @@ class BatchService:
             "compares_baseline": request.acceptance.baseline_path is not None,
             "artifact_paths": artifact_paths,
         }
+        # Write the canonical result before publishing the new manifest so a
+        # serialization failure leaves the previous valid manifest/result pair
+        # usable.  File records are serialized one at a time.
+        write_reconciliation_result_json(result, output / "audit_result.json")
         _atomic_json(output / "manifest.json", manifest)
         _atomic_json(output / "inventory.json", inventory_payload)
-        _atomic_json(output / "audit_result.json", result.to_dict())
         lines = [
             f"run_id={result.run_id}",
             f"status={result.status}",
