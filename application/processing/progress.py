@@ -20,7 +20,7 @@ class ProgressRecorder:
         self.stage = "preparing"
         self.stage_started = self.last_saved
         if log is not None:
-            log.emit("run.file_started")
+            log.emit("processing.file_started")
             log.child(stage=self.stage).emit("stage.started")
 
     def update(self, percent: int, stage: str, label: str, *, force: bool = False) -> None:

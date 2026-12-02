@@ -39,6 +39,17 @@ class TaskManagementTests(unittest.TestCase):
             self.assertIn("events.jsonl", summary["files"])
             self.assertEqual(0, summary["error_count"])
             self.assertGreater(summary["peak_rss_bytes"], 0)
+            quality = summary["quality_snapshots"][source["id"]]
+            envelope = saved["files"][0]["result_envelope"]
+            self.assertEqual(len(envelope["facts"]), quality["fact_count"])
+            self.assertEqual(len(envelope["checks"]), quality["check_count"])
+            self.assertEqual(saved["files"][0]["generic_extraction"]["counts"]["tables"],
+                             quality["table_count"])
+            events_text = (app.TASKS / first["id"] / "logs" / "events.jsonl").read_text()
+            self.assertIn("analysis.summary", events_text)
+            self.assertIn("extraction.facts_summarized", events_text)
+            self.assertNotIn("extraction.page_sample", events_text)
+            self.assertNotIn("Synthetic annual report", events_text)
             text = diagnostic_log(saved, current_version=app.APP_VERSION,
                                   generated_at=app.now(), tasks_dir=app.TASKS)
             self.assertIn("task_logs", text)

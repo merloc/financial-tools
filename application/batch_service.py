@@ -785,6 +785,8 @@ class BatchService:
         started = perf_counter()
         processing_error = ""
         previous_error_callback = runtime.processing_service.error_callback
+        previous_log = runtime.processing_service.log
+        runtime.processing_service.log = log
         runtime.processing_service.error_callback = (
             lambda exc, source_id: log.child(file_id=source_id, stage="processing").error(
                 exc, code="PROCESSING_FAILED")
@@ -802,6 +804,7 @@ class BatchService:
                 log.child(stage="processing").error(exc, code="PROCESSING_FAILED")
         finally:
             runtime.processing_service.error_callback = previous_error_callback
+            runtime.processing_service.log = previous_log
         task = runtime.task_service.get(task_id)
         source = task["files"][0]
         duration = max(0.0, perf_counter() - started)

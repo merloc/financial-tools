@@ -8,9 +8,23 @@ from observability.contracts import LogEvent, LogLevel
 from observability.resource import sample_resources
 from observability.session import LogSession
 from observability.sinks import CompositeSink, MemorySink
+from observability.contracts import emit_safely
 
 
 class ObservabilityTests(unittest.TestCase):
+    def test_safe_emitter_failure_and_debug_filter(self):
+        class FailingEmitter:
+            def emit(self, *args, **kwargs):
+                raise OSError("sink unavailable")
+
+        emit_safely(FailingEmitter(), "analysis.summary", data={"fact_count": 1})
+        sink = MemorySink()
+        session = LogSession(LogContext(), sink)
+        emit_safely(session, "extraction.page_sample", level=LogLevel.DEBUG,
+                    data={"page": 1, "method": "ocr"})
+        session.close()
+        self.assertEqual([], sink.events)
+
     def test_context_schema_filter_and_error_location(self):
         sink = MemorySink()
         session = LogSession(LogContext(service="batch", run_id="run"), sink)

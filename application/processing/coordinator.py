@@ -68,7 +68,9 @@ class ProcessingCoordinator:
                 )
             try:
                 extracted = self.extraction_stage.run(
-                    source, generic_pipeline, timings, document_progress, update_progress)
+                    source, generic_pipeline, timings, document_progress, update_progress,
+                    emitter=file_log.child(component="extraction", stage="generic_extraction")
+                    if file_log is not None else None)
                 collection = self.fact_stage.run(
                     source=source, extracted=extracted, extraction_mode=extraction_mode,
                     terminology=terminology, note_rules=note_rules,
@@ -77,13 +79,15 @@ class ProcessingCoordinator:
                 envelope = self.analysis_stage.run(
                     task=task, source=source, collection=collection, generic=extracted.generic,
                     terminology=terminology, extraction_mode=extraction_mode,
-                    application_version=self.application_version, previous_reviews=previous_reviews)
+                    application_version=self.application_version, previous_reviews=previous_reviews,
+                    emitter=file_log.child(component="analysis", stage="analysis")
+                    if file_log is not None else None)
                 self.persistence.envelope(source, envelope)
                 timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
                 source["status"] = "done"
                 update_progress(100, "done", "解析完成", force=True)
                 if file_log is not None:
-                    file_log.emit("run.file_finished", data={"status": "done"},
+                    file_log.emit("processing.file_finished", data={"status": "done"},
                                   duration_seconds=perf_counter() - source_started)
                 if not extraction_mode and not envelope.checks:
                     source["analysis_warning"] = (
@@ -104,7 +108,7 @@ class ProcessingCoordinator:
                 source["error"] = str(exc)[:500]
                 update_progress(100, "failed", "解析失败", force=True)
                 if file_log is not None:
-                    file_log.emit("run.file_finished", data={"status": "failed",
+                    file_log.emit("processing.file_finished", data={"status": "failed",
                                                          "error_code": "PROCESSING_FAILED"},
                                   duration_seconds=perf_counter() - source_started)
                 source["diagnostics"]["error"] = source["error"]

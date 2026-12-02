@@ -23,6 +23,7 @@ def task_log_summary(tasks_dir: Path, task_id: str) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "files": index, "last_completed_stage": None, "error_count": 0,
         "error_types": {}, "peak_rss_bytes": 0, "stage_durations": {},
+        "quality_snapshots": {},
     }
     event_path = directory / "events.jsonl"
     if not event_path.is_file():
@@ -47,6 +48,8 @@ def task_log_summary(tasks_dir: Path, task_id: str) -> dict[str, Any]:
                 elif kind == "resource.sample":
                     summary["peak_rss_bytes"] = max(
                         summary["peak_rss_bytes"], int((event.get("data") or {}).get("rss_bytes") or 0))
+                elif kind == "analysis.summary":
+                    summary["quality_snapshots"][context.get("file_id") or ""] = event.get("data") or {}
     except OSError:
         return summary
     summary["error_types"] = dict(error_types)

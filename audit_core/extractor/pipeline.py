@@ -11,6 +11,7 @@ from .grid import build_table_grids
 from .reader import coerce_pages
 from .sections import build_sections
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
+from observability.contracts import LogEmitter, emit_safely
 
 
 class GenericExtractionPipeline:
@@ -27,7 +28,8 @@ class GenericExtractionPipeline:
         self.profile_hints = dict(profile_hints or {})
         self.grammar, self.grammar_meta = load_grammar(grammar_path)
 
-    def run(self, path=None, source=None, meta=None, pages=None, prepared=None):
+    def run(self, path=None, source=None, meta=None, pages=None, prepared=None,
+            emitter: LogEmitter | None = None):
         source = source or {}
         meta = meta or {}
         if prepared is not None:
@@ -131,6 +133,12 @@ class GenericExtractionPipeline:
             },
             "boundary": "GENERIC_EXTRACTION_ONLY; no audit conclusion was generated",
         }
+        emit_safely(emitter, "extraction.table_detected", data={"table_count": len(tables),
+                    "page_count": len(pages)})
+        emit_safely(emitter, "extraction.amount_cells_summarized", data={
+            "amount_cell_count": total_cells, "bound_cell_count": bound,
+            "pending_count": len(pending), "bound_rate": diagnostics["bound_rate"]})
+        emit_safely(emitter, "extraction.facts_summarized", data={"fact_count": len(facts)})
         return GenericExtractionResult(
             pages=pages, tables=tables, sections=sections, amount_cells=amount_cells,
             facts=facts, pending_items=pending, diagnostics=diagnostics,

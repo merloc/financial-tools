@@ -38,6 +38,17 @@ _DATA_KEYS = frozenset({
     "pending_count", "error_code", "rss_bytes", "available_memory_bytes",
     "disk_free_bytes", "tesseract_processes", "queue_depth", "dropped_count",
     "write_failures", "acceptance", "reused", "mode", "duration_seconds",
+    "page_count", "readable_pages", "ocr_pages", "unreadable_pages",
+    "ocr_target_count", "ocr_executed_count", "ocr_failed_count", "ocr_batch_count",
+    "ocr_accepted_count", "ocr_numeric_gain", "target_type", "priority",
+    "table_count", "amount_cell_count", "bound_cell_count", "main_fact_count",
+    "pending_cell_count", "note_pending_count",
+    "note_fact_count", "numeric_check_count", "note_check_count",
+    "note_internal_check_count", "movement_check_count", "consistent_count",
+    "inconsistent_count", "review_count", "unexecutable_count", "bound_rate",
+    "coverage_status", "relation_gap_count", "note_link_gap_count",
+    "period_unbound_count", "scope_unbound_count", "unit_unbound_count",
+    "source_conflict_count", "method", "page", "group", "reason_code",
 })
 
 
@@ -100,3 +111,14 @@ class LogEmitter(Protocol):
     def emit(self, event_type: str, message: str = "", *, level: LogLevel = LogLevel.INFO,
              data: dict[str, Any] | None = None, duration_seconds: float | None = None) -> None: ...
     def error(self, exc: BaseException, *, code: str = "UNEXPECTED_ERROR") -> None: ...
+
+
+def emit_safely(emitter: LogEmitter | None, event_type: str, *,
+                data: dict[str, Any] | None = None, duration_seconds: float | None = None,
+                level: LogLevel = LogLevel.INFO) -> None:
+    if emitter is None:
+        return
+    try:
+        emitter.emit(event_type, data=data, duration_seconds=duration_seconds, level=level)
+    except Exception:
+        pass

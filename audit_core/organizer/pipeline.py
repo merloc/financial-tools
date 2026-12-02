@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from collections import Counter
 from typing import Any, Iterable
 
 from audit_core.contracts.results import (
@@ -19,6 +20,7 @@ from .fact_book import FactBook
 from .movement import evaluate_movements
 from .notes import evaluate_note_internal, evaluate_notes
 from .relations import evaluate_relations, load_relation_rules
+from observability.contracts import LogEmitter, emit_safely
 
 ORGANIZER_VERSION = "data-organizer-phase1"
 
@@ -76,7 +78,8 @@ class DataOrganizer:
     def run(self, collection: FactCollection, *, task_id: str, source: dict[str, Any],
             stage: str = "reconciliation", diagnostics: dict[str, Any] | None = None,
             metadata: dict[str, Any] | None = None,
-            previous_reviews: Iterable[ReviewDecision | dict[str, Any]] = ()) -> UnifiedResultEnvelope:
+            previous_reviews: Iterable[ReviewDecision | dict[str, Any]] = (),
+            emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
         if not isinstance(collection, FactCollection):
             collection = FactCollection.from_dict(dict(collection or {}))
         book = FactBook(collection)
@@ -100,6 +103,12 @@ class DataOrganizer:
             ]
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
+        for group, count in Counter(check.kind or "unknown" for check in checks).items():
+            emit_safely(emitter, "analysis.check_group_completed",
+                        data={"group": group, "count": count})
+        emit_safely(emitter, "analysis.coverage_computed", data={
+            "coverage_status": str(coverage.get("status") or ""),
+            "fact_count": len(collection.facts), "check_count": len(checks)})
         coverage["relation_gap_count"] = len(relation_gaps) if stage != "extraction" else 0
         coverage["relation_gaps"] = relation_gaps[:20] if stage != "extraction" else []
         reviews = _review_list(ProcessingContext(
@@ -148,7 +157,7 @@ class DataOrganizer:
             metadata=final_metadata,
         )
 
-    def produce(self, context: ProcessingContext) -> UnifiedResultEnvelope:
+    def produce(self, context: ProcessingContext, emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
         collection = context.fact_collection
         if collection is None:
             collection = FactCollection(facts=context.facts,
@@ -161,6 +170,7 @@ class DataOrganizer:
             diagnostics=context.diagnostics,
             metadata=context.metadata,
             previous_reviews=context.previous_reviews,
+            emitter=emitter,
         )
 
 

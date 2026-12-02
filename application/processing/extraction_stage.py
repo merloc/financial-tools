@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable
+from collections import Counter
+
+from audit_core.extraction.methods import OCR_METHODS, UNREADABLE
+from observability.contracts import LogEmitter, LogLevel, emit_safely
 
 
 @dataclass
@@ -27,13 +31,39 @@ class DocumentExtractionStage:
         self.project_generic = project_generic
 
     def run(self, source: dict[str, Any], pipeline: Any, timings: dict[str, float],
-            document_progress: Callable, progress: Callable) -> ExtractionOutput:
+            document_progress: Callable, progress: Callable,
+            emitter: LogEmitter | None = None) -> ExtractionOutput:
         input_path = self.files_dir / source["stored"]
         source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
         started = perf_counter()
         prepared = self.prepare_fn(input_path, extract_fn=self.extract_fn,
                                    progress_callback=document_progress)
         pages = prepared.pages
+        methods = Counter(str(page.get("method") or "unknown") for page in pages)
+        emit_safely(emitter, "extraction.document_opened", data={
+            "page_count": len(pages),
+            "readable_pages": len(pages) - methods.get(UNREADABLE, 0),
+            "ocr_pages": sum(methods.get(method, 0) for method in OCR_METHODS),
+            "unreadable_pages": methods.get(UNREADABLE, 0)})
+        plan = dict(prepared.ocr_plan or {})
+        targets = plan.get("requests") or plan.get("targets") or []
+        if targets:
+            emit_safely(emitter, "extraction.ocr_target_planned", data={
+                "ocr_target_count": len(targets), "ocr_batch_count": len(plan.get("batches") or [])})
+        if plan.get("batches") or plan.get("executed") or plan.get("failed"):
+            emit_safely(emitter, "extraction.ocr_batch_finished", data={
+                "ocr_executed_count": len(plan.get("executed") or []),
+                "ocr_failed_count": len(plan.get("failed") or []),
+                "ocr_batch_count": len(plan.get("batches") or []),
+                "ocr_accepted_count": sum(bool(item.get("accepted")) for item in plan.get("executed") or []),
+                "ocr_numeric_gain": sum(int(item.get("numeric_gain") or 0) for item in plan.get("executed") or []),
+            }, duration_seconds=float((plan.get("execution") or {}).get("duration_seconds") or 0))
+        if emitter is not None:
+            for index, page in enumerate(pages):
+                if index % 20 == 0:
+                    emit_safely(emitter, "extraction.page_sample", level=LogLevel.DEBUG,
+                                data={"page": page.get("page") or index + 1,
+                                      "method": str(page.get("method") or "unknown")})
         source["navigation"] = prepared.navigation
         source["candidate_regions"] = prepared.candidate_regions
         source["quality_report"] = prepared.quality_report
@@ -44,7 +74,7 @@ class DocumentExtractionStage:
         meta = self.metadata_fn(source["name"], pages)
         source.update(meta)
         started = perf_counter()
-        generic = pipeline.run(source=source, meta=meta, prepared=prepared)
+        generic = pipeline.run(source=source, meta=meta, prepared=prepared, emitter=emitter)
         self.attach_generic(source, generic)
         self.project_generic(source, generic)
         timings["generic_extraction_seconds"] = round(perf_counter() - started, 3)
