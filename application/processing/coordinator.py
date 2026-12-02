@@ -1,0 +1,174 @@
+"""Stable task orchestration entry point for processing stages."""
+from __future__ import annotations
+
+from typing import Any
+from pathlib import Path
+from time import perf_counter
+
+from audit_core.contracts.results import ReviewDecision, UnifiedResultEnvelope
+from application.task_service import default_progress
+from .progress import ProgressRecorder
+
+
+class ProcessingCoordinator:
+    def __init__(self, service: Any) -> None:
+        self.service = service
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.service, name)
+
+    def run(self, task_id: str, terminology: Any | None = None) -> dict[str, Any]:
+        terminology = terminology or self.terminology
+        task = self.task_service.get(task_id)
+        task["diagnostic_runtime"] = self.runtime_diagnostics_fn()
+        extraction_mode = task.get("stage", "reconciliation") == "extraction"
+        generic_pipeline = self.generic_pipeline_factory(terminology)
+        note_rules, presentation_rules = self._load_rules(extraction_mode)
+        if note_rules:
+            task["note_rules"] = note_rules[1]
+            task["presentation_rules"] = presentation_rules[1]
+        for source in task["files"]:
+            if source["status"] != "queued":
+                continue
+            source["status"] = "processing"
+            source["progress"] = default_progress(
+                percent=3, stage="preparing", label="准备解析", updated=self.now_fn()
+            )
+            task["updated"] = self.now_fn()
+            self.persistence.save(task)
+            source["diagnostics"] = {"input": {"extension": Path(source["stored"]).suffix.lower()}}
+            source["task_id"] = task["id"]
+            previous_reviews = []
+            envelope_payload = source.get("result_envelope")
+            if envelope_payload:
+                previous_reviews = list(UnifiedResultEnvelope.from_dict(envelope_payload).reviews)
+            elif source.get("review_decisions"):
+                previous_reviews = [
+                    ReviewDecision.from_dict(item)
+                    for item in source.get("review_decisions") or []
+                    if isinstance(item, dict)
+                ]
+            source_started = perf_counter()
+            file_log = self.log.child(
+                file_id=str(source.get("id") or ""),
+                file_sha256=str(source.get("sha256") or ""),
+                relative_path=str(source.get("name") or ""),
+            ) if self.log is not None else None
+            timings: dict[str, float] = {}
+            recorder = ProgressRecorder(task=task, source=source, save=self.persistence.save,
+                                        now_fn=self.now_fn, log=file_log)
+            update_progress = recorder.update
+
+            def document_progress(done, total):
+                total = max(1, int(total or 0))
+                percent = 5 + int(60 * min(done, total) / total)
+                update_progress(
+                    percent, "document_extraction",
+                    f"解析 PDF 页 {done}/{total}",
+                )
+            try:
+                extracted = self.extraction_stage.run(
+                    source, generic_pipeline, timings, document_progress, update_progress)
+                collection = self.fact_stage.run(
+                    source=source, extracted=extracted, extraction_mode=extraction_mode,
+                    terminology=terminology, note_rules=note_rules,
+                    presentation_rules=presentation_rules, timings=timings, progress=update_progress)
+                stage_started = perf_counter()
+                envelope = self.analysis_stage.run(
+                    task=task, source=source, collection=collection, generic=extracted.generic,
+                    terminology=terminology, extraction_mode=extraction_mode,
+                    application_version=self.application_version, previous_reviews=previous_reviews)
+                self.persistence.envelope(source, envelope)
+                timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
+                source["status"] = "done"
+                update_progress(100, "done", "解析完成", force=True)
+                if file_log is not None:
+                    file_log.emit("run.file_finished", data={"status": "done"},
+                                  duration_seconds=perf_counter() - source_started)
+                if not extraction_mode and not envelope.checks:
+                    source["analysis_warning"] = (
+                        "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
+                        "未生成自动结论。"
+                    )
+                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
+                self.persistence.diagnostics(source, envelope, timings)
+            except Exception as exc:
+                if file_log is not None:
+                    file_log.child(stage=recorder.stage).error(exc, code="PROCESSING_FAILED")
+                if self.error_callback is not None:
+                    try:
+                        self.error_callback(exc, str(source.get("id") or ""))
+                    except Exception:
+                        pass
+                source["status"] = "failed"
+                source["error"] = str(exc)[:500]
+                update_progress(100, "failed", "解析失败", force=True)
+                if file_log is not None:
+                    file_log.emit("run.file_finished", data={"status": "failed",
+                                                         "error_code": "PROCESSING_FAILED"},
+                                  duration_seconds=perf_counter() - source_started)
+                source["diagnostics"]["error"] = source["error"]
+                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
+                source["diagnostics"]["timings"] = timings
+                failed_envelope = UnifiedResultEnvelope(
+                    source={
+                        "id": source.get("id", ""),
+                        "name": source.get("name", ""),
+                        "status": "failed",
+                        "error": source["error"],
+                    },
+                    diagnostics=dict(source.get("diagnostics") or {}),
+                    reviews=list(previous_reviews),
+                    metadata={"producer": "data_organizer", "stage": "failed"},
+                )
+                self.persistence.envelope(source, failed_envelope)
+                if "page_extraction" not in source["diagnostics"].get("input", {}):
+                    try:
+                        source["diagnostics"]["input"] = self.file_diagnostics_fn(
+                            self.files_dir / source["stored"]
+                        )
+                    except OSError:
+                        pass
+            task["updated"] = self.now_fn()
+            self.persistence.save(task)
+        task["status"] = (
+            "complete"
+            if all(source["status"] == "done" for source in task["files"])
+            else "partial"
+        )
+        if extraction_mode:
+            task["extraction_stats"] = {
+                "records": sum(len(source.get("extractions", [])) for source in task["files"]),
+                "pending": sum(len(source.get("pending_items", [])) for source in task["files"]),
+                "generic_tables": sum(len(source.get("generic_tables", [])) for source in task["files"]),
+                "amount_facts": sum(
+                    len(source.get("result_envelope", {}).get("facts", []))
+                    for source in task["files"]
+                ),
+                "pending_items": sum(
+                    (source.get("generic_extraction") or {}).get("counts", {}).get("pending_items", 0)
+                    for source in task["files"]
+                ),
+                "files": len(task["files"]),
+                "navigation": {
+                    "toc_pages": [
+                        page
+                        for source in task["files"]
+                        for page in source.get("navigation", {}).get("toc_pages", [])
+                    ],
+                    "targets_located": sum(
+                        target.get("status") != "not_found"
+                        for source in task["files"]
+                        for target in source.get("navigation", {}).get("targets", [])
+                    ),
+                    "target_ocr_pages": sum(
+                        len(source.get("navigation", {}).get("ocr", {}).get("attempted_pages", []))
+                        for source in task["files"]
+                    ),
+                },
+            }
+        task["warnings"] = [terminology.warning] if getattr(terminology, "warning", "") else []
+        task["updated"] = self.now_fn()
+        self.persistence.save(task)
+        return task
+
