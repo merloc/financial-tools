@@ -43,6 +43,9 @@ from application.evaluation_rules import (
 )
 from application.result_writer import write_reconciliation_result_json
 from application.runtime_factory import AuditRuntime, build_runtime
+from observability import LoggingFactory
+from observability.contracts import LogLevel
+from observability.resource import sample_resources
 
 
 SUPPORTED_INPUT_EXTENSIONS = (".pdf", ".docx", ".doc")
@@ -340,10 +343,12 @@ class BatchService:
         *,
         runtime_factory: Callable[..., AuditRuntime] = build_runtime,
         metric_evaluator: MetricEvaluator | None = None,
+        logging_factory: LoggingFactory | None = None,
         root: str | Path | None = None,
     ) -> None:
         self.runtime_factory = runtime_factory
         self.metrics = metric_evaluator or MetricEvaluator()
+        self.logging_factory = logging_factory or LoggingFactory()
         self.root = Path(root) if root else Path(__file__).resolve().parents[1]
 
     def run(
@@ -355,7 +360,6 @@ class BatchService:
         baseline_result: ReconciliationRunResult | None = None,
     ) -> ReconciliationRunResult:
         self._validate_request(request)
-        root, inventory = scan_input_inventory(request)
         started_at = _now()
         run_id = _run_id()
         start_monotonic = perf_counter()
@@ -374,23 +378,48 @@ class BatchService:
             logs_dir = Path(work_dir) / "logs"
             for directory in (reports_dir, artifacts_dir, logs_dir):
                 directory.mkdir(parents=True, exist_ok=True)
-        config = load_acceptance_rules(
-            request.acceptance.rules_path, profile=request.acceptance.profile,
+        logging = self.logging_factory.create(
+            mode="batch", output_dir=output_dir or work_dir, run_id=run_id,
         )
-        acceptance_hash = _acceptance_hash(config)
+        log = logging.session
+        log.emit("run.started", data={"mode": request.mode})
+        log.flush()
+        sample_stop = threading.Event()
+
+        def sample_loop() -> None:
+            while not sample_stop.is_set():
+                try:
+                    log.emit("resource.sample", data={
+                        **sample_resources(output_dir or Path(work_dir)), **log.status,
+                    })
+                    log.flush()
+                except Exception:
+                    pass
+                sample_stop.wait(5)
+
+        sampler = threading.Thread(target=sample_loop, daemon=True, name="batch-resource-sampler")
+        sampler.start()
         runtime: AuditRuntime | None = None
         file_results: list[ReconciliationFileResult] = []
         cancelled = False
         try:
+            with log.stage("inventory"):
+                root, inventory = scan_input_inventory(request)
+            log.flush()
+            config = load_acceptance_rules(
+                request.acceptance.rules_path, profile=request.acceptance.profile,
+            )
+            acceptance_hash = _acceptance_hash(config)
             if request.mode == "inventory":
                 runtime = None
             else:
-                runtime = self.runtime_factory(
-                    work_dir=work_dir,
-                    terminology_overlay_path=request.terminology_overlay_path,
-                    ocr_enabled=request.execution.ocr_enabled,
-                    root=self.root,
-                )
+                with log.stage("runtime_assemble"):
+                    runtime = self.runtime_factory(
+                        work_dir=work_dir,
+                        terminology_overlay_path=request.terminology_overlay_path,
+                        ocr_enabled=request.execution.ocr_enabled,
+                        root=self.root,
+                    )
             inventory_payload = _inventory_payload(root, inventory)
             if output_dir:
                 _atomic_json(output_dir / "inventory.json", inventory_payload)
@@ -426,6 +455,8 @@ class BatchService:
                     "ocr_enabled": request.execution.ocr_enabled,
                 }
                 for index, item in enumerate(inventory, start=1):
+                    file_log = log.child(file_id=item.sha256, relative_path=item.relative_path)
+                    file_log.emit("run.file_started")
                     if cancel and cancel():
                         cancelled = True
                         file_results.append(self._cancelled_result(item))
@@ -433,7 +464,10 @@ class BatchService:
                             file_results.append(self._skipped_result(pending_item, "cancelled"))
                         break
                     if not item.supported:
-                        file_results.append(self._unsupported_result(item))
+                        unsupported = self._unsupported_result(item)
+                        file_results.append(unsupported)
+                        file_log.emit("run.file_finished", level=LogLevel.WARNING,
+                                      data={"status": unsupported.status, "error_code": "UNSUPPORTED_FILE"})
                         self._emit(progress, ProgressEvent(
                             run_id=run_id, file_index=index, file_total=len(inventory),
                             relative_path=item.relative_path, stage="failed",
@@ -458,25 +492,40 @@ class BatchService:
                             )
                         if resumed is not None:
                             file_results.append(resumed)
+                            file_log.emit("run.file_finished", data={
+                                "status": resumed.status, "reused": True,
+                                "fact_count": self._metric_value(resumed, "fact_count"),
+                                "check_count": self._metric_value(resumed, "check_count"),
+                                "pending_count": self._metric_value(resumed, "pending_cell_count"),
+                            }, duration_seconds=resumed.duration_seconds)
                             self._emit(progress, ProgressEvent(
                                 run_id=run_id, file_index=index, file_total=len(inventory),
                                 relative_path=item.relative_path, stage="done",
                                 percent=100, message="复用已完成产物",
                             ))
                         else:
-                            file_result = self._process_one(
-                                runtime=runtime,
-                                item=item,
-                                index=index,
-                                total=len(inventory),
-                                run_id=run_id,
-                                run_fingerprint=fingerprint,
-                                artifacts_dir=artifacts_dir,
-                                mode=request.mode,
-                                timeout_seconds=request.execution.timeout_seconds,
-                                progress=progress,
-                            )
+                            with file_log.stage("processing"):
+                                file_result = self._process_one(
+                                    runtime=runtime,
+                                    item=item,
+                                    index=index,
+                                    total=len(inventory),
+                                    run_id=run_id,
+                                    run_fingerprint=fingerprint,
+                                    artifacts_dir=artifacts_dir,
+                                    mode=request.mode,
+                                    timeout_seconds=request.execution.timeout_seconds,
+                                    progress=progress,
+                                    log=file_log,
+                                )
                             file_results.append(file_result)
+                            file_log.emit("run.file_finished", data={
+                                "status": file_result.status,
+                                "fact_count": self._metric_value(file_result, "fact_count"),
+                                "check_count": self._metric_value(file_result, "check_count"),
+                                "pending_count": self._metric_value(file_result, "pending_cell_count"),
+                                "error_code": "PROCESSING_FAILED" if file_result.status == "failed" else "",
+                            }, duration_seconds=file_result.duration_seconds)
                             if (
                                 request.execution.fail_fast
                                 and file_result.status in {"failed", "unsupported"}
@@ -510,12 +559,13 @@ class BatchService:
                 if baseline_result is not None else None
             )
             provisional.comparison = comparison
-            acceptance, per_file_acceptance = evaluate_acceptance(
-                provisional,
-                config,
-                golden_dir=request.acceptance.golden_dir,
-                comparison=comparison,
-            )
+            with log.stage("acceptance"):
+                acceptance, per_file_acceptance = evaluate_acceptance(
+                    provisional,
+                    config,
+                    golden_dir=request.acceptance.golden_dir,
+                    comparison=comparison,
+                )
             for item in file_results:
                 key = item.source_id or item.sha256 or item.relative_path
                 item.acceptance = per_file_acceptance.get(key)
@@ -555,19 +605,38 @@ class BatchService:
                 cancelled = True
                 result.status = "cancelled"
             if output_dir:
-                self._write_run_outputs(
-                    result=result,
-                    inventory=inventory,
-                    inventory_payload=inventory_payload,
-                    runtime=runtime,
-                    request=request,
-                    acceptance_hash=acceptance_hash,
-                    work_dir=work_dir,
-                )
+                with log.stage("artifact_write"):
+                    with log.stage("report_export"):
+                        self._write_run_outputs(
+                            result=result,
+                            inventory=inventory,
+                            inventory_payload=inventory_payload,
+                            runtime=runtime,
+                            request=request,
+                            acceptance_hash=acceptance_hash,
+                            work_dir=work_dir,
+                        )
+            log.emit("run.finished", data={"status": result.status,
+                                           "file_count": len(result.files),
+                                           "acceptance": result.acceptance.status},
+                     duration_seconds=perf_counter() - start_monotonic)
             return result
+        except Exception as exc:
+            log.error(exc, code=getattr(exc, "code", "BATCH_FAILED"))
+            log.emit("run.finished", level=LogLevel.ERROR, data={"status": "failed"},
+                     duration_seconds=perf_counter() - start_monotonic)
+            raise
         finally:
+            sample_stop.set()
+            sampler.join(timeout=1)
+            log.close()
             if cleanup and not request.execution.keep_workdir:
                 shutil.rmtree(work_dir, ignore_errors=True)
+
+    @staticmethod
+    def _metric_value(result: ReconciliationFileResult, name: str) -> int | float | None:
+        metric = result.metrics.get(name)
+        return metric.value if metric else None
 
     def _validate_request(self, request: ReconciliationRunRequest) -> None:
         modes = (*SUPPORTED_MODES, "inventory")
@@ -689,6 +758,7 @@ class BatchService:
         mode: str,
         timeout_seconds: int | None,
         progress: Callable[[ProgressEvent], None] | None,
+        log=None,
     ) -> ReconciliationFileResult:
         self._emit(progress, ProgressEvent(
             run_id=run_id, file_index=index, file_total=total,
@@ -714,6 +784,11 @@ class BatchService:
         task_id = task["id"]
         started = perf_counter()
         processing_error = ""
+        previous_error_callback = runtime.processing_service.error_callback
+        runtime.processing_service.error_callback = (
+            lambda exc, source_id: log.child(file_id=source_id, stage="processing").error(
+                exc, code="PROCESSING_FAILED")
+        ) if log is not None else previous_error_callback
         try:
             self._emit(progress, ProgressEvent(
                 run_id=run_id, file_index=index, file_total=total,
@@ -723,6 +798,10 @@ class BatchService:
             self._process_with_timeout(runtime, task_id, timeout_seconds)
         except Exception as exc:  # ProcessingService normally converts these to file failure.
             processing_error = str(exc)[:500]
+            if log is not None:
+                log.child(stage="processing").error(exc, code="PROCESSING_FAILED")
+        finally:
+            runtime.processing_service.error_callback = previous_error_callback
         task = runtime.task_service.get(task_id)
         source = task["files"][0]
         duration = max(0.0, perf_counter() - started)
@@ -917,17 +996,7 @@ class BatchService:
         write_reconciliation_result_json(result, output / "audit_result.json")
         _atomic_json(output / "manifest.json", manifest)
         _atomic_json(output / "inventory.json", inventory_payload)
-        lines = [
-            f"run_id={result.run_id}",
-            f"status={result.status}",
-            f"acceptance={result.acceptance.status}",
-            f"files={len(result.files)}",
-        ]
-        for item in result.files:
-            lines.append(
-                f"{item.relative_path}\t{item.status}\tpending={item.metrics.get('pending_cell_count', MetricValue('', None)).value}"
-            )
-        _atomic_text(output / "logs" / "batch.log", "\n".join(lines) + "\n")
+        # The logging session owns batch.log; its append-only records survive interruption.
 
 
 __all__ = [

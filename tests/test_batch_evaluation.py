@@ -21,6 +21,12 @@ from audit_core.contracts.audit_api import (
 from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 from application import audit_api
 from application.batch_service import scan_input_inventory
+from application.batch_service import BatchService
+from observability import LoggingFactory
+from observability.factory import LoggingState
+from observability.session import LogSession
+from observability import LogContext
+from observability.sinks import NullSink
 from application.result_writer import write_reconciliation_result_json
 from application.json_stream import JsonStreamReader
 from application.evaluation_metrics import MetricEvaluator, stable_result_fingerprint
@@ -452,6 +458,25 @@ class BatchExportTests(unittest.TestCase):
 
 
 class BatchProductionChainTests(unittest.TestCase):
+    def test_logging_failure_does_not_change_inventory_result(self):
+        class NoFileLoggingFactory(LoggingFactory):
+            def create(self, *, mode, output_dir, run_id, version="", memory_sink=None):
+                return LoggingState(LogSession(LogContext(service=mode, run_id=run_id), NullSink()),
+                                    False, "log directory unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sample.pdf"
+            source.write_bytes(b"inventory only")
+            request = ReconciliationRunRequest(input_paths=(str(source),),
+                                               output_dir=str(root / "output"), mode="inventory")
+            logged = BatchService().run(request)
+            unavailable = BatchService(logging_factory=NoFileLoggingFactory()).run(request)
+            self.assertEqual(logged.status, unavailable.status)
+            self.assertEqual([item.status for item in logged.files],
+                             [item.status for item in unavailable.files])
+            self.assertEqual(logged.acceptance.status, unavailable.acceptance.status)
+
     def test_failed_file_does_not_stop_other_files_and_reports_are_written(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -467,12 +492,31 @@ class BatchProductionChainTests(unittest.TestCase):
                 execution=ExecutionOptions(ocr_enabled=False),
                 acceptance=AcceptanceOptions(profile="smoke"),
             )
-            result = audit_api.run_reconciliation(request)
+            inventory_logged = []
+
+            def progress(event):
+                if event.stage == "inventory":
+                    log_path = output / "logs" / "events.jsonl"
+                    inventory_logged.append(log_path.is_file() and
+                                            "stage.finished" in log_path.read_text(encoding="utf-8"))
+
+            result = audit_api.run_reconciliation(request, progress=progress)
+            self.assertEqual([True], inventory_logged)
             statuses = {item.relative_path: item.status for item in result.files}
             self.assertEqual("failed", statuses["bad.pdf"])
             self.assertEqual("done", statuses["good.docx"])
             self.assertEqual("partial", result.status)
             self.assertEqual("fail", result.acceptance.status)
+            events = [json.loads(line) for line in
+                      (output / "logs" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            completed = [event for event in events if event["event_type"] == "run.file_finished"]
+            self.assertEqual(2, len(completed))
+            self.assertTrue(all(event["context"]["run_id"] == result.run_id for event in completed))
+            self.assertIn("status=partial", (output / "logs" / "batch.log").read_text())
+            errors = [json.loads(line) for line in
+                      (output / "logs" / "errors.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(event["context"]["relative_path"] == "bad.pdf"
+                                and event["error"]["stack"] for event in errors))
             for path in (
                 output / "manifest.json",
                 output / "audit_result.json",

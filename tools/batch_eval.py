@@ -8,6 +8,7 @@ metrics, rules and report generation live behind that frozen facade.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import fnmatch
 import sys
 from datetime import datetime
@@ -250,9 +251,22 @@ def main(argv: list[str] | None = None) -> int:
             if not args.output_dir:
                 args.output_dir = _timestamp_run_dir()
             request = _run_request(args)
-            result = audit_api.run_reconciliation(
-                request, progress=_progress_printer(args.verbose),
-            )
+            fault_stream = None
+            try:
+                fault_path = Path(args.output_dir) / "logs" / "process_fault.log"
+                fault_path.parent.mkdir(parents=True, exist_ok=True)
+                fault_stream = fault_path.open("a", encoding="utf-8")
+                faulthandler.enable(file=fault_stream)
+            except OSError:
+                fault_stream = None
+            try:
+                result = audit_api.run_reconciliation(
+                    request, progress=_progress_printer(args.verbose),
+                )
+            finally:
+                if fault_stream is not None:
+                    faulthandler.disable()
+                    fault_stream.close()
             formats = args.format or ["json", "csv", "xlsx", "markdown"]
             artifacts = _export_formats(
                 result, args.output_dir, formats,

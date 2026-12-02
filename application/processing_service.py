@@ -261,6 +261,7 @@ class ProcessingService:
         generic_pipeline_factory: Callable[[Any], Any] | None = None,
         producer_factory: Callable[[Any], Any] | None = None,
         now_fn: Callable[[], str] | None = None,
+        error_callback: Callable[[BaseException, str], None] | None = None,
     ) -> None:
         from audit_core.extraction.document import extract_document
 
@@ -281,6 +282,7 @@ class ProcessingService:
         self.generic_pipeline_factory = generic_pipeline_factory or GenericExtractionPipeline
         self.producer_factory = producer_factory or DataOrganizerProducer
         self.now_fn = now_fn or (lambda: task_service._now())
+        self.error_callback = error_callback
 
     def _load_rules(self, extraction_mode: bool) -> tuple[Any, Any]:
         if extraction_mode:
@@ -462,6 +464,11 @@ class ProcessingService:
                 timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
                 source["diagnostics"]["timings"] = timings
             except Exception as exc:
+                if self.error_callback is not None:
+                    try:
+                        self.error_callback(exc, str(source.get("id") or ""))
+                    except Exception:
+                        pass
                 source["status"] = "failed"
                 source["error"] = str(exc)[:500]
                 update_progress(100, "failed", "解析失败", force=True)
