@@ -362,7 +362,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                  patch.object(app, "extract", extract_mock), \
                  patch.object(app, "file_diagnostics", return_value={"sha256": "hash", "extension": ".pdf"}), \
                  patch.object(app, "metadata", return_value={"company": "test", "year": "2024", "pages": 1}), \
-                 patch.object(app, "runtime_diagnostics", return_value={}):
+                 patch("application.bootstrap.runtime_diagnostics", return_value={}):
                 app.save_task(task)
                 app._processing_service(Phase1Terminology()).process(task_id)
 

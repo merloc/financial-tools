@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import json
 import hashlib
+import copy
 import mimetypes
 import os
 import sys
 import threading
-import traceback
 import uuid
 from email.parser import BytesParser
 from email.policy import default
@@ -24,33 +24,25 @@ from urllib.request import urlopen
 
 from audit_core import TerminologyStore
 from audit_core.extraction.document import extract_document as extract
-from audit_core.extraction.layout import region_name
 from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract
 from audit_core.extractor import GenericExtractionPipeline
 
 from application.diagnostic_service import diagnostic_log
-from application.export_service import ExportService
-from application.extraction_service import ExtractionService
 from application.processing_service import (
-    ProcessingService,
     file_diagnostics,
     metadata,
-    runtime_diagnostics,
 )
-from application.query_service import QueryService
-from application.review_service import ReviewService
 from application.task_service import (
-    TaskService,
     now,
     task_metadata as _task_metadata,
 )
-from application.task_logging import create_task_logging
-from observability.resource import sample_resources
-from observability.contracts import LogLevel
+from application.task_runner import run_task
+from application.task_actions import (
+    decorate_export_regions, save_extraction_confirmation, save_review, source_file,
+)
+from application.bootstrap import assemble_web
 from local_server import LocalHTTPServer, save_port
-from presentation.extraction_export import export_task_extraction
-from presentation.rule_catalog import load_rules
-from presentation.view_models import ReviewView
+from application.extraction_export_service import export_task_extraction
 
 ROOT = Path(__file__).resolve().parent
 try:
@@ -68,14 +60,24 @@ ACTIVE_TASKS = set()
 MAX_UPLOAD = 100 * 1024 * 1024
 DEFAULT_TASK_STAGE = "reconciliation"
 ACQUISITION_MODES = {"extraction", "data", "data-only"}
-RULES = load_rules(TEMPLATE)
-EXPORT_SERVICE = ExportService(
-    root=ROOT,
-    template=TEMPLATE,
-    current_version=APP_VERSION,
-    now=now,
-    rules=RULES,
-)
+def _assemble_services():
+    return assemble_web(
+        root=ROOT, data_dir=DATA, files_dir=FILES, tasks_dir=TASKS,
+        template=TEMPLATE, version=APP_VERSION, terminology=TERMINOLOGY,
+        terminology_overlay=TERMINOLOGY_OVERLAY, lock=LOCK,
+        extract_fn=extract, file_diagnostics_fn=file_diagnostics,
+        metadata_fn=metadata, now_fn=now)
+
+
+WEB_SERVICES = _assemble_services()
+RULES = WEB_SERVICES.rules
+EXPORT_SERVICE = WEB_SERVICES.export
+
+
+def _web_services():
+    if WEB_SERVICES.task.tasks_dir == TASKS and WEB_SERVICES.processing.files_dir == FILES:
+        return WEB_SERVICES
+    return _assemble_services()
 
 
 def existing_workbench(port, expected_version=None):
@@ -111,11 +113,7 @@ def upload_task_stage(query):
 
 def _task_service():
     """Assemble the task service with the application's configured paths."""
-    service = TaskService(TASKS, current_version=APP_VERSION, lock=LOCK)
-    service.terminology_loader = lambda: TerminologyStore.load(
-        ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
-    )
-    return service
+    return _web_services().task
 
 
 def save_task(task):
@@ -152,20 +150,10 @@ def delete_tasks(task_ids):
 
 def _processing_service(terminology=None, log=None):
     """Assemble the processing service from runtime dependencies."""
-    return ProcessingService(
-        task_service=_task_service(),
-        files_dir=FILES,
-        root=ROOT,
-        data_dir=DATA,
-        application_version=APP_VERSION,
-        terminology=terminology or TERMINOLOGY,
-        extract_fn=extract,
-        file_diagnostics_fn=file_diagnostics,
-        metadata_fn=metadata,
-        runtime_diagnostics_fn=lambda: runtime_diagnostics(APP_VERSION),
-        now_fn=now,
-        log=log,
-    )
+    service = copy.copy(_web_services().processing)
+    service.log = log
+    service.terminology = terminology or TERMINOLOGY
+    return service
 
 
 def _launch_processing(task_id, terminology):
@@ -175,52 +163,10 @@ def _launch_processing(task_id, terminology):
 
 
 def _run_processing(task_id, terminology):
-    """Run processing and guarantee that startup failures leave a terminal state."""
-    logging = create_task_logging(TASKS, task_id, APP_VERSION)
-    log = logging.session
-    log.emit("run.started")
-    log.flush()
-    stop_sampling = threading.Event()
-
-    def sample_loop():
-        while not stop_sampling.is_set():
-            log.emit("resource.sample", data={**sample_resources(TASKS), **log.status})
-            log.flush()
-            stop_sampling.wait(5)
-
-    sampler = threading.Thread(target=sample_loop, daemon=True, name="task-resource-sampler")
-    sampler.start()
-    try:
-        try:
-            _processing_service(terminology, log=log).process(task_id)
-            task = get_task(task_id)
-            log.emit("run.finished", data={"status": task.get("status", "")})
-        except Exception as exc:
-            log.error(exc, code="TASK_FAILED")
-            log.flush()
-            task = get_task(task_id)
-            message = str(exc)[:500]
-            for source in task.get("files", []):
-                if source.get("status") in ("queued", "processing"):
-                    source["status"] = "failed"
-                    source["error"] = message
-                    source.setdefault("diagnostics", {})["error"] = message
-                    source["progress"] = {
-                        "percent": 100,
-                        "stage": "failed",
-                        "label": "解析失败",
-                        "updated": now(),
-                    }
-            task["status"] = "partial"
-            task["updated"] = now()
-            save_task(task)
-            log.emit("run.finished", level=LogLevel.ERROR, data={"status": task["status"]})
-    finally:
-        stop_sampling.set()
-        sampler.join(timeout=1)
-        log.close()
-        with LOCK:
-            ACTIVE_TASKS.discard(task_id)
+    run_task(task_id=task_id, terminology=terminology, tasks_dir=TASKS,
+             version=APP_VERSION, logging_factory=_web_services().logging,
+             processing_service=_processing_service, get_task=get_task,
+             save_task=save_task, now=now, active_tasks=ACTIVE_TASKS, lock=LOCK)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -286,12 +232,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 task = get_view_task(parts[2]) if use_view_snapshot else get_task(parts[2])
                 if parts[3] == "export":
-                    for source in task.get("files", []):
-                        for region in source.get("candidate_regions", []):
-                            if "display_name" not in region:
-                                region["display_name"] = region_name(region)
+                    decorate_export_regions(task)
                 if parts[3] == "view":
-                    service = QueryService(current_version=APP_VERSION)
+                    service = _web_services().query
                     if len(parts) == 4:
                         return self.respond(200, service.task_view(task).to_dict())
                     if len(parts) == 5 and parts[4] == "results":
@@ -301,12 +244,12 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 5 and parts[4] == "reviews":
                         return self.respond(200, service.reviews(task))
                     if len(parts) == 5 and parts[4] == "extractions":
-                        extraction_service = ExtractionService(current_version=APP_VERSION)
+                        extraction_service = _web_services().extraction
                         return self.respond(200, extraction_service.task_view(task).to_dict())
                     if len(parts) == 6 and parts[4] == "results":
                         return self.respond(200, service.detail(task, parts[5]).to_dict())
                     if len(parts) == 6 and parts[4] == "extractions":
-                        extraction_service = ExtractionService(current_version=APP_VERSION)
+                        extraction_service = _web_services().extraction
                         return self.respond(200, extraction_service.detail(task, parts[5]))
                     raise FileNotFoundError("视图接口不存在")
                 if parts[3] == "diagnostics":
@@ -316,13 +259,13 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]
                     if task.get("stage", "reconciliation") == "reconciliation" and query.get("format") == ["json"]:
-                        view = QueryService(current_version=APP_VERSION).task_view(task)
+                        view = _web_services().query.task_view(task)
                         return self.respond(200, export_task_view(view), "application/json; charset=utf-8", "annual_check.json")
                     if mode in ("structured", "pending", "filtered") and task.get("stage") == "extraction":
                         output_format = query.get("format", ["xlsx"])[0]
                         if output_format not in ("xlsx", "json"):
                             raise ValueError("无效导出格式")
-                        body = export_task_extraction(task, ("pending-json" if mode == "pending" else "json") if output_format == "json" else mode, query, current_version=APP_VERSION)
+                        body = export_task_extraction(task, ("pending-json" if mode == "pending" else "json") if output_format == "json" else mode, query, current_version=APP_VERSION, service=_web_services().extraction)
                         content_type = "application/json; charset=utf-8" if output_format == "json" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         extension = "json" if output_format == "json" else "xlsx"
                         return self.respond(200, body, content_type, "annual_extraction_" + mode + "." + extension)
@@ -330,11 +273,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("无效导出模式")
                     return self.respond(200, EXPORT_SERVICE.export_xlsx(task, mode, query), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "annual_check_" + mode + ".xlsx")
                 if parts[3] == "source" and len(parts) == 5:
-                    source = next((f for f in task["files"] if f["id"] == parts[4]), None)
-                    if not source:
-                        raise FileNotFoundError("来源不存在")
-                    path = FILES / source["stored"]
-                    typ = mimetypes.guess_type(source["name"])[0] or "application/octet-stream"
+                    path, name = source_file(task, parts[4], FILES)
+                    typ = mimetypes.guess_type(name)[0] or "application/octet-stream"
                     return self.respond(200, path.read_bytes(), typ)
             self.respond(404, {"error": "接口不存在"})
         except (ValueError, FileNotFoundError) as exc:
@@ -417,45 +357,18 @@ class Handler(BaseHTTPRequestHandler):
                 request = json.loads(body)
                 allowed = ("standard_concept", "period", "scope", "currency", "unit")
                 changes = {key: str(request[key]).strip() for key in allowed if key in request}
-                extraction_service = ExtractionService(
-                    current_version=APP_VERSION, timestamp=now()
-                )
-                for source in task.get("files", []):
-                    try:
-                        record = extraction_service.save_confirmation(
-                            source,
-                            record_id=parts[4],
-                            decision=request.get("decision", "confirmed"),
-                            reviewer=request.get("reviewer", ""),
-                            reason=request.get("reason", ""),
-                            changes=changes,
-                        )
-                    except FileNotFoundError:
-                        continue
-                    task["updated"] = now()
-                    save_task(task)
-                    return self.respond(200, record)
-                raise FileNotFoundError("提取记录不存在")
+                extraction_service = _web_services().extraction
+                record = save_extraction_confirmation(
+                    task, extraction_service, record_id=parts[4], request=request,
+                    changes=changes, save=save_task, now=now)
+                return self.respond(200, record)
             if (len(parts) == 7 and parts[:2] == ["api", "tasks"] and parts[3] == "view"
                     and parts[4] == "results" and parts[6] == "review"):
                 task = get_task(parts[2])
                 request = json.loads(body)
-                for source in task.get("files", []):
-                    try:
-                        _, review = ReviewService(timestamp=now()).save(
-                            source,
-                            key=parts[5],
-                            decision=request.get("decision", ""),
-                            reviewer=request.get("reviewer", ""),
-                            reason=request.get("reason", ""),
-                            candidate_id=request.get("candidate_id"),
-                        )
-                    except KeyError:
-                        continue
-                    task["updated"] = now()
-                    save_task(task)
-                    return self.respond(200, ReviewView.from_decision(review).to_dict())
-                raise FileNotFoundError("检查项不存在")
+                review = save_review(task, _web_services().review, key=parts[5],
+                                     request=request, save=save_task, now=now)
+                return self.respond(200, review)
             self.respond(404, {"error": "接口不存在"})
         except (ValueError, FileNotFoundError, KeyError, json.JSONDecodeError) as exc:
             self.respond(400, {"error": str(exc)})

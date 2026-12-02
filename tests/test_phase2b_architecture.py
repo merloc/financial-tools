@@ -69,8 +69,7 @@ class Phase2BArchitectureTests(unittest.TestCase):
     def test_background_startup_failure_marks_task_terminal(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(app, "TASKS", Path(directory)), \
-                patch.object(app, "ACTIVE_TASKS", {"9" * 32}), \
-                patch.object(app, "traceback") as traceback_module:
+                patch.object(app, "ACTIVE_TASKS", {"9" * 32}):
             task_id = "9" * 32
             app.save_task({
                 "id": task_id,
@@ -83,7 +82,6 @@ class Phase2BArchitectureTests(unittest.TestCase):
                     "progress": {"percent": 0, "stage": "queued", "label": "等待解析"},
                 }],
             })
-            traceback_module.print_exc = Mock()
             with patch.object(app, "_processing_service", return_value=Mock(
                     process=Mock(side_effect=RuntimeError("startup failed")))):
                 app._run_processing(task_id, object())
@@ -104,15 +102,20 @@ class Phase2BArchitectureTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, source)
         for import_line in (
-            "from application.task_service import",
-            "from application.processing_service import",
-            "from application.extraction_service import",
+            "from application.bootstrap import assemble_web",
             "from application.diagnostic_service import",
-            "from application.export_service import",
-            "from presentation.rule_catalog import",
-            "from presentation.extraction_export import",
+            "from application.extraction_export_service import",
         ):
             self.assertIn(import_line, source)
+        for constructor in ("TaskService(", "ProcessingService(", "QueryService(",
+                            "ReviewService(", "ExtractionService(", "ExportService("):
+            self.assertNotIn(constructor, source)
+
+    def test_presentation_has_no_application_imports(self):
+        for path in (app.ROOT / "presentation").rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            self.assertNotIn("from application.", source, path)
+            self.assertNotIn("import application.", source, path)
 
     def test_browser_modules_are_served_and_no_monkey_patch_files_exist(self):
         root = app.ROOT / "web"

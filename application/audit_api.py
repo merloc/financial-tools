@@ -42,7 +42,8 @@ from audit_core.contracts.audit_api import (
 from audit_core.extraction.document import tesseract_runtime
 from audit_core.extractor import GenericExtractionPipeline
 
-from application.batch_service import BatchService, SUPPORTED_INPUT_EXTENSIONS
+from application.batch_service import SUPPORTED_INPUT_EXTENSIONS
+from application.bootstrap import assemble_batch
 from application.evaluation_metrics import METRIC_DEFINITIONS, metric_definition_catalog
 from application.json_stream import iter_top_level_object
 from application.evaluation_rules import (
@@ -79,7 +80,7 @@ def run_reconciliation(
         if request.acceptance.baseline_path else None
     )
     try:
-        return BatchService(root=ROOT).run(
+        return assemble_batch(root=ROOT).run(
             request, progress=progress, cancel=cancel, baseline_result=baseline,
         )
     except AuditApiError:

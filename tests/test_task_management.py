@@ -82,7 +82,7 @@ class TaskManagementTests(unittest.TestCase):
             self.assertEqual({"RuntimeError": 1}, summary["error_types"])
             errors = (app.TASKS / task_id / "logs" / "errors.jsonl").read_text()
             self.assertIn("startup failed", errors)
-            self.assertIn("app.py", errors)
+            self.assertIn("task_runner.py", errors)
             self.assertIn("bad.pdf", diagnostic_log(saved, current_version=app.APP_VERSION,
                                                       generated_at=app.now(), tasks_dir=app.TASKS))
             (app.TASKS / task_id / "logs" / "events.jsonl").unlink()

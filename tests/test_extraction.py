@@ -21,7 +21,7 @@ from audit_core.extraction.layout import region_name
 from audit_core.extraction.navigation import NavigationPolicy, locate_report, parse_toc_page
 from audit_core.extraction.structure import detect_sections
 from local_server import LocalHTTPServer
-from presentation.extraction_export import export_task_extraction
+from application.extraction_export_service import export_task_extraction
 from report_profiles import detect_company, money_defaults_for_company, profile_for_company
 
 

@@ -9,8 +9,9 @@ from typing import Any
 from observability import LoggingFactory
 
 
-def create_task_logging(tasks_dir: Path, task_id: str, version: str):
-    state = LoggingFactory().create(mode="web", output_dir=tasks_dir / task_id,
+def create_task_logging(tasks_dir: Path, task_id: str, version: str,
+                        factory: LoggingFactory | None = None):
+    state = (factory or LoggingFactory()).create(mode="web", output_dir=tasks_dir / task_id,
                                     run_id=task_id, task_id=task_id, version=version)
     return state
 

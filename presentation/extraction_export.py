@@ -8,18 +8,13 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-from application.extraction_service import ExtractionService
-
-
 def export_extraction_json(
-    service: ExtractionService,
+    view: Any,
+    records: list[dict[str, Any]],
     task: dict[str, Any],
     mode: str,
-    query: dict[str, Any],
 ) -> bytes:
     pending = mode in ("pending", "pending-json")
-    view = service.task_view(task)
-    records = service.records(task, query, pending=pending)
     return json.dumps({
         "schema_version": 2,
         "task_id": task["id"],
@@ -38,14 +33,12 @@ def export_extraction_json(
 
 
 def export_extraction_workbook(
-    service: ExtractionService,
+    view: Any,
+    records: list[dict[str, Any]],
     task: dict[str, Any],
     mode: str,
-    query: dict[str, Any],
 ) -> bytes:
     pending = mode in ("pending", "pending-json")
-    view = service.task_view(task)
-    records = service.records(task, query, pending=pending)
     workbook = Workbook()
     intro = workbook.active
     intro.title = "使用说明"
@@ -142,25 +135,7 @@ def export_extraction_workbook(
     return output.getvalue()
 
 
-__all__ = ["export_extraction_json", "export_extraction_workbook"]
-
-
-def export_task_extraction(
-    task: dict[str, Any],
-    mode: str = "structured",
-    query: dict[str, Any] | None = None,
-    *,
-    current_version: str = "",
-) -> bytes:
-    service = ExtractionService(current_version=current_version)
-    query = query or {}
-    if mode in ("json", "pending-json"):
-        return export_extraction_json(service, task, mode, query)
-    return export_extraction_workbook(service, task, mode, query)
-
-
 __all__ = [
     "export_extraction_json",
     "export_extraction_workbook",
-    "export_task_extraction",
 ]
