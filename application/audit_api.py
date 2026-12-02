@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable, Any
+from typing import Callable, Any, Iterator
 
 from audit_core.contracts.audit_api import (
     ACCEPTANCE_STATUSES,
@@ -44,6 +44,7 @@ from audit_core.extractor import GenericExtractionPipeline
 
 from application.batch_service import BatchService, SUPPORTED_INPUT_EXTENSIONS
 from application.evaluation_metrics import METRIC_DEFINITIONS, metric_definition_catalog
+from application.json_stream import iter_top_level_object
 from application.evaluation_rules import (
     compare_reconciliation_results as _compare_results,
 )
@@ -130,25 +131,32 @@ def load_reconciliation_result(
     if not result_file.is_file():
         raise AuditApiError("RESULT_NOT_FOUND", f"结果文件不存在: {result_file}")
     try:
-        payload = json.loads(result_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        header: dict[str, Any] = {}
+        files: list[ReconciliationFileResult] = []
+        saw_files = False
+        for key, value in iter_top_level_object(result_file):
+            if key == "files":
+                if saw_files or not isinstance(value, Iterator):
+                    raise ValueError("files 必须是数组")
+                saw_files = True
+                for index, item in enumerate(value):
+                    if not isinstance(item, dict) or not item.get("relative_path") or not item.get("status"):
+                        raise ValueError(f"第 {index + 1} 个文件结果缺少 relative_path 或 status")
+                    files.append(ReconciliationFileResult.from_dict(item))
+            else:
+                header[key] = value
+        payload = {**header, "files": []}
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         raise AuditApiError("RESULT_INVALID", f"结果文件格式无效: {exc}") from exc
-    if not isinstance(payload, dict):
-        raise AuditApiError("RESULT_INVALID", "结果顶层必须是对象")
     if str(payload.get("schema_version") or "") != PUBLIC_RUN_SCHEMA_VERSION:
         raise AuditApiError(
             "RESULT_INVALID", f"结果 schema_version 无效: {payload.get('schema_version')}",
             {"expected": PUBLIC_RUN_SCHEMA_VERSION},
         )
-    if not payload.get("run_id") or not isinstance(payload.get("files"), list):
+    if not payload.get("run_id") or not saw_files:
         raise AuditApiError("RESULT_INVALID", "结果缺少 run_id 或 files")
     if not isinstance(payload.get("acceptance"), dict):
         raise AuditApiError("RESULT_INVALID", "结果缺少 acceptance")
-    for index, item in enumerate(payload["files"]):
-        if not isinstance(item, dict) or not item.get("relative_path") or not item.get("status"):
-            raise AuditApiError(
-                "RESULT_INVALID", f"第 {index + 1} 个文件结果缺少 relative_path 或 status",
-            )
     api_version = str(payload.get("api_version") or "")
     if api_version and api_version != str(PUBLIC_AUDIT_API_SCHEMA_VERSION):
         raise AuditApiError(
@@ -157,10 +165,7 @@ def load_reconciliation_result(
         )
     try:
         result = ReconciliationRunResult.from_dict(payload)
-        # Envelope roundtrip is part of result validity, not a presentation concern.
-        for item in result.files:
-            if item.envelope is not None:
-                item.envelope = type(item.envelope).from_dict(item.envelope.to_dict())
+        result.files = files
     except (TypeError, ValueError, KeyError, AttributeError) as exc:
         raise AuditApiError("RESULT_INVALID", f"结果数据结构无效: {exc}") from exc
     return result

@@ -22,6 +22,7 @@ from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 from application import audit_api
 from application.batch_service import scan_input_inventory
 from application.result_writer import write_reconciliation_result_json
+from application.json_stream import JsonStreamReader
 from application.evaluation_metrics import MetricEvaluator, stable_result_fingerprint
 from application.evaluation_rules import (
     AcceptanceConfig,
@@ -277,8 +278,18 @@ class AcceptanceAndComparisonTests(unittest.TestCase):
 
 
 class StreamingResultWriterTests(unittest.TestCase):
+    def test_stream_reader_handles_escaped_delimiters_across_chunks(self):
+        from io import StringIO
+
+        payload = {'files': [{'relative_path': 'a\\"{]\\b.pdf', 'status': 'done',
+                              'envelope': {'diagnostics': {'text': '中文\\"{]'}}}]}
+        reader = JsonStreamReader(StringIO(json.dumps(payload, ensure_ascii=False)), chunk_size=3)
+        fields = dict(reader.object_items())
+        self.assertEqual(payload, fields)
+
     def test_audit_result_is_streamed_and_roundtrips(self):
         result = make_result()
+        result.files[0].envelope.diagnostics = {"escaped": 'quote " and bracket }', "count": 42}
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "audit_result.json"
             with patch.object(
@@ -295,6 +306,22 @@ class StreamingResultWriterTests(unittest.TestCase):
             self.assertEqual(result.run_id, loaded.run_id)
             self.assertEqual(1, len(loaded.files))
             self.assertIsNotNone(loaded.files[0].envelope)
+            self.assertEqual(result.files[0].envelope.diagnostics, loaded.files[0].envelope.diagnostics)
+
+    def test_audit_result_rejects_missing_or_invalid_files(self):
+        result = make_result().to_dict()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "audit_result.json"
+            for files in (None, {}, ["invalid"]):
+                payload = dict(result)
+                if files is None:
+                    payload.pop("files")
+                else:
+                    payload["files"] = files
+                target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaises(audit_api.AuditApiError) as context:
+                    audit_api.load_reconciliation_result(target)
+                self.assertEqual("RESULT_INVALID", context.exception.code)
 
     def test_audit_result_failure_keeps_previous_file_and_temporary_output(self):
         result = make_result()

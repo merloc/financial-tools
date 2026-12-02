@@ -74,7 +74,12 @@ def write_reconciliation_result_json(
             for index, item in enumerate(result.files):
                 stream.write("\n" if index == 0 else ",\n")
                 stream.write(_INDENT * 2)
-                stream.write(_dump(item.to_dict(), level=2))
+                stream.write(json.dumps(
+                    item.to_dict(),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    default=str,
+                ))
             if result.files:
                 stream.write("\n")
             stream.write(f"{_INDENT}],\n")
