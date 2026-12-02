@@ -199,13 +199,9 @@ WP5 完成条件：
 
 ## 12. 完成记录
 
-完成后记录：
-
-- 提交哈希；
-- 测试数量和真实文件目录；
-- 抽取、OCR、事实和检查事件样例；
-- `analysis.summary` 路径；
-- 与 envelope/CSV 统计对比；
-- 日志体积和采样结果；
-- 敏感字段检查结果；
-- 回滚点。
+- 完成日期：2026-12-02；代码提交 `c95cd73`，回滚点 `ba4136f`。
+- 验证：`python -m unittest discover -s tests -q` 188 项通过；Python 编译、`node --check web/main.js`、`git diff --check` 通过。
+- 真实运行目录：`产出/验收/wp5-text`、`wp5-ocr-final`、`wp5-validated`。最后一个目录的 `logs/events.jsonl` 包含 `extraction.document_opened`、`extraction.ocr_target_planned`、`extraction.ocr_batch_finished`、表格/金额单元格/事实摘要、检查分组、覆盖及 `analysis.summary`。
+- 新华保险 2024 样本的 `analysis.summary` 与 `audit_result.json` 批次指标一致：事实 62、检查 8、绑定率 0.007796、通用 pending 7891、附注 pending 191、附注链接缺口 24；OCR 目标 6、批次 2、执行 3、失败 3。
+- 该样本事件文件 56 条、约 31 KB；默认 info 下逐页 debug 事件为 0。事件数据仅接受字段白名单和标量，测试确认文档正文没有进入日志。
+- Web 诊断在日志可用时增加质量快照，日志缺失时仍使用原有 envelope 与诊断字段。未注入 emitter 时抽取和分析保持原行为。
