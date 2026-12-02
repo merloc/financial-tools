@@ -167,12 +167,9 @@ WP3 完成条件：
 
 ## 11. 完成记录
 
-完成后记录：
-
-- 提交哈希；
-- 测试数量和前端检查；
-- 正常、失败、重跑、删除任务日志路径；
-- 诊断样例路径；
-- 文件句柄和会话关闭检查结果；
-- 已知未覆盖事项；
-- 回滚点。
+- 完成日期：2026-12-02；代码提交 `bb699ec`，回滚点为此前的 WP2 提交 `d1745fe`。
+- 验证：`python -m unittest discover -s tests -q` 185 项通过；`python -m compileall -q application observability app.py tools launcher.py`、`node --check web/main.js`、`git diff --check` 通过。
+- 真实任务目录：`产出/验收/wp3-web/tasks`。正常任务 `cfa748b63e304b828e718819ad5a789f` 处理完成后按删除策略清理；重跑任务 `a9236f547b8b40669cac43bfe350417e` 和失败任务 `b3671bf6376e45b0b6ad3e5ac7cd5e7a` 各保留独立 `logs/`。失败日志包含 `FileNotFoundError`、`preparing` 阶段和堆栈。
+- 诊断样例：`产出/验收/wp3-web/normal-diagnostics.txt`、`failure-diagnostics.txt`；HTTP `/api/tasks/{id}/diagnostics` 的文本类型、日志索引和错误摘要均由集成测试验证。
+- 会话在处理线程的 `finally` 中停止采样并 flush/close；删除仅在任务 JSON 和索引清理后尝试删除日志目录，失败不损坏索引。
+- 事实和检查的详细质量日志留待 WP5；现有 envelope 仍提供诊断的详细业务结果。
