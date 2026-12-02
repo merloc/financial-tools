@@ -7,6 +7,7 @@ exports and diagnostics are application/presentation services.
 from __future__ import annotations
 
 import json
+import hashlib
 import mimetypes
 import os
 import sys
@@ -43,6 +44,9 @@ from application.task_service import (
     now,
     task_metadata as _task_metadata,
 )
+from application.task_logging import create_task_logging
+from observability.resource import sample_resources
+from observability.contracts import LogLevel
 from local_server import LocalHTTPServer, save_port
 from presentation.extraction_export import export_task_extraction
 from presentation.rule_catalog import load_rules
@@ -146,7 +150,7 @@ def delete_tasks(task_ids):
     return _task_service().delete(task_ids, active_task_ids=active)
 
 
-def _processing_service(terminology=None):
+def _processing_service(terminology=None, log=None):
     """Assemble the processing service from runtime dependencies."""
     return ProcessingService(
         task_service=_task_service(),
@@ -160,6 +164,7 @@ def _processing_service(terminology=None):
         metadata_fn=metadata,
         runtime_diagnostics_fn=lambda: runtime_diagnostics(APP_VERSION),
         now_fn=now,
+        log=log,
     )
 
 
@@ -171,10 +176,28 @@ def _launch_processing(task_id, terminology):
 
 def _run_processing(task_id, terminology):
     """Run processing and guarantee that startup failures leave a terminal state."""
+    logging = create_task_logging(TASKS, task_id, APP_VERSION)
+    log = logging.session
+    log.emit("run.started")
+    log.flush()
+    stop_sampling = threading.Event()
+
+    def sample_loop():
+        while not stop_sampling.is_set():
+            log.emit("resource.sample", data={**sample_resources(TASKS), **log.status})
+            log.flush()
+            stop_sampling.wait(5)
+
+    sampler = threading.Thread(target=sample_loop, daemon=True, name="task-resource-sampler")
+    sampler.start()
     try:
         try:
-            _processing_service(terminology).process(task_id)
+            _processing_service(terminology, log=log).process(task_id)
+            task = get_task(task_id)
+            log.emit("run.finished", data={"status": task.get("status", "")})
         except Exception as exc:
+            log.error(exc, code="TASK_FAILED")
+            log.flush()
             task = get_task(task_id)
             message = str(exc)[:500]
             for source in task.get("files", []):
@@ -191,8 +214,11 @@ def _run_processing(task_id, terminology):
             task["status"] = "partial"
             task["updated"] = now()
             save_task(task)
-            traceback.print_exc()
+            log.emit("run.finished", level=LogLevel.ERROR, data={"status": task["status"]})
     finally:
+        stop_sampling.set()
+        sampler.join(timeout=1)
+        log.close()
         with LOCK:
             ACTIVE_TASKS.discard(task_id)
 
@@ -284,7 +310,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, extraction_service.detail(task, parts[5]))
                     raise FileNotFoundError("视图接口不存在")
                 if parts[3] == "diagnostics":
-                    body = diagnostic_log(task, current_version=APP_VERSION, generated_at=now()).encode("utf-8")
+                    body = diagnostic_log(task, current_version=APP_VERSION, generated_at=now(),
+                                          tasks_dir=TASKS).encode("utf-8")
                     return self.respond(200, body, "text/plain; charset=utf-8", "annual_report_diagnostics.txt")
                 if parts[3] == "export":
                     mode = query.get("mode", ["full"])[0]
@@ -368,8 +395,10 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     file_id = uuid.uuid4().hex
                     stored = file_id + Path(name).suffix.lower()
-                    (FILES / stored).write_bytes(item.get_payload(decode=True))
-                    files.append({"id": file_id, "name": name, "stored": stored, "status": "queued"})
+                    payload = item.get_payload(decode=True)
+                    (FILES / stored).write_bytes(payload)
+                    files.append({"id": file_id, "name": name, "stored": stored, "status": "queued",
+                                  "sha256": hashlib.sha256(payload).hexdigest()})
                 if not files:
                     raise ValueError("请选择 PDF、DOCX 或 DOC 文件")
                 terminology = TerminologyStore.load(

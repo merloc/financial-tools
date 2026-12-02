@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import tempfile
 import threading
@@ -9,12 +10,100 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from openpyxl import load_workbook
+from docx import Document
 
 import app
+from application.diagnostic_service import diagnostic_log
+from application.task_logging import task_log_summary
 from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
 
 
 class TaskManagementTests(unittest.TestCase):
+    def test_web_task_logs_diagnostics_rerun_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(app, "TASKS", Path(directory) / "tasks"), \
+                patch.object(app, "FILES", Path(directory) / "files"):
+            app.FILES.mkdir()
+            document = Document()
+            document.add_paragraph("Synthetic annual report 2025")
+            path = app.FILES / "source.docx"
+            document.save(path)
+            source = {"id": "a" * 32, "name": "sample.docx", "stored": path.name,
+                      "status": "queued", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            first = app._task_service().create([source], stage="extraction",
+                                               terminology=app.TERMINOLOGY)
+            app._run_processing(first["id"], app.TERMINOLOGY)
+            saved = app.get_task(first["id"])
+            self.assertEqual("complete", saved["status"])
+            summary = task_log_summary(app.TASKS, first["id"])
+            self.assertIn("events.jsonl", summary["files"])
+            self.assertEqual(0, summary["error_count"])
+            self.assertGreater(summary["peak_rss_bytes"], 0)
+            text = diagnostic_log(saved, current_version=app.APP_VERSION,
+                                  generated_at=app.now(), tasks_dir=app.TASKS)
+            self.assertIn("task_logs", text)
+            self.assertNotIn("Synthetic annual report", text)
+            app.set_task_closed(first["id"], True)
+            self.assertTrue((app.TASKS / first["id"] / "logs" / "events.jsonl").is_file())
+            rerun = app._task_service().create_rerun(saved, stage="extraction")
+            app._run_processing(rerun["id"], app.TERMINOLOGY)
+            self.assertNotEqual(first["id"], rerun["id"])
+            self.assertTrue((app.TASKS / rerun["id"] / "logs" / "events.jsonl").is_file())
+            reloaded = app._task_service().list_summaries()
+            self.assertEqual(2, len(reloaded))
+            deleted = app.delete_tasks([first["id"]])
+            self.assertEqual([first["id"]], deleted["deleted"])
+            self.assertFalse((app.TASKS / first["id"]).exists())
+            self.assertTrue((app.TASKS / rerun["id"]).exists())
+
+    def test_failed_web_task_keeps_error_stack_and_diagnostic_fallback(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(app, "TASKS", Path(directory) / "tasks"):
+            task_id = "f" * 32
+            app.save_task({"id": task_id, "status": "processing", "files": [
+                {"id": "source", "name": "bad.pdf", "stored": "bad.pdf", "status": "queued"}]})
+            with patch.object(app, "_processing_service", side_effect=RuntimeError("startup failed")):
+                app._run_processing(task_id, app.TERMINOLOGY)
+            saved = app.get_task(task_id)
+            self.assertEqual("partial", saved["status"])
+            summary = task_log_summary(app.TASKS, task_id)
+            self.assertEqual(1, summary["error_count"])
+            self.assertEqual({"RuntimeError": 1}, summary["error_types"])
+            errors = (app.TASKS / task_id / "logs" / "errors.jsonl").read_text()
+            self.assertIn("startup failed", errors)
+            self.assertIn("app.py", errors)
+            self.assertIn("bad.pdf", diagnostic_log(saved, current_version=app.APP_VERSION,
+                                                      generated_at=app.now(), tasks_dir=app.TASKS))
+            (app.TASKS / task_id / "logs" / "events.jsonl").unlink()
+            fallback = task_log_summary(app.TASKS, task_id)
+            self.assertEqual(0, fallback["error_count"])
+            self.assertIn("bad.pdf", diagnostic_log(saved, current_version=app.APP_VERSION,
+                                                      generated_at=app.now(), tasks_dir=app.TASKS))
+
+    def test_diagnostics_http_download_includes_log_index(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(app, "TASKS", Path(directory) / "tasks"):
+            task_id = "e" * 32
+            app.save_task({"id": task_id, "status": "processing", "files": [
+                {"id": "source", "name": "bad.pdf", "stored": "bad.pdf", "status": "queued"}]})
+            with patch.object(app, "_processing_service", side_effect=RuntimeError("startup failed")):
+                app._run_processing(task_id, app.TERMINOLOGY)
+            server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with urlopen(f"http://127.0.0.1:{server.server_address[1]}/api/tasks/"
+                             f"{task_id}/diagnostics") as response:
+                    body = response.read().decode("utf-8")
+                    self.assertTrue(response.headers["Content-Type"].startswith("text/plain"))
+                self.assertIn("events.jsonl", body)
+                self.assertIn("RuntimeError", body)
+                self.assertIn("bad.pdf", body)
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=2)
+
     def test_cleanup_deletes_finished_and_orphaned_tasks_but_protects_active_tasks(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "TASKS", Path(directory)), \
                 patch.object(app, "ACTIVE_TASKS", {"b" * 32}):

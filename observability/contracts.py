@@ -22,6 +22,7 @@ class LogContext:
     run_id: str = ""
     task_id: str = ""
     file_id: str = ""
+    file_sha256: str = ""
     relative_path: str = ""
     page: int | None = None
     component: str = ""

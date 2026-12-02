@@ -18,8 +18,9 @@ class LoggingState:
 
 class LoggingFactory:
     def create(self, *, mode: str, output_dir: str | Path | None, run_id: str,
-               version: str = "", memory_sink: MemorySink | None = None) -> LoggingState:
-        context = LogContext(service=mode, run_id=run_id, version=version)
+               version: str = "", task_id: str = "",
+               memory_sink: MemorySink | None = None) -> LoggingState:
+        context = LogContext(service=mode, run_id=run_id, task_id=task_id, version=version)
         if memory_sink is not None:
             return LoggingState(LogSession(context, memory_sink), True)
         if output_dir is None:
@@ -32,7 +33,8 @@ class LoggingFactory:
                                ("metrics.jsonl", "metric")):
                 sinks.append(JsonlSink(directory / name, only=kind))
             sinks.append(TextSink(directory / "runtime.log"))
-            sinks.append(BatchTextSink(directory / "batch.log"))
+            if mode == "batch":
+                sinks.append(BatchTextSink(directory / "batch.log"))
             return LoggingState(LogSession(context, CompositeSink(*sinks)), True)
         except OSError as exc:
             for sink in sinks:

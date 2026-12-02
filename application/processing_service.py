@@ -262,6 +262,7 @@ class ProcessingService:
         producer_factory: Callable[[Any], Any] | None = None,
         now_fn: Callable[[], str] | None = None,
         error_callback: Callable[[BaseException, str], None] | None = None,
+        log: Any | None = None,
     ) -> None:
         from audit_core.extraction.document import extract_document
 
@@ -283,6 +284,7 @@ class ProcessingService:
         self.producer_factory = producer_factory or DataOrganizerProducer
         self.now_fn = now_fn or (lambda: task_service._now())
         self.error_callback = error_callback
+        self.log = log
 
     def _load_rules(self, extraction_mode: bool) -> tuple[Any, Any]:
         if extraction_mode:
@@ -327,15 +329,34 @@ class ProcessingService:
                     if isinstance(item, dict)
                 ]
             source_started = perf_counter()
+            file_log = self.log.child(
+                file_id=str(source.get("id") or ""),
+                file_sha256=str(source.get("sha256") or ""),
+                relative_path=str(source.get("name") or ""),
+            ) if self.log is not None else None
+            current_stage = "preparing"
+            current_stage_started = source_started
+            if file_log is not None:
+                file_log.emit("run.file_started")
+                file_log.child(stage=current_stage).emit("stage.started")
             timings: dict[str, float] = {}
             progress_state = {"last_saved": perf_counter(), "last_percent": 3}
 
             def update_progress(percent, stage, label, *, force=False):
+                nonlocal current_stage, current_stage_started
                 percent = max(0, min(100, int(percent)))
+                now_monotonic = perf_counter()
+                if file_log is not None and stage != current_stage:
+                    file_log.child(stage=current_stage).emit(
+                        "stage.finished", data={"status": "failed" if stage == "failed" else "completed"},
+                        duration_seconds=now_monotonic - current_stage_started)
+                    if stage not in {"done", "failed"}:
+                        file_log.child(stage=stage).emit("stage.started")
+                    current_stage = stage
+                    current_stage_started = now_monotonic
                 source["progress"] = default_progress(
                     percent=percent, stage=stage, label=label, updated=self.now_fn()
                 )
-                now_monotonic = perf_counter()
                 if (
                     force
                     or percent - progress_state["last_percent"] >= 5
@@ -427,6 +448,9 @@ class ProcessingService:
                 timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
                 source["status"] = "done"
                 update_progress(100, "done", "解析完成", force=True)
+                if file_log is not None:
+                    file_log.emit("run.file_finished", data={"status": "done"},
+                                  duration_seconds=perf_counter() - source_started)
                 if not extraction_mode and not envelope.checks:
                     source["analysis_warning"] = (
                         "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
@@ -464,6 +488,8 @@ class ProcessingService:
                 timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
                 source["diagnostics"]["timings"] = timings
             except Exception as exc:
+                if file_log is not None:
+                    file_log.child(stage=current_stage).error(exc, code="PROCESSING_FAILED")
                 if self.error_callback is not None:
                     try:
                         self.error_callback(exc, str(source.get("id") or ""))
@@ -472,6 +498,10 @@ class ProcessingService:
                 source["status"] = "failed"
                 source["error"] = str(exc)[:500]
                 update_progress(100, "failed", "解析失败", force=True)
+                if file_log is not None:
+                    file_log.emit("run.file_finished", data={"status": "failed",
+                                                         "error_code": "PROCESSING_FAILED"},
+                                  duration_seconds=perf_counter() - source_started)
                 source["diagnostics"]["error"] = source["error"]
                 timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
                 source["diagnostics"]["timings"] = timings

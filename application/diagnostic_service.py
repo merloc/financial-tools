@@ -4,11 +4,14 @@ from __future__ import annotations
 import json
 from collections import Counter
 from typing import Any
+from pathlib import Path
 
 from application.query_service import QueryService
+from application.task_logging import task_log_summary
 
 
-def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: str) -> str:
+def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: str,
+                   tasks_dir: Path | None = None) -> str:
     service = QueryService(current_version=current_version)
     files = []
     for source in task.get("files", []):
@@ -61,6 +64,7 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
         "terminology_sha256": task.get("terminology_digest"),
         "task_warnings": task.get("warnings", []),
         "runtime": task.get("diagnostic_runtime"),
+        "task_logs": task_log_summary(tasks_dir, str(task.get("id"))) if tasks_dir else None,
         "files": files,
         "privacy_note": "此日志不包含年报全文或提取的原文段落。文件名、文件 SHA-256、页级提取统计和检查编号用于比较两台设备的处理差异。",
     }

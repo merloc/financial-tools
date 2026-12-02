@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import uuid
 from datetime import datetime
@@ -189,6 +190,10 @@ class TaskService:
                     path.unlink()
                     for directory in (TASK_INDEX_DIR, VIEW_CACHE_DIR):
                         self._sidecar(directory, task_id).unlink(missing_ok=True)
+                    try:
+                        shutil.rmtree(self.tasks_dir / task_id)
+                    except OSError:
+                        pass
                     report["deleted"].append(task_id)
                 except OSError as exc:
                     report["failed"].append({"id": task_id, "reason": str(exc)})
