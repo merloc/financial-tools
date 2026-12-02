@@ -206,12 +206,9 @@ WP4 完成条件：
 
 ## 12. 完成记录
 
-完成后记录：
-
-- 提交哈希；
-- 测试数量和真实文件目录；
-- 新组件路径；
-- canonical fingerprint 对比；
-- 文件状态、事实、检查和错误对比；
-- 兼容入口状态；
-- 回滚点。
+- 完成日期：2026-12-02；代码提交 `2eb0d00`，回滚点 `d7bfb2e`。
+- 组件位于 `application/processing/`：`coordinator.py`、`extraction_stage.py`、`note_stage.py`、`analysis_stage.py`、`persistence.py`、`progress.py`。`ProcessingService.process()` 保留原调用方式并委托协调器。
+- 验证：`python -m unittest discover -s tests -q` 187 项通过；Python 编译、`node --check web/main.js`、`git diff --check` 通过。阶段顺序和抽取失败隔离由 `tests/test_processing_stages.py` 覆盖。
+- 真实产物：`产出/验收/wp4-text`、`wp4-ocr`、`wp4-notes`；分别对照 `wp2-text`、`wp2-ocr` 和 WP1 全量运行 `20261202-wp1-full`。三组文件状态与 canonical 指纹一致。
+- 附注样本新华保险 2024：重构前后事实数 `62/62`、检查数 `8/8`、绑定率 `0.007796/0.007796`、附注链接缺口 `24/24`；指纹同为 `ec1f200f325daf136aa5043e052c651d35f5ad5e480291ce2e661b44db1f24b9`。
+- Web 任务、诊断和导出回归保持通过；失败文件的状态、错误与进度语义由现有批次/任务测试和新增阶段测试覆盖。
