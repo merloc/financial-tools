@@ -197,13 +197,10 @@ WP2 完成条件：
 
 ## 11. 完成记录
 
-完成后记录：
-
-- 提交哈希；
-- 测试数量；
-- 真实运行目录；
-- 日志文件路径和大小；
-- 异常演练结果；
-- 峰值 RSS 和阶段耗时；
-- 已知日志事件未覆盖范围；
-- 回滚点。
+- 完成日期：2026-12-02。
+- 主要代码提交：`3e43014`；回滚点：前一提交（`git revert 3e43014` 可仅撤销 WP2 代码）。
+- 测试：`python -m unittest discover -s tests -q`，182 项通过；`python -m compileall -q observability application tools launcher.py`、`node --check web/main.js`、`git diff --check` 通过。
+- 真实运行目录：`产出/验收/wp2-text`（中国太平 2025 年报，文本 PDF）、`产出/验收/wp2-ocr`（从该年报页生成的图像 PDF）、`产出/验收/wp2-failure`（不支持格式）、`产出/验收/wp2-exception`（缺失输入导致 inventory 异常）。
+- 日志产物：各目录的 `logs/events.jsonl`、`runtime.log`、`errors.jsonl`、`metrics.jsonl`、`batch.log` 和 `process_fault.log`。文本样本事件 52 条、资源样本 36 条，OCR 样本事件 18 条、资源样本 2 条；异常演练的 `errors.jsonl` 有 2 条带位置和堆栈的记录。
+- 文本样本资源采样的峰值 RSS 约 2.31 GB；各阶段耗时见对应 `events.jsonl` 中 `stage.finished.duration_seconds`。实际 RSS 指标在本次运行后改为读取当前进程 RSS，后续样本以新口径为准。
+- 已知范围：WP2 仅接入批次日志。Web 诊断、抽取/分析质量事件分别由 WP3、WP5 接入；`SIGKILL` 不可捕获，只能保留此前已写出的日志。

@@ -61,3 +61,5 @@ python tools/batch_eval.py compare --baseline 产出/验收/baseline --candidate
 ```
 
 批量运行使用独立 `work/files`、`work/tasks` 和 `work/config`，逐文件复用当前生产处理链，不写入 GUI 的生产任务库。默认输出 `manifest.json`、`audit_result.json`、`inventory.json`、逐文件 task/诊断/CSV 产物，以及 JSON、CSV、XLSX 和 Markdown 汇总报告。无 golden 数据时报告会明确标记语义准确率未评估。
+
+批次开始时会在输出目录的 `logs/` 持续写入 `events.jsonl`、`runtime.log`、`errors.jsonl`、`metrics.jsonl` 和兼容的 `batch.log`。排查失败先按 `run_id` 和 `relative_path` 查 `events.jsonl`，再看 `errors.jsonl` 中的错误码、位置和堆栈；资源趋势在 `metrics.jsonl`，进程级故障转储在 `process_fault.log`。日志目录不可写时主流程继续运行，但该次日志不可用。
