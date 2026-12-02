@@ -11,7 +11,7 @@
   派生类或具体服务。
 - 纯数据结构、枚举、协议和函数式编解码器不逐项展开，只在其所属文件中说明用途。
 - 一个类只在本节出现一次；跨层依赖统一列在“功能有交叉的部分”。
-- 本文描述当前代码事实，不把计划中的 `observability/` 日志子系统列为已实现模块。
+- 本文描述当前代码事实；`observability/` 已是运行日志子系统。
 
 当前至少有两条生产调用链：Web 工作台链路和批量验收链路。它们共享同一套抽取、
 组织和 canonical 结果契约。
@@ -22,8 +22,8 @@ Web 工作台
     -> app.Handler
        -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
        -> 后台 _run_processing()
-            -> runtime_factory.build_runtime()
-                 -> ProcessingService
+            -> application/bootstrap.assemble_web()
+                 -> ProcessingService.process() -> ProcessingCoordinator
                       -> extract_document()
                       -> GenericExtractionPipeline
                            -> build_table_grids()
@@ -42,8 +42,8 @@ Web 工作台
   tools/batch_eval.py
     -> application/audit_api.py
        -> BatchService
-            -> runtime_factory.build_runtime()
-                 -> ProcessingService
+            -> runtime_factory.build_runtime() -> bootstrap.assemble_runtime()
+                 -> ProcessingService.process() -> ProcessingCoordinator
                       -> 同上生产链
             -> MetricEvaluator
             -> AcceptanceEvaluator
@@ -62,7 +62,7 @@ Web 工作台
 | `desktop.py` | `DesktopApp` | 提供桌面启动窗口，读取服务状态并负责关闭由当前窗口启动的本地服务。 |
 | `local_server.py` | `LocalHTTPServer` | 提供可复用端口和版本化服务记录，由 `app.create_local_server()` 创建。 |
 | `app.py` | `Handler` | 处理本地 HTTP 请求、上传、任务操作、视图读取、复核、导出和诊断下载；大部分业务计算委托给 application 服务。 |
-| `app.py` | 无业务类 | 提供 `create_local_server()`、任务存取适配、后台处理启动和运行时诊断自由函数，是当前 HTTP 组合根。 |
+| `app.py` | 无业务类 | 提供 `create_local_server()`、任务存取适配和后台线程启动；业务服务由 `application/bootstrap.py` 装配。 |
 
 当前路由主要分为任务列表、任务视图、结果详情、提取视图、复核写入、诊断下载、
 术语规则和导出接口。GUI 只通过本地 HTTP JSON 与后端交互。
@@ -75,12 +75,12 @@ Web 工作台
 | 文件 | 类 | 功能与调用关系 |
 |---|---|---|
 | `application/audit_api.py` | 无类公共门面 | 暴露 `run_reconciliation`、`load_reconciliation_result`、`compare_reconciliation_results`、`export_reconciliation_result` 和 `inspect_capabilities`，由 `tools/batch_eval.py` 调用。 |
-| `application/runtime_factory.py` | `AuditRuntime` | 保存一次生产运行所需的根目录、工作目录、版本、术语对象、`TaskService`、`ProcessingService`、规则哈希、OCR 状态和能力诊断。 |
-| `application/runtime_factory.py` | 无类工厂 | `build_runtime()` 创建任务服务、处理服务、术语库、规则哈希、OCR 运行时和抽取策略；由 `BatchService` 和 Web 后台处理调用。 |
+| `application/bootstrap.py` | `AuditRuntime`、`WebServices` | 保存批次和 Web 服务装配结果；`assemble_task_processing()` 为两条链共用的任务与处理服务装配入口。 |
+| `application/runtime_factory.py` | 无类兼容入口 | `build_runtime()` 委托 `bootstrap.assemble_runtime()`，保持既有批次调用。 |
 | `application/batch_service.py` | `InventoryFile` | 保存单个输入文件的哈希、相对路径、扩展名、支持状态和重复路径，供批次清单和结果构建使用。 |
 | `application/batch_service.py` | `BatchService` | 扫描或接收输入、复用完成产物、逐文件调用生产处理链、隔离失败、计算指标、执行验收并写出批次运行产物。 |
 | `application/task_service.py` | `TaskService` | 管理任务 ID、工作文件、任务 JSON、索引和视图侧缓存，以及关闭、重跑、清理和子任务创建。 |
-| `application/processing_service.py` | `ProcessingService` | 执行一次任务处理：文档读取、通用主表事实、附注事实、`FactCollection`、组织器、canonical envelope 持久化、进度和诊断。 |
+| `application/processing_service.py` | `ProcessingService` | 保留兼容入口并注入依赖；`process()` 委托 `application/processing/` 下的协调器及抽取、事实、分析、持久化和进度组件。 |
 | `application/query_service.py` | `QueryService` | 从 `result_envelope` 构建任务、结果列表、详情、覆盖和复核视图；处理中任务可生成只读占位 envelope。 |
 | `application/review_service.py` | `ReviewService` | 校验并保存独立复核决定，把决定同步回 envelope，但不覆盖原始事实、证据或结论。 |
 | `application/extraction_service.py` | `ExtractionService` | 从 canonical 提取任务数据构建高级提取目录、记录列表、详情和人工确认视图。 |
@@ -90,6 +90,9 @@ Web 工作台
 | `application/evaluation_rules.py` | `AcceptanceConfig` | 保存验收 profile、规则集合、来源路径和配置哈希。 |
 | `application/evaluation_rules.py` | `AcceptanceEvaluator` | 按 run、file、file group 和 baseline delta 作用域执行规则，并返回批次验收与逐文件验收结果。 |
 | `application/diagnostic_service.py` | 无类适配器 | `diagnostic_log()` 从任务和 canonical envelope 组装隐私受限的文本诊断摘要，由 `app.Handler` 的诊断接口调用。 |
+| `application/task_runner.py` | 无类应用服务 | 后台任务处理、资源采样、异常落盘和会话关闭；由 `app._run_processing()` 触发。 |
+| `application/task_actions.py` | 无类应用服务 | 处理确认、复核、来源查找和导出区域显示名，Handler 只转交请求数据。 |
+| `application/extraction_export_service.py` | 无类应用服务 | 准备提取视图和记录，再调用 presentation 的 JSON/Excel 序列化函数。 |
 | `application/view_snapshot.py` | 无类投影器 | `task_summary()` 和 `view_snapshot()` 生成任务索引及最小视图快照，由 `TaskService` 调用。 |
 
 ### 公共 API 与内部服务的边界
@@ -104,8 +107,8 @@ tools/batch_eval.py
 
 app.Handler
   -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
-  -> runtime_factory.build_runtime()
-       -> ProcessingService
+  -> bootstrap.assemble_web()
+       -> ProcessingService -> ProcessingCoordinator
 ```
 
 批量工具不能直接导入 `TaskService`、`ProcessingService`、`MetricEvaluator`、
@@ -250,7 +253,7 @@ FactCollection
 | `presentation/extraction_view.py` | `ExtractionRecordView`、`ExtractionSourceView`、`ExtractionTaskView` | 定义高级提取工作台视图，由 `ExtractionService` 构建。 |
 | `presentation/excel_export.py` | 无类导出器 | 生成审核结果的 14 张工作表，由 `ExportService` 调用。 |
 | `presentation/json_export.py` | 无类导出器 | 输出任务 ViewModel JSON，由 `ExportService` 调用。 |
-| `presentation/extraction_export.py` | 无类导出器 | 输出高级提取 JSON/Excel；当前直接依赖 `ExtractionService`。 |
+| `presentation/extraction_export.py` | 无类导出器 | 只接收 application 准备的视图和记录并序列化高级提取 JSON/Excel。 |
 | `presentation/api_serializer.py` | 无类序列化器 | 把 ViewModel 序列化为 API JSON 字节。 |
 | `presentation/rule_catalog.py` | 无类加载器 | 读取范表规则目录供界面查看，不参与自动结论。 |
 | `web/api_client.js` | 无类模块 | 封装 HTTP 请求和错误处理。 |
@@ -281,20 +284,18 @@ FactCollection
 
 ## 当前日志与诊断
 
-当前没有独立的日志业务模块，也没有与抽取器、分析器并列的日志子系统。现有能力是
-诊断产物的组合，而不是统一的运行期事件系统。
+顶层 `observability/` 是独立运行日志子系统；Web 任务和批次分别创建会话。
 
 | 路径/模块 | 当前能力 | 边界问题 |
 |---|---|---|
-| `application/diagnostic_service.py` | 从任务、诊断和 envelope 组装隐私受限的文本诊断摘要，包含检查数量、类别、结论、页级统计和证据页。 | 由 HTTP Handler 按需调用，不是统一运行期日志接收器。 |
-| `application/batch_service.py` | 批次结束时写 `logs/batch.log`，包含批次状态、文件状态和 pending 数量。 | 写入时间过晚，进程在输出阶段被 `SIGKILL` 时文件可能为空。 |
+| `application/diagnostic_service.py` | 从日志索引、质量快照、任务诊断和 envelope 组装隐私受限的文本诊断摘要。 | 日志缺失时回退到既有任务诊断和 envelope。 |
+| `application/batch_service.py` | inventory 前创建日志会话，连续写运行、文件、阶段、异常、资源和质量事件。 | `SIGKILL` 无法捕获，已刷新日志仍保留。 |
 | `artifacts/<sha>/diagnostics.json` | 保存文档、通用抽取、OCR、质量和组织器诊断。 | 这是结果产物，不是连续事件流。 |
 | `artifacts/<sha>/summary.json` | 保存运行指纹和完整文件结果，用于复用和持久化。 | 包含完整 envelope，体积大，不适合作为运行日志。 |
-| `app.py` | 异常时调用 `traceback.print_exc()` 打印到控制台。 | 没有持久化异常堆栈、错误码和模块/行号索引。 |
-| `tools/batch_eval.py` | 命令行输出进度、错误摘要和报告路径。 | 只覆盖 CLI 交互，不进入任务存储和结构化日志。 |
+| `app.py` | 后台任务拥有独立日志会话；异常堆栈写入 `errors.jsonl`。 | 任务删除时删除对应日志目录。 |
+| `tools/batch_eval.py` | 命令行输出进度、错误摘要和报告路径，并启用进程故障文件。 | 结构化日志由应用层批次服务写入。 |
 
-计划中的独立日志系统见 `docs/勾稽关系审计工具日志系统方案.md`。该方案将日志提升为
-顶层 `observability/` 基础模块，并通过工厂装配日志会话、事件发射器和接收器。
+独立日志系统位于顶层 `observability/`，由工厂创建有界会话及 JSONL、文本、错误和指标接收器。
 
 ## 功能有交叉的部分
 
@@ -310,9 +311,9 @@ FactCollection
 | 事实到检查 | `audit_core/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py` | 抽取器只产生事实；组织器负责唯一选择、候选决策和检查结论。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
-| 展示层反向依赖 | `presentation/extraction_export.py`、`application/extraction_service.py` | 当前提取导出器直接依赖应用服务，是已知的展示层反向依赖。 |
-| 日志与诊断 | `application/diagnostic_service.py`、`application/batch_service.py`、`app.py`、`artifacts/*/diagnostics.json` | 当前为按需摘要、结果诊断和末次批次日志的组合；尚无统一事件契约和工厂。 |
-| 应用组合根 | `app.py`、`application/runtime_factory.py` | Web Handler 仍是 HTTP 路由、服务装配和部分任务操作的组合根；批次路径已由 `runtime_factory` 装配。 |
+| 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
+| 日志与诊断 | `observability/`、`application/diagnostic_service.py` | Web 和批次共享事件契约；诊断优先读取日志索引及质量快照，结果详情仍来自 envelope。 |
+| 应用组合根 | `application/bootstrap.py`、`application/runtime_factory.py` | Web 与批次共享处理服务装配；批次兼容入口委托 bootstrap。 |
 
 ## 未列出部分
 
@@ -337,9 +338,6 @@ FactCollection
 2. `application/audit_api.py` 已作为外部工具的冻结门面。
 3. `UnifiedResultEnvelope` 是任务结果、查询、复核和导出的唯一 canonical 状态。
 4. OCR 已从文档读取边缘逻辑发展为覆盖判断、目标规划、批次执行和证据融合的独立链路。
-5. `app.py` 和 `application/processing_service.py` 仍是两个纵向枢纽。
-6. 展示层仍有一处从 `presentation/extraction_export.py` 指向 application 的反向依赖。
-7. 日志和诊断仍分散在 HTTP、批次服务、结果产物和控制台异常输出中，没有独立子系统和工厂。
-
-下一阶段的日志建设应先冻结事件契约和依赖方向，再通过顶层 `observability/` 工厂装配
-运行日志；它不应改变现有五个公共入口、canonical 结果和报告兼容性。
+5. `ProcessingService.process()` 保留兼容委托，阶段逻辑位于 `application/processing/`。
+6. `presentation/` 没有指向 application 的导入，架构门禁零例外。
+7. `observability/` 为 Web 和批次提供独立会话、结构化事件和故障隔离。
