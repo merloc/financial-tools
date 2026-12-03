@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "profile": "general-extraction-reconciliation-p4",
+  "thresholds": {
+    "golden_check_precision": 0.95,
+    "golden_check_recall": 0.85,
+    "note_false_link_rate": 0.0,
+    "high_confidence_error_count": 0,
+    "completion_rate": 1.0,
+    "failed_files": 0
+  },
+  "golden_files": [
+    {
+      "sha256": "c8e5ed5435197ff0c056ee9ad6aa630b6e7a655a47ba61e18d352e89745791fe",
+      "path": "中国人保：中国人保2025年年度报告.pdf",
+      "min_checks": 127,
+      "required_concepts": [
+        "bs-cash",
+        "bs-trading-financial-assets",
+        "bs-term-deposits",
+        "bs-investment-property"
+      ]
+    },
+    {
+      "sha256": "575a833fd7b83ad3568483273645236eddb751a92ab89f7e1c09105d92cedb27",
+      "path": "中国人寿：中国人寿2025年年度报告.pdf",
+      "min_checks": 267,
+      "required_concepts": [
+        "bs-cash",
+        "cf-operating-net-cash"
+      ]
+    },
+    {
+      "sha256": "4a5d6ee54dc0a351acac6d9d3ce1d0eee6d4a388c4c36c1668a35d5ffd35c528",
+      "path": "新华保险：新华保险2025年年度报告.pdf",
+      "min_checks": 10,
+      "required_concepts": [
+        "cf-ending-cash"
+      ]
+    },
+    {
+      "sha256": "6de53aef2c0702b383ddc0bec4fe87958737aa8420df254461e8a31e985c884f",
+      "path": "友邦保险：截至2025年12月31日止年度全年业绩.pdf",
+      "min_checks": 46,
+      "required_concepts": []
+    },
+    {
+      "sha256": "172ab3536dbfb61db5b4e2f26eaa46d10f1e4b626f384afc16055c9b272914b0",
+      "path": "非上市公司/中信保诚人寿保险有限公司.pdf",
+      "min_checks": 92,
+      "required_concepts": [
+        "bs-cash"
+      ]
+    },
+    {
+      "sha256": "d915d5444489288d13fb548163541a89586142a2c8f293fbd4df70f22e96ea87",
+      "path": "非上市公司/中邮人寿保险股份有限公司.pdf",
+      "min_checks": 65,
+      "required_concepts": [
+        "bs-cash"
+      ]
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "note-title-ambiguity",
+      "expectation": "候选未唯一时不生成主表附注正式结论"
+    },
+    {
+      "id": "low-confidence-cell",
+      "expectation": "低置信金额保留 pending，不因规则需要而提升为事实"
+    },
+    {
+      "id": "dynamic-note-sum",
+      "expectation": "动态附注内部加总不冒充范表参考规则"
+    }
+  ]
+}

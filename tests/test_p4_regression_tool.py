@@ -32,6 +32,20 @@ def _task(directory: Path, *, name: str, checks: int) -> Path:
 
 
 class P4RegressionToolTests(unittest.TestCase):
+    def test_acceptance_config_has_hashes_thresholds_and_negative_cases(self):
+        config = json.loads(
+            (Path(__file__).resolve().parents[1] / "config" /
+             "reconciliation_acceptance.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(1, config["schema_version"])
+        self.assertEqual(6, len(config["golden_files"]))
+        self.assertEqual(
+            len(config["golden_files"]),
+            len({item["sha256"] for item in config["golden_files"]}),
+        )
+        self.assertEqual(0.0, config["thresholds"]["note_false_link_rate"])
+        self.assertTrue(config["negative_cases"])
+
     def test_later_task_root_overrides_duplicate_source_and_writes_reports(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
