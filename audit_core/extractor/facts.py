@@ -260,6 +260,8 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             if table.statement_type == "未知表格":
                 reasons.append("statement_title_unbound")
             reasons.extend(concept_reasons)
+            currency_source = "unbound"
+            unit_source = "unbound"
             if column is None:
                 reasons.append("column_alignment_uncertain")
             else:

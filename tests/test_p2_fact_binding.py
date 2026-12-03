@@ -130,6 +130,17 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertTrue(all(item["table_title"] == "未知表格"
                             for item in diagnostics["candidate_worklist"]))
 
+    def test_column_alignment_failure_keeps_pending_without_crashing(self):
+        table = _table(["货币资金"])
+        table.columns = []
+        cells, pending = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertEqual(1, len(cells))
+        self.assertEqual("review_required", cells[0].status)
+        self.assertIn("column_alignment_uncertain", cells[0].reasons)
+        self.assertEqual("unbound", cells[0].binding["currency"]["source"])
+        self.assertEqual(1, len(pending))
+
     def test_combined_ocr_plan_reports_required_execution_and_skip_reasons(self):
         graph = {
             "targets": [
