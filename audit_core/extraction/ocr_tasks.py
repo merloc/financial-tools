@@ -750,6 +750,15 @@ class OcrTargetPlanner:
             for number in target.get("pages") or []
             if number is not None
         }
+        main_statement_nav_pages = {
+            int(number)
+            for target in (navigation or {}).get("targets") or []
+            if "附注" not in str(target.get("name") or "")
+            and "附註" not in str(target.get("name") or "")
+            for number in target.get("pages") or []
+            if number is not None
+        }
+        candidate_pages.update(main_statement_nav_pages)
 
         toc_pages = sorted({
             int(number) for number in ((navigation or {}).get("ocr") or {}).get("toc_candidates") or []
