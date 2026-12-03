@@ -66,6 +66,10 @@ class P3RuleRegistryTests(unittest.TestCase):
             self.assertNotIn(issuer, text)
         self.assertNotIn("expected_calculated", text)
         self.assertNotIn("pdf_start_page", text)
+        families = {item.implementation_family for item in definitions}
+        self.assertIn("equity_movement", families)
+        self.assertIn("management_discussion", families)
+        self.assertIn("note_internal", families)
 
     def test_legacy_relation_check_carries_reference_id_and_ledger_executes(self):
         facts = [

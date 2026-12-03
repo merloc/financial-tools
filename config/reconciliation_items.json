@@ -17,7 +17,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -35,7 +35,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -53,7 +53,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -71,7 +71,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -89,7 +89,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -107,7 +107,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -125,7 +125,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -143,7 +143,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -161,7 +161,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -307,7 +307,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -402,7 +402,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -420,7 +420,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -438,7 +438,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -456,7 +456,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -474,7 +474,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -492,7 +492,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -510,7 +510,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -703,7 +703,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -721,7 +721,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -865,7 +865,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -883,7 +883,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -901,7 +901,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -919,7 +919,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -937,7 +937,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -955,7 +955,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1015,7 +1015,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1033,7 +1033,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1093,7 +1093,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1111,7 +1111,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1171,7 +1171,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1232,7 +1232,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1250,7 +1250,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1268,7 +1268,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1286,7 +1286,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "cross_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1304,7 +1304,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "cross_statement",
         "legacy_rule_ids": []
       }
     },
@@ -1322,7 +1322,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1340,7 +1340,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1358,7 +1358,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1376,7 +1376,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1394,7 +1394,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1412,7 +1412,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1430,7 +1430,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1448,7 +1448,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1466,7 +1466,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1484,7 +1484,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1502,7 +1502,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1520,7 +1520,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1538,7 +1538,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1556,7 +1556,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1574,7 +1574,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1592,7 +1592,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1610,7 +1610,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1628,7 +1628,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "equity_movement",
         "legacy_rule_ids": []
       }
     },
@@ -1646,7 +1646,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1664,7 +1664,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1682,7 +1682,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1700,7 +1700,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1718,7 +1718,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1736,7 +1736,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1754,7 +1754,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1772,7 +1772,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1790,7 +1790,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1808,7 +1808,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1826,7 +1826,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1844,7 +1844,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1862,7 +1862,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1880,7 +1880,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1898,7 +1898,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1916,7 +1916,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1934,7 +1934,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1952,7 +1952,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1970,7 +1970,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -1988,7 +1988,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2006,7 +2006,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2024,7 +2024,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2042,7 +2042,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2060,7 +2060,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2078,7 +2078,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2096,7 +2096,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2114,7 +2114,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2132,7 +2132,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2150,7 +2150,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2168,7 +2168,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2186,7 +2186,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2204,7 +2204,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2222,7 +2222,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2240,7 +2240,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2258,7 +2258,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2276,7 +2276,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2294,7 +2294,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2312,7 +2312,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2330,7 +2330,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2348,7 +2348,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2366,7 +2366,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2384,7 +2384,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2402,7 +2402,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2420,7 +2420,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2438,7 +2438,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2456,7 +2456,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2474,7 +2474,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2492,7 +2492,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2510,7 +2510,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2528,7 +2528,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_crosscheck",
         "legacy_rule_ids": []
       }
     },
@@ -2546,7 +2546,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2564,7 +2564,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2582,7 +2582,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2600,7 +2600,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2618,7 +2618,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2636,7 +2636,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2654,7 +2654,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2672,7 +2672,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2690,7 +2690,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2708,7 +2708,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2726,7 +2726,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2744,7 +2744,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "management_discussion",
         "legacy_rule_ids": []
       }
     },
@@ -2762,7 +2762,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2780,7 +2780,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2798,7 +2798,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2816,7 +2816,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2834,7 +2834,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2852,7 +2852,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2870,7 +2870,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2888,7 +2888,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2906,7 +2906,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2924,7 +2924,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2942,7 +2942,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2960,7 +2960,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2978,7 +2978,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -2996,7 +2996,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3014,7 +3014,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3032,7 +3032,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3050,7 +3050,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3068,7 +3068,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3086,7 +3086,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3104,7 +3104,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3122,7 +3122,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3140,7 +3140,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3158,7 +3158,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3176,7 +3176,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3194,7 +3194,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3212,7 +3212,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3230,7 +3230,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3248,7 +3248,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "note_internal",
         "legacy_rule_ids": []
       }
     },
@@ -3266,7 +3266,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "indirect_cash_flow",
         "legacy_rule_ids": []
       }
     },
@@ -3284,7 +3284,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "indirect_cash_flow",
         "legacy_rule_ids": []
       }
     },
@@ -3302,7 +3302,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     },
@@ -3320,7 +3320,7 @@
       "roles": [],
       "implementation": {
         "status": "planned",
-        "family": "reference_template",
+        "family": "main_statement",
         "legacy_rule_ids": []
       }
     }

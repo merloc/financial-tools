@@ -41,6 +41,15 @@ REFERENCE_BY_LEGACY = {
     "GEN-CF06": "C11",
 }
 
+FAMILY_BY_CATEGORY = {
+    "股东权益变动表": "equity_movement",
+    "管理层讨论与分析": "management_discussion",
+    "附注内部": "note_internal",
+    "附注↔主表": "note_crosscheck",
+    "现金流量表↔资产负债表": "cross_statement",
+    "现金流间接法": "indirect_cash_flow",
+}
+
 
 def _statement(category: str) -> str:
     return str(category or "").strip()
@@ -93,7 +102,10 @@ def build_catalog() -> dict:
             "roles": roles,
             "implementation": {
                 "status": implementation_status,
-                "family": "legacy_relation" if implementations else "reference_template",
+                "family": (
+                    "legacy_relation" if implementations
+                    else FAMILY_BY_CATEGORY.get(category, "main_statement")
+                ),
                 "legacy_rule_ids": legacy_ids,
             },
         })
