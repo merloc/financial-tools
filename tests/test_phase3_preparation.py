@@ -102,6 +102,7 @@ class Phase3PreparationTests(unittest.TestCase):
         self.assertEqual(0.71, result.pages[0].ocr_alternative["confidence"])
         self.assertEqual(prepared.navigation["toc_pages"],
                          result.diagnostics["preparation"]["toc_pages"])
+        self.assertEqual(prepared.ocr_plan, result.diagnostics["ocr_plan"])
 
     def test_invalid_pdf_navigation_does_not_block_extraction(self):
         def fake_extract(path, progress_callback=None):

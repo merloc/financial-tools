@@ -124,6 +124,7 @@ class GenericExtractionPipeline:
             "facts": len(facts),
             "bound_rate": round(bound / total_cells, 3) if total_cells else 0.0,
             "fact_binding": binding_report,
+            "ocr_plan": ocr_plan,
             "statement_coverage": {
                 statement: sum(table.statement_type == statement for table in tables)
                 for statement in sorted({table.statement_type for table in tables})
