@@ -733,12 +733,13 @@ class OcrTargetPlanner:
         candidates: list[OcrTarget] = []
         skipped: list[dict[str, Any]] = []
         classifications: list[dict[str, Any]] = []
-        candidate_pages = {
-            int(number)
-            for region in candidate_regions or []
-            for number in region.get("pages") or []
-            if number is not None
-        }
+        candidate_pages = set()
+        for region in candidate_regions or []:
+            supported = region.get("table_supported_pages")
+            numbers = supported if supported is not None else region.get("pages") or []
+            candidate_pages.update(
+                int(number) for number in numbers if number is not None
+            )
         financial_nav_pages = {
             int(number)
             for target in (navigation or {}).get("targets") or []
@@ -780,6 +781,20 @@ class OcrTargetPlanner:
             geometry = self.geometry_builder.build(page, page_coverage)
             classification = self.classifier.classify(page, page_coverage, geometry)
             classifications.append({"page": number, **classification})
+            if (
+                page_coverage.status == "labels_without_amounts"
+                and classification["status"] == "table_amount_gap"
+                and number not in candidate_pages
+            ):
+                skipped.append({
+                    "page": number,
+                    "source": "coverage",
+                    "reason": "label_amount_gap_outside_financial_table",
+                    "skip_reason_code": "outside_supported_financial_candidate",
+                    "confidence": classification["confidence"],
+                    "reasons": classification["reasons"],
+                })
+                continue
             if not classification["requires_ocr"]:
                 skipped.append({"page": number, "source": "coverage",
                                 "reason": classification["status"],
