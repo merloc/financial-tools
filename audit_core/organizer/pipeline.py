@@ -20,6 +20,7 @@ from .fact_book import FactBook
 from .movement import evaluate_movements
 from .notes import evaluate_note_internal, evaluate_notes
 from .relations import evaluate_relations, load_relation_rules
+from .rules import build_rule_ledger, load_reconciliation_items, summarize_rule_ledger
 from observability.contracts import LogEmitter, emit_safely
 
 ORGANIZER_VERSION = "data-organizer-phase1"
@@ -73,6 +74,20 @@ class DataOrganizer:
                  movement_threshold: Decimal = Decimal("1")):
         self.terminology = terminology
         self.rules, self.rules_meta = load_relation_rules(rules_path)
+        self.rule_items, self.reconciliation_catalog_meta = load_reconciliation_items()
+        legacy_owners = dict(
+            self.reconciliation_catalog_meta.get("legacy_rule_owners") or {}
+        )
+        missing_owners = [
+            str(rule.get("id") or "") for rule in self.rules
+            if str(rule.get("id") or "") not in legacy_owners
+        ]
+        if missing_owners:
+            raise ValueError(
+                "通用关系规则缺少范表编号映射：" + ", ".join(missing_owners)
+            )
+        for rule in self.rules:
+            rule["reference_id"] = legacy_owners[str(rule["id"])]
         self.movement_threshold = movement_threshold
 
     def run(self, collection: FactCollection, *, task_id: str, source: dict[str, Any],
@@ -87,6 +102,8 @@ class DataOrganizer:
         source_name = str(source.get("name") or "")
         checks: list[CheckResult] = []
         candidate_decisions: list[CandidateDecision] = []
+        rule_ledger: list[dict[str, Any]] = []
+        rule_ledger_summary: dict[str, Any] = {}
         if stage != "extraction":
             relation_checks, relation_decisions, relation_gaps = evaluate_relations(
                 book, self.rules, source_id=source_id, source_name=source_name)
@@ -101,8 +118,14 @@ class DataOrganizer:
             candidate_decisions = [
                 *relation_decisions, *note_decisions, *note_internal_decisions, *movement_decisions,
             ]
+            rule_ledger = build_rule_ledger(
+                self.rule_items, relation_checks, relation_gaps,
+            )
+            rule_ledger_summary = summarize_rule_ledger(rule_ledger)
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
+        coverage["reconciliation_items"] = rule_ledger
+        coverage["reconciliation_summary"] = rule_ledger_summary
         for group, count in Counter(check.kind or "unknown" for check in checks).items():
             emit_safely(emitter, "analysis.check_group_completed",
                         data={"group": group, "count": count})
@@ -134,6 +157,9 @@ class DataOrganizer:
             "note_link_gap_count": len(note_gaps) if stage != "extraction" else 0,
             "note_link_gaps": note_gaps[:20] if stage != "extraction" else [],
             "rules": self.rules_meta,
+            "reconciliation_catalog": self.reconciliation_catalog_meta,
+            "rule_ledger_summary": rule_ledger_summary,
+            "rule_ledger": rule_ledger,
             "boundary": "FACT_ONLY; no PDF, OCR or extraction record was read",
         }
         final_diagnostics = dict(diagnostics if diagnostics is not None else collection.diagnostics)
@@ -143,6 +169,9 @@ class DataOrganizer:
             "producer": "data_organizer",
             "organizer_version": self.version,
             "rules_version": self.rules_meta.get("rules_version", ""),
+            "reconciliation_catalog_version": self.reconciliation_catalog_meta.get(
+                "catalog_version", ""
+            ),
             **dict(metadata or {}),
         }
         return UnifiedResultEnvelope(

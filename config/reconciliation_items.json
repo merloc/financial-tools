@@ -1,0 +1,3328 @@
+{
+  "schema_version": 1,
+  "catalog_version": "2026.12.03",
+  "description": "161 项范表参考目录；不含样本金额、固定页码或发行人分支",
+  "items": [
+    {
+      "reference_id": "A1",
+      "category": "资产负债表",
+      "title": "资产总计＝各资产项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A2",
+      "category": "资产负债表",
+      "title": "资产总计＝各资产项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A3",
+      "category": "资产负债表",
+      "title": "资产总计＝各资产项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A4",
+      "category": "资产负债表",
+      "title": "资产总计＝各资产项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A5",
+      "category": "资产负债表",
+      "title": "负债合计＝各负债项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A6",
+      "category": "资产负债表",
+      "title": "负债合计＝各负债项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A7",
+      "category": "资产负债表",
+      "title": "负债合计＝各负债项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A8",
+      "category": "资产负债表",
+      "title": "负债合计＝各负债项目加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A9",
+      "category": "资产负债表",
+      "title": "归属于母公司股东权益合计＝权益六项加总",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A10",
+      "category": "资产负债表",
+      "title": "股东权益合计＝归母权益+少数股东权益",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "bs-equity-total"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "equity-paid-in-capital"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "equity-capital-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_3",
+          "concepts": [
+            "equity-other-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_4",
+          "concepts": [
+            "equity-surplus-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_5",
+          "concepts": [
+            "equity-general-risk-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_6",
+          "concepts": [
+            "equity-retained-earnings"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_7",
+          "concepts": [
+            "equity-other-equity-instruments"
+          ],
+          "required": false
+        },
+        {
+          "role": "operand_8",
+          "concepts": [
+            "bs-non-controlling-interest"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-BS06-合并"
+        ]
+      }
+    },
+    {
+      "reference_id": "A11",
+      "category": "资产负债表",
+      "title": "资产总计＝负债合计+股东权益合计",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "bs-assets-total"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "bs-liabilities-total"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "bs-equity-total"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-BS01",
+          "GEN-BS02",
+          "GEN-BS03"
+        ]
+      }
+    },
+    {
+      "reference_id": "A12",
+      "category": "资产负债表",
+      "title": "归母权益/权益合计/资产=负债+权益",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "A13",
+      "category": "资产负债表",
+      "title": "股东权益合计＝权益六项加总；资产=负债+权益",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "bs-equity-total"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "equity-paid-in-capital"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "equity-capital-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_3",
+          "concepts": [
+            "equity-other-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_4",
+          "concepts": [
+            "equity-surplus-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_5",
+          "concepts": [
+            "equity-general-risk-reserve"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_6",
+          "concepts": [
+            "equity-retained-earnings"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_7",
+          "concepts": [
+            "equity-other-equity-instruments"
+          ],
+          "required": false
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-BS06-母公司"
+        ]
+      }
+    },
+    {
+      "reference_id": "A14",
+      "category": "资产负债表",
+      "title": "股东权益合计＝权益六项加总；资产=负债+权益",
+      "applicability": {
+        "statement": "资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B1",
+      "category": "利润表",
+      "title": "营业收入＝各收入项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B2",
+      "category": "利润表",
+      "title": "营业收入＝各收入项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B3",
+      "category": "利润表",
+      "title": "营业收入＝各收入项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B4",
+      "category": "利润表",
+      "title": "营业收入＝各收入项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B5",
+      "category": "利润表",
+      "title": "营业支出＝各支出项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B6",
+      "category": "利润表",
+      "title": "营业支出＝各支出项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B7",
+      "category": "利润表",
+      "title": "营业利润＝营业收入-营业支出",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-operating-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-revenue"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-operating-expenses"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL01"
+        ]
+      }
+    },
+    {
+      "reference_id": "B8",
+      "category": "利润表",
+      "title": "利润总额＝营业利润+营业外收入-营业外支出",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-total-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-operating-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-non-operating-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_3",
+          "concepts": [
+            "pl-non-operating-expense"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL02"
+        ]
+      }
+    },
+    {
+      "reference_id": "B9",
+      "category": "利润表",
+      "title": "净利润＝利润总额-所得税费用",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-net-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-total-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-income-tax"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL03"
+        ]
+      }
+    },
+    {
+      "reference_id": "B10",
+      "category": "利润表",
+      "title": "净利润＝归母净利润+少数股东损益",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-net-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-parent-net-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-minority-profit"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL05"
+        ]
+      }
+    },
+    {
+      "reference_id": "B11",
+      "category": "利润表",
+      "title": "其他综合收益(一)＝明细加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B12",
+      "category": "利润表",
+      "title": "其他综合收益(二)＝明细加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B13",
+      "category": "利润表",
+      "title": "其他综合收益税后净额＝(一)+(二)",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-parent-other-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-oci-reclassifiable"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-oci-nonreclassifiable"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL07"
+        ]
+      }
+    },
+    {
+      "reference_id": "B14",
+      "category": "利润表",
+      "title": "综合收益总额＝净利润+其他综合收益",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-net-profit"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-other-comprehensive-income"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL04"
+        ]
+      }
+    },
+    {
+      "reference_id": "B15",
+      "category": "利润表",
+      "title": "归母综合收益＝归母净利润+其他综合收益",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "pl-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "pl-parent-comprehensive-income"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "pl-minority-comprehensive-income"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-PL08"
+        ]
+      }
+    },
+    {
+      "reference_id": "B16",
+      "category": "利润表",
+      "title": "营业支出＝各支出项目加总",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B17",
+      "category": "利润表",
+      "title": "营业利润/利润总额/净利润",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B18",
+      "category": "利润表",
+      "title": "其他综合收益/综合收益总额",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "B19",
+      "category": "利润表",
+      "title": "净利润/其他综合收益/综合收益总额",
+      "applicability": {
+        "statement": "利润表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C1",
+      "category": "现金流量表",
+      "title": "经营活动现金流入小计＝三项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C2",
+      "category": "现金流量表",
+      "title": "经营活动现金流出小计＝六项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C3",
+      "category": "现金流量表",
+      "title": "经营活动现金流量净额＝流入-流出",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "cf-operating-net-cash"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "cf-operating-inflow"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "cf-operating-outflow"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-CF01"
+        ]
+      }
+    },
+    {
+      "reference_id": "C4",
+      "category": "现金流量表",
+      "title": "投资活动现金流入小计＝五项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C5",
+      "category": "现金流量表",
+      "title": "投资活动现金流出小计＝四项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C6",
+      "category": "现金流量表",
+      "title": "投资活动现金流量净额＝流入-流出",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "cf-investing-net-cash"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "cf-investing-inflow"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "cf-investing-outflow"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-CF02"
+        ]
+      }
+    },
+    {
+      "reference_id": "C7",
+      "category": "现金流量表",
+      "title": "筹资活动现金流入小计＝四项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C8",
+      "category": "现金流量表",
+      "title": "筹资活动现金流出小计＝四项加总",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C9",
+      "category": "现金流量表",
+      "title": "筹资活动现金流量净额＝流入-流出",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "cf-financing-net-cash"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "cf-financing-inflow"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "cf-financing-outflow"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-CF03"
+        ]
+      }
+    },
+    {
+      "reference_id": "C10",
+      "category": "现金流量表",
+      "title": "现金及现金等价物净增加额＝三项净额+汇率影响",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C11",
+      "category": "现金流量表",
+      "title": "年末现金余额＝年初+净增加额",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [
+        {
+          "role": "target",
+          "concepts": [
+            "cf-ending-cash"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_1",
+          "concepts": [
+            "cf-beginning-cash"
+          ],
+          "required": true
+        },
+        {
+          "role": "operand_2",
+          "concepts": [
+            "cf-cash-net-change"
+          ],
+          "required": true
+        }
+      ],
+      "implementation": {
+        "status": "implemented",
+        "family": "legacy_relation",
+        "legacy_rule_ids": [
+          "GEN-CF05",
+          "GEN-CF06"
+        ]
+      }
+    },
+    {
+      "reference_id": "C12",
+      "category": "现金流量表",
+      "title": "净增加额/年末余额",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C13",
+      "category": "现金流量表",
+      "title": "三大活动净额/净增加额/年末余额",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C14",
+      "category": "现金流量表",
+      "title": "净增加额/年末余额",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C15",
+      "category": "现金流量表↔资产负债表",
+      "title": "年末现金及现金等价物 42,898 vs 资产负债表货币资金 42,923",
+      "applicability": {
+        "statement": "现金流量表↔资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "C16",
+      "category": "现金流量表↔资产负债表",
+      "title": "年末现金及现金等价物 38,432 vs 货币资金 38,461",
+      "applicability": {
+        "statement": "现金流量表↔资产负债表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-股本",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-资本公积",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-其他综合收益",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-盈余公积",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-一般风险准备",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-未分配利润",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-小计",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-少数股东权益",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D1-股东权益合计",
+      "category": "股东权益变动表",
+      "title": "期初余额+本年增减变动＝期末余额",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D2",
+      "category": "股东权益变动表",
+      "title": "小计＝六项权益加总（期初）",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D3",
+      "category": "股东权益变动表",
+      "title": "小计＝六项权益加总（期末）",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D4",
+      "category": "股东权益变动表",
+      "title": "本年变动＝综合收益+利润分配+其他（小计）",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D5",
+      "category": "股东权益变动表",
+      "title": "利润分配＝提取盈余+提取一般风险+对股东分配（未分配）",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D6",
+      "category": "股东权益变动表",
+      "title": "其他＝权益法其他权益变动+OCI结转（小计）",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D7",
+      "category": "股东权益变动表",
+      "title": "期初+变动=期末；变动=综合+分配+其他",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D8",
+      "category": "股东权益变动表",
+      "title": "期初+变动=期末；变动=综合+分配+其他",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D9",
+      "category": "股东权益变动表",
+      "title": "期初+变动=期末；变动=综合+分配+其他",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "D10",
+      "category": "股东权益变动表",
+      "title": "归母小计+少数股东权益＝股东权益合计",
+      "applicability": {
+        "statement": "股东权益变动表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E1",
+      "category": "附注↔主表",
+      "title": "货币资金合计 42,923 / 38,461 与资产负债表合并列一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E2",
+      "category": "附注↔主表",
+      "title": "13,999 / 5,436 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E3",
+      "category": "附注↔主表",
+      "title": "净值 4,980 / 8,844 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E4",
+      "category": "附注↔主表",
+      "title": "293,964 / 282,458 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E5",
+      "category": "附注↔主表",
+      "title": "579,756 / 485,928 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E6",
+      "category": "附注↔主表",
+      "title": "256,913 / 274,891 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E7",
+      "category": "附注↔主表",
+      "title": "535,968 / 470,366 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E8",
+      "category": "附注↔主表",
+      "title": "38,556 / 30,640 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E9",
+      "category": "附注↔主表",
+      "title": "1,530,171+2,467=1,532,638 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E10",
+      "category": "附注↔主表",
+      "title": "11,002+63=11,065 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E11",
+      "category": "附注↔主表",
+      "title": "65,633 / 30,245（合并）与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E12",
+      "category": "附注↔主表",
+      "title": "1,770 / 1,807 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E13",
+      "category": "附注↔主表",
+      "title": "11,424 / 9,055 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E14",
+      "category": "附注↔主表",
+      "title": "15,222 / 15,651 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E15",
+      "category": "附注↔主表",
+      "title": "1,350 / 2,339 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E16",
+      "category": "附注↔主表",
+      "title": "746 / 847 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E17",
+      "category": "附注↔主表",
+      "title": "3,128 / 4,054 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E18",
+      "category": "附注↔主表",
+      "title": "净额 20,996-747=20,249 与互抵表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E19",
+      "category": "附注↔主表",
+      "title": "1,090 / 785 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E20",
+      "category": "附注↔主表",
+      "title": "9,860 / 8,549 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E21",
+      "category": "附注↔主表",
+      "title": "193,518 / 171,588 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E22",
+      "category": "附注↔主表",
+      "title": "5,856 / 5,315 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E23",
+      "category": "附注↔主表",
+      "title": "20,594 / 9,231 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E24",
+      "category": "附注↔主表",
+      "title": "20,173 / 30,384 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E25",
+      "category": "附注↔主表",
+      "title": "627 / 715 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E26",
+      "category": "附注↔主表",
+      "title": "444 / 457 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E27",
+      "category": "附注↔主表",
+      "title": "857 / 1,229 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E28",
+      "category": "附注↔主表",
+      "title": "3,120 与资产负债表一致；A股2,086+H股1,034=3,120",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E29",
+      "category": "附注↔主表",
+      "title": "23,880 / 23,970 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E30",
+      "category": "附注↔主表",
+      "title": "期末 (94,260) 与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E31",
+      "category": "附注↔主表",
+      "title": "31,051 与资产负债表一致；提取 6,012 与权益变动表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E32",
+      "category": "附注↔主表",
+      "title": "126,519 与资产负债表一致；分配 8,298 与权益变动表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E33",
+      "category": "附注↔主表",
+      "title": "50,297 / 47,812 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E34",
+      "category": "附注↔主表",
+      "title": "32,515 / 31,917 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E35",
+      "category": "附注↔主表",
+      "title": "52,900 / 16,306 与利润表一致；联营2,255与附注17一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E36",
+      "category": "附注↔主表",
+      "title": "21,422 / 35,437 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E37",
+      "category": "附注↔主表",
+      "title": "32 / 36 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E38",
+      "category": "附注↔主表",
+      "title": "31,748 / 31,575 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E39",
+      "category": "附注↔主表",
+      "title": "77,838+324=78,162 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E40",
+      "category": "附注↔主表",
+      "title": "2,773 / 131 / 650 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E41",
+      "category": "附注↔主表",
+      "title": "3,479 / 3,415 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E42",
+      "category": "附注↔主表",
+      "title": "2024年 1,190 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E43",
+      "category": "附注↔主表",
+      "title": "3,465 / 17 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E44",
+      "category": "附注↔主表",
+      "title": "4,236 / 1,908 与利润表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E45",
+      "category": "附注↔主表",
+      "title": "11.63 / 8.41 与利润表一致；股数3,120",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E46",
+      "category": "附注↔主表",
+      "title": "卖出回购/应付债券/租赁/ABS 期末与资产负债表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E47",
+      "category": "附注↔主表",
+      "title": "调节合计＝经营活动现金流量净额110,916",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E48",
+      "category": "附注↔主表",
+      "title": "31,933+10,965=42,898 与现金流量表一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E49",
+      "category": "附注↔主表",
+      "title": "13,712+90,844+14,418+50,803=169,777 与资产负债表公司列一致",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "E50",
+      "category": "附注↔主表",
+      "title": "分部收入合计157,745；分部资产1,899,484；分部负债1,787,906",
+      "applicability": {
+        "statement": "附注↔主表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F1",
+      "category": "管理层讨论与分析",
+      "title": "营业收入 157,745 与利润表一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F2",
+      "category": "管理层讨论与分析",
+      "title": "归母净利润 36,284 与利润表一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F3",
+      "category": "管理层讨论与分析",
+      "title": "扣非归母净利润 33,973＝归母净利-非经常性损益",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F4",
+      "category": "管理层讨论与分析",
+      "title": "经营活动现金流量净额 110,916 与现金流量表一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F5",
+      "category": "管理层讨论与分析",
+      "title": "总资产/归母权益/权益合计/总负债与报表一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F6",
+      "category": "管理层讨论与分析",
+      "title": "每股收益11.63、扣非EPS10.89、每股净资产35.75、每股经营现金流35.55均与报表复算一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F7",
+      "category": "管理层讨论与分析",
+      "title": "四季度营业收入/归母净利/扣非/经营现金流合计＝年度数",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F8",
+      "category": "管理层讨论与分析",
+      "title": "合计2,311＝各项目加总",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F9",
+      "category": "管理层讨论与分析",
+      "title": "10项增减幅度复算均一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F10",
+      "category": "管理层讨论与分析",
+      "title": "10项增减幅度复算均一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F11",
+      "category": "管理层讨论与分析",
+      "title": "分出再保险合同资产/保险合同负债/保险服务收入等8项与报表一致",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "F12",
+      "category": "管理层讨论与分析",
+      "title": "披露境内外准则下净利润及股东权益无差异",
+      "applicability": {
+        "statement": "管理层讨论与分析",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G1",
+      "category": "附注内部",
+      "title": "银行存款小计＝三种币别加总；货币资金合计＝银行存款+其他货币资金",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G2",
+      "category": "附注内部",
+      "title": "账面余额-减值准备＝净值；账龄合计＝余额",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G3",
+      "category": "附注内部",
+      "title": "到期期限分档合计-信用损失准备＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G4",
+      "category": "附注内部",
+      "title": "16类子项加总＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G5",
+      "category": "附注内部",
+      "title": "子项小计-信用损失准备＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G6",
+      "category": "附注内部",
+      "title": "成本+应计利息+累计公允价值变动＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G7",
+      "category": "附注内部",
+      "title": "成本+累计公允价值变动＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G8",
+      "category": "附注内部",
+      "title": "年初+追加+净损益+OCI+股利+其他权益变动-减值＝年末",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G9",
+      "category": "附注内部",
+      "title": "原值-累计折旧摊销＝账面价值（年末）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G10",
+      "category": "附注内部",
+      "title": "原价-累计折旧＝账面价值（年末）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G11",
+      "category": "附注内部",
+      "title": "成本-累计折旧＝账面价值（年末）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G12",
+      "category": "附注内部",
+      "title": "原价-累计摊销＝账面价值（年末）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G13",
+      "category": "附注内部",
+      "title": "年初+本年增加-本年减少＝年末",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G14",
+      "category": "附注内部",
+      "title": "10项子项加总＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G15",
+      "category": "附注内部",
+      "title": "本金+应计利息＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G16",
+      "category": "附注内部",
+      "title": "4项子项加总＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G17",
+      "category": "附注内部",
+      "title": "合计(12,457)；期末(94,260)",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G18",
+      "category": "附注内部",
+      "title": "未采用PAA小计+采用PAA小计＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G19",
+      "category": "附注内部",
+      "title": "投资回报合计79,508；金融变动合计70,742",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G20",
+      "category": "附注内部",
+      "title": "按性质总计＝按功能总计＝26,102",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G21",
+      "category": "附注内部",
+      "title": "四项加总＝合计；与附注13/14/11计提一致",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G22",
+      "category": "附注内部",
+      "title": "当期+递延＝合计；税调表合计＝4,236",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G23",
+      "category": "附注内部",
+      "title": "年初+服务业绩+金融变动+投资成分+现金流量＝年末（非PAA）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G24",
+      "category": "附注内部",
+      "title": "PAA：2,583+149+0+0+(265)=2,467",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G25",
+      "category": "附注内部",
+      "title": "年初+损益+金融变动+投资成分+现金流量＝年末（非PAA）",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G26",
+      "category": "附注内部",
+      "title": "小计+应计利息-减值准备＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G27",
+      "category": "附注内部",
+      "title": "11项加总＝合计",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "G28",
+      "category": "附注内部",
+      "title": "可随时支付银行存款+其他货币资金＝合计；与附注8减受限一致",
+      "applicability": {
+        "statement": "附注内部",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "H1",
+      "category": "现金流间接法",
+      "title": "173,494 vs 资产负债表保险合同负债增加额 166,548",
+      "applicability": {
+        "statement": "现金流间接法",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "H2",
+      "category": "现金流间接法",
+      "title": "169,096 vs 公司保险合同负债增加额 164,446",
+      "applicability": {
+        "statement": "现金流间接法",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "H3",
+      "category": "现金流量表",
+      "title": "12,079 vs 对股东分配8,298+少数股东71",
+      "applicability": {
+        "statement": "现金流量表",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    },
+    {
+      "reference_id": "H4",
+      "category": "附注53(2)",
+      "title": "列示38,432/42,898，与资产负债表货币资金38,461/42,923差29/25",
+      "applicability": {
+        "statement": "附注53(2)",
+        "scope_policy": "same",
+        "period_policy": "same",
+        "currency_policy": "same",
+        "unit_policy": "same"
+      },
+      "roles": [],
+      "implementation": {
+        "status": "planned",
+        "family": "reference_template",
+        "legacy_rule_ids": []
+      }
+    }
+  ]
+}

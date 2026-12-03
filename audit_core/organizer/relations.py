@@ -172,6 +172,7 @@ def _build_check(rule: dict[str, Any], target: FactSelection,
     evidence_facts = [fact.id for fact in selected_facts]
     metadata = {
         "rule_id": rule["id"],
+        "reference_id": str(rule.get("reference_id") or ""),
         "calculation": " + ".join(f"{operand['sign']}*{operand['concept']}" for operand in rule["operands"]),
         "tolerance": _decimal(Decimal(str(rule.get("tolerance") or 0))),
         "missing_reasons": missing_reasons,
@@ -238,6 +239,7 @@ def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
             if check.conclusion == "无法核对" and not include_unresolved:
                 gaps.append({
                     "rule_id": str(rule["id"]),
+                    "reference_id": str(rule.get("reference_id") or ""),
                     "scope": str(fact.scope or "unknown"),
                     "period": check.period,
                     "reasons": list(check.metadata.get("missing_reasons") or ()) or [check.resolution_status],

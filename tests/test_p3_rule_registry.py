@@ -1,0 +1,146 @@
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.organizer import DataOrganizerProducer
+from audit_core.organizer.rules import (
+    build_rule_ledger,
+    load_reconciliation_items,
+    summarize_rule_ledger,
+)
+from audit_core.contracts.results import ProcessingContext
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fact(concept, value, *, statement="资产负债表", scope="合并", year="2025"):
+    period = (
+        Period("as_of", as_of=f"{year}-12-31")
+        if statement == "资产负债表"
+        else Period("flow", start_date=f"{year}-01-01", end_date=f"{year}-12-31")
+    )
+    return AmountFact(
+        id=f"{concept}-{scope}-{year}",
+        document_sha256="hash",
+        raw_amount=str(value),
+        value=Decimal(str(value)),
+        page=1,
+        location="table:1:row:1",
+        entity="test",
+        scope=scope,
+        concept_id=concept,
+        period=period,
+        measure_role="reported_amount",
+        currency="人民币",
+        unit="百万元",
+        source_type="GENERIC_TABLE",
+        source_path=("table", "row:1"),
+        method="pdf-text",
+        confidence=0.95,
+        evidence={
+            "raw_label": concept,
+            "statement_type": statement,
+            "table_id": "table",
+            "row_index": 1,
+            "column_index": 1,
+        },
+    )
+
+
+class P3RuleRegistryTests(unittest.TestCase):
+    def test_catalog_contains_161_unique_items_and_legacy_owners(self):
+        definitions, metadata = load_reconciliation_items()
+
+        self.assertEqual(161, len(definitions))
+        self.assertEqual(161, len({item.reference_id for item in definitions}))
+        self.assertEqual(17, len(metadata["legacy_rule_owners"]))
+        self.assertGreater(metadata["implemented_count"], 0)
+        text = (ROOT / "config" / "reconciliation_items.json").read_text(encoding="utf-8")
+        for issuer in ("中国人寿", "新华保险", "友邦保险", "中国人保"):
+            self.assertNotIn(issuer, text)
+        self.assertNotIn("expected_calculated", text)
+        self.assertNotIn("pdf_start_page", text)
+
+    def test_legacy_relation_check_carries_reference_id_and_ledger_executes(self):
+        facts = [
+            fact("bs-assets-total", 100),
+            fact("bs-liabilities-total", 60),
+            fact("bs-equity-total", 40),
+        ]
+        envelope = DataOrganizerProducer().produce(ProcessingContext(
+            task_id="task",
+            source={"id": "source", "name": "sample.pdf"},
+            fact_collection=FactCollection(facts),
+        ))
+
+        relation_checks = [
+            check for check in envelope.checks
+            if check.metadata.get("reference_id")
+        ]
+        self.assertTrue(relation_checks)
+        self.assertTrue(all(check.metadata["reference_id"] for check in relation_checks))
+        ledger = envelope.coverage["reconciliation_items"]
+        self.assertEqual(161, len(ledger))
+        a11 = next(item for item in ledger if item["reference_id"] == "A11")
+        self.assertEqual("implemented", a11["implementation_status"])
+        self.assertEqual("executed", a11["execution_status"])
+        self.assertTrue(a11["check_keys"])
+
+    def test_planned_items_and_missing_evidence_are_not_passed(self):
+        definitions, _ = load_reconciliation_items()
+        ledger = build_rule_ledger(definitions, [], [{
+            "reference_id": "A11",
+            "reasons": ["bs-equity-total:NOT_FOUND_AMOUNT"],
+        }])
+        summary = summarize_rule_ledger(ledger)
+
+        a11 = next(item for item in ledger if item["reference_id"] == "A11")
+        planned = next(item for item in ledger if item["implementation_status"] == "planned")
+        self.assertEqual("data_missing", a11["execution_status"])
+        self.assertEqual("missing", a11["evidence_status"])
+        self.assertEqual("data_missing", planned["execution_status"])
+        self.assertIn("implementation_planned", planned["missing_reasons"])
+        self.assertEqual(161, summary["item_count"])
+        self.assertGreater(summary["execution_status_counts"]["data_missing"], 0)
+
+    def test_dynamic_note_internal_checks_are_not_registered_as_reference_rules(self):
+        total = fact("note-total", 100, statement="附注")
+        detail_a = AmountFact.from_dict({
+            **fact("note-a", 40, statement="附注").to_dict(),
+            "measure_role": "note_detail",
+        })
+        detail_b = AmountFact.from_dict({
+            **fact("note-b", 60, statement="附注").to_dict(),
+            "measure_role": "note_detail",
+        })
+        total = AmountFact.from_dict({
+            **total.to_dict(),
+            "measure_role": "note_total",
+            "evidence": {
+                **total.evidence,
+                "component_fact_ids": [detail_a.id, detail_b.id],
+                "note_reference": "1",
+                "table_id": "NOTE",
+            },
+        })
+        envelope = DataOrganizerProducer().produce(ProcessingContext(
+            task_id="task",
+            source={"id": "source", "name": "sample.pdf"},
+            fact_collection=FactCollection([detail_a, detail_b, total]),
+        ))
+
+        note_checks = [check for check in envelope.checks if check.kind == "note_reconciliation"]
+        self.assertTrue(note_checks)
+        self.assertTrue(all(not check.metadata.get("reference_id") for check in note_checks))
+        registered_keys = {
+            key
+            for item in envelope.coverage["reconciliation_items"]
+            for key in item.get("check_keys") or []
+        }
+        self.assertTrue(all(check.key not in registered_keys for check in note_checks))
+
+
+if __name__ == "__main__":
+    unittest.main()
