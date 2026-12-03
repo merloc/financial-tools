@@ -87,7 +87,9 @@ class UnnumberedNoteTests(unittest.TestCase):
         page = self._page()
         heads = discover_note_heads([page], [10], fallback_scope="合并")
         self.assertEqual(1, len(heads))
-        self.assertTrue(heads[0].reference.startswith("AUTO-"))
+        self.assertEqual("", heads[0].reference)
+        self.assertEqual("candidate", heads[0].identity.status)
+        self.assertTrue(heads[0].physical_reference.startswith("AUTO-"))
         self.assertEqual("货币资金", heads[0].title)
         self.assertEqual("unnumbered_title", heads[0].scope_basis)
         tables, _, diagnostics = extract_note_tables(
