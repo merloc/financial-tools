@@ -351,6 +351,7 @@ class AmountCell:
     label_source: str = ""
     amount_source: str = ""
     region_id: str = ""
+    binding: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -378,6 +379,7 @@ class AmountCell:
             label_source=str(data.get("label_source") or ""),
             amount_source=str(data.get("amount_source") or ""),
             region_id=str(data.get("region_id") or ""),
+            binding=dict(data.get("binding") or {}),
         )
 
 

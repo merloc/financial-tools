@@ -272,6 +272,7 @@ class TerminologyStore:
             candidates.append({
                 "id": term["id"], "standard_name": term["standard_name"],
                 "category": term["category"], "value_type": term["value_type"],
+                "statements": list(term["statements"]),
                 "level": term.get("level", 0), "priority": term.get("priority", 0),
                 "match_basis": basis, "match_score": round(score, 4),
                 "matched_text": matched_text,

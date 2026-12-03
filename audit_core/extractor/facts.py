@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 
 from audit_core.contracts.document import AmountCell, PendingAmount, TableGrid
 
 LOW_CONFIDENCE_THRESHOLD = 0.75
+STATEMENT_TYPES = {
+    "资产负债表", "利润表", "现金流量表", "收入表", "全面收入表", "股东权益变动表",
+}
 
 _CHINESE_NUMERALS = {
     "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
@@ -57,7 +61,11 @@ def row_note_reference(table: TableGrid, row_index: int) -> str:
 
 
 def _normalize_label(value):
-    return re.sub(r"\s+", "", str(value or "")).replace("（", "(").replace("）", ")").replace("：", ":")
+    text = re.sub(r"\s+", "", str(value or ""))
+    text = text.replace("（", "(").replace("）", ")").replace("：", ":")
+    text = re.sub(r"(?:附注|附註|注|註)\s*[:：]?\s*[一二三四五六七八九十百\d]+(?:\s*/\s*\d+)?(?:\(\d+\))?", "", text)
+    text = re.sub(r"^(?:[一二三四五六七八九十百\d]+[、.．]|[（(][一二三四五六七八九十百\d]+[）)])", "", text)
+    return text.strip(" |:：-—_")
 
 
 def _profile_hint(profile_hints, label, statement):
@@ -89,12 +97,19 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
         return "", "", "", ["concept_unknown"]
     candidates = []
     if terminology is not None:
-        try:
-            candidates = terminology.match(
-                label, statement if statement != "未知表格" else None, industry
-            )
-        except (AttributeError, TypeError, ValueError):
-            candidates = []
+        labels = [str(label)]
+        cleaned = _normalize_label(label)
+        if cleaned and cleaned != str(label):
+            labels.append(cleaned)
+        for candidate_label in labels:
+            try:
+                candidates = terminology.match(
+                    candidate_label, statement if statement != "未知表格" else None, industry
+                )
+            except (AttributeError, TypeError, ValueError):
+                candidates = []
+            if candidates:
+                break
     if len(candidates) > 1:
         return "", "", f"ambiguous:{len(candidates)}", ["concept_ambiguous"]
     if len(candidates) == 1:
@@ -118,7 +133,114 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
     return "", "", "", ["concept_unknown"]
 
 
-def amount_cells_from_table(table, terminology=None, industry="", profile_hints=None):
+def _statement_inference(table, terminology, industry):
+    """Infer a missing statement type only from repeated exact row semantics."""
+    if terminology is None or table.statement_type != "未知表格":
+        return None
+    votes = Counter()
+    matched_rows = 0
+    row_evidence = []
+    seen_labels = set()
+    for row in table.rows:
+        label = _normalize_label(row.label)
+        if not label or label in seen_labels:
+            continue
+        seen_labels.add(label)
+        try:
+            candidates = terminology.match(label, None, industry or None)
+        except (AttributeError, TypeError, ValueError):
+            candidates = []
+        exact = [item for item in candidates if float(item.get("match_score") or 0) >= 0.98]
+        if not exact:
+            continue
+        statement_sets = [
+            tuple(str(value) for value in item.get("statements") or ())
+            for item in exact
+        ]
+        available = {
+            statement for statements in statement_sets for statement in statements
+            if statement in STATEMENT_TYPES
+        }
+        if len(available) != 1:
+            continue
+        statement = next(iter(available))
+        votes[statement] += 1
+        matched_rows += 1
+        row_evidence.append({
+            "label": row.label,
+            "statement": statement,
+            "concept_id": str(exact[0].get("id") or ""),
+        })
+    if matched_rows < 2 or not votes:
+        return None
+    statement, count = votes.most_common(1)[0]
+    dominant = count / matched_rows
+    next_count = votes.most_common(2)[1][1] if len(votes) > 1 else 0
+    if dominant < 0.7 or count < 2 or count - next_count < 2:
+        return None
+    return {
+        "statement_type": statement,
+        "basis": "repeated_exact_row_semantics",
+        "matched_rows": matched_rows,
+        "dominant_matches": count,
+        "dominance": round(dominant, 3),
+        "rows": row_evidence[:8],
+    }
+
+
+def _apply_statement_inference(table, inference):
+    if not inference:
+        return
+    table.statement_type = str(inference["statement_type"])
+    table.reasons = [reason for reason in table.reasons if reason != "statement_title_unbound"]
+    table.evidence[0]["statement_inference"] = inference
+    for column in table.columns:
+        period = dict(column.period or {})
+        if period.get("year"):
+            period["kind"] = "as_of" if table.statement_type == "资产负债表" else "flow"
+            column.period = period
+            column.role = period["kind"]
+
+
+def _binding_detail(*, label, amount, concept, concept_basis, period, scope,
+                    currency, unit, label_source, amount_source, column,
+                    currency_source="", unit_source=""):
+    def item(status, **extra):
+        return {"status": status, **extra}
+
+    return {
+        "label": item("bound" if label else "missing", source=label_source),
+        "amount": item("bound" if amount is not None else "missing", source=amount_source),
+        "concept": item(
+            "bound" if concept else "pending",
+            basis=concept_basis,
+        ),
+        "period": item(
+            "bound" if period.get("year") else "missing",
+            source="column_header" if column is not None else "column_unbound",
+            value=dict(period),
+        ),
+        "scope": item(
+            "bound" if scope not in ("", "unknown") else "missing",
+            source="column_header" if column is not None else "column_unbound",
+            value=scope,
+        ),
+        "currency": item(
+            "bound" if currency else "missing",
+            source=currency_source,
+            value=currency,
+        ),
+        "unit": item(
+            "bound" if unit else "missing",
+            source=unit_source,
+            value=unit,
+        ),
+    }
+
+
+def amount_cells_from_table(table, terminology=None, industry="", profile_hints=None,
+                            default_currency="", default_unit=""):
+    _apply_statement_inference(table, _statement_inference(table, terminology, industry))
     cells, pending = [], []
     row_by_index = {row.index: row for row in table.rows}
     for row in table.rows:
@@ -141,6 +263,14 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             if column is None:
                 reasons.append("column_alignment_uncertain")
             else:
+                currency_source = "table_header" if column.currency else (
+                    "profile_fallback" if default_currency else "unbound"
+                )
+                unit_source = "table_header" if column.unit else (
+                    "profile_fallback" if default_unit else "unbound"
+                )
+                column.currency = column.currency or default_currency
+                column.unit = column.unit or default_unit
                 if not column.period.get("year"):
                     reasons.append("period_unbound")
                 if column.scope in ("", "unknown"):
@@ -158,6 +288,21 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             reasons = list(dict.fromkeys(reasons))
             value = grid_cell.normalized_value
             status = "bound" if not reasons else "review_required"
+            binding = _binding_detail(
+                label=row.label,
+                amount=value,
+                concept=concept_id,
+                concept_basis=concept_match_basis,
+                period=dict(column.period) if column else {},
+                scope=column.scope if column else "unknown",
+                currency=column.currency if column else "",
+                unit=column.unit if column else "",
+                label_source=grid_cell.label_source,
+                amount_source=grid_cell.amount_source,
+                column=column,
+                currency_source=currency_source,
+                unit_source=unit_source,
+            )
             cell = AmountCell(
                 table_id=table.id, row=row.index, column=grid_cell.column,
                 label=row.label, raw_amount=grid_cell.raw_text, value=value,
@@ -178,6 +323,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 label_source=grid_cell.label_source,
                 amount_source=grid_cell.amount_source,
                 region_id=grid_cell.region_id,
+                binding=binding,
             )
             cells.append(cell)
             if status != "bound":
@@ -198,12 +344,62 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "label_source": grid_cell.label_source,
                         "amount_source": grid_cell.amount_source,
                         "region_id": grid_cell.region_id,
+                        "binding": binding,
                     },
                     region_id=grid_cell.region_id,
                     label_source=grid_cell.label_source,
                     amount_source=grid_cell.amount_source,
                 ))
     return cells, pending
+
+
+def binding_diagnostics(cells, pending, tables=None):
+    table_by_id = {table.id: table for table in (tables or [])}
+    reason_counts = Counter(
+        str(reason) for cell in cells for reason in cell.reasons
+    )
+    field_counts = Counter()
+    candidate_worklist = []
+    for cell in cells:
+        binding = dict(cell.binding or {})
+        for field, detail in binding.items():
+            status = str((detail or {}).get("status") or "missing")
+            field_counts[f"{field}:{status}"] += 1
+        if cell.status == "bound":
+            continue
+        concept = dict(binding.get("concept") or {})
+        if concept.get("status") == "bound" and "concept_unknown" not in cell.reasons \
+                and "concept_ambiguous" not in cell.reasons:
+            continue
+        candidate_worklist.append({
+            "table_id": cell.table_id,
+            "page": cell.page,
+            "row": cell.row,
+            "column": cell.column,
+            "raw_label": cell.label,
+            "table_title": str(
+                getattr(table_by_id.get(cell.table_id), "title", "") or ""
+            ),
+            "concept_id": cell.concept_id,
+            "concept_match_basis": cell.concept_match_basis,
+            "reason": ", ".join(reason for reason in cell.reasons if reason.startswith("concept_")),
+            "binding": binding,
+        })
+    pending_reason_counts = Counter(
+        str(reason) for item in pending for reason in item.reasons
+    )
+    return {
+        "status_counts": dict(sorted(Counter(cell.status for cell in cells).items())),
+        "reason_counts": dict(reason_counts.most_common()),
+        "pending_reason_counts": dict(pending_reason_counts.most_common()),
+        "field_status_counts": dict(sorted(field_counts.items())),
+        "top_reasons": [
+            {"reason": reason, "count": count}
+            for reason, count in reason_counts.most_common(10)
+        ],
+        "candidate_worklist": candidate_worklist[:100],
+        "candidate_worklist_count": len(candidate_worklist),
+    }
 
 
 def facts_from_cells(cells, document_sha256, entity="", tables=None):
@@ -266,11 +462,13 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
     return facts
 
 
-def extract_table_facts(tables, terminology, document_sha256, entity="", industry="", profile_hints=None):
+def extract_table_facts(tables, terminology, document_sha256, entity="", industry="",
+                        profile_hints=None, default_currency="", default_unit=""):
     amount_cells, pending = [], []
     for table in tables:
         table_cells, table_pending = amount_cells_from_table(
-            table, terminology, industry, profile_hints=profile_hints
+            table, terminology, industry, profile_hints=profile_hints,
+            default_currency=default_currency, default_unit=default_unit,
         )
         table.status = "structure_recovered" if any(cell.status == "bound" for cell in table_cells) else (
             "field_pending" if table.rows else table.status
@@ -278,4 +476,4 @@ def extract_table_facts(tables, terminology, document_sha256, entity="", industr
         amount_cells.extend(table_cells)
         pending.extend(table_pending)
     facts = facts_from_cells(amount_cells, document_sha256, entity, tables)
-    return amount_cells, facts, pending
+    return amount_cells, facts, pending, binding_diagnostics(amount_cells, pending, tables)

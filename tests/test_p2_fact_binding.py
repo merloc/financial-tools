@@ -1,0 +1,133 @@
+import unittest
+
+from audit_core.contracts.document import TableGrid, TableGridCell, TableGridColumn, TableGridRow
+from audit_core.extractor.facts import amount_cells_from_table, binding_diagnostics
+
+
+class _Terminology:
+    def __init__(self):
+        self.rows = {
+            "货币资金": ("bs-cash", "货币资金", ["资产负债表"]),
+            "定期存款": ("bs-term-deposits", "定期存款", ["资产负债表"]),
+            "营业收入": ("pl-revenue", "营业收入", ["利润表", "收入表"]),
+        }
+
+    def match(self, label, statement=None, industry=None):
+        normalized = str(label or "").strip()
+        data = self.rows.get(normalized)
+        if data is None:
+            data = next((value for name, value in self.rows.items()
+                         if normalized.startswith(name)), None)
+        if data is None:
+            return []
+        concept_id, name, statements = data
+        if statement and statement not in statements:
+            return []
+        return [{
+            "id": concept_id,
+            "standard_name": name,
+            "statements": list(statements),
+            "match_basis": "exact",
+            "match_score": 1.0,
+            "requires_review": False,
+        }]
+
+
+def _table(labels, *, title="", statement="未知表格", currency="", unit=""):
+    column = TableGridColumn(
+        index=0,
+        period={"year": "2025", "kind": "unknown", "restatement": "unknown"},
+        scope="合并",
+        role="unknown",
+        currency=currency,
+        unit=unit,
+        status="header_bound",
+    )
+    rows = [
+        TableGridRow(
+            index=index,
+            label=label,
+            cells=[TableGridCell(
+                row=index,
+                column=0,
+                raw_text="100",
+                normalized_value=100,
+                amount_kind="explicit",
+                confidence=0.95,
+                method="pdf-text",
+                label_source="pdf-text",
+                amount_source="pdf-text",
+            )],
+        )
+        for index, label in enumerate(labels)
+    ]
+    return TableGrid(
+        id="table-1",
+        page=10,
+        title=title,
+        statement_type=statement,
+        columns=[column],
+        rows=rows,
+        source_method="pdf-text",
+        confidence=0.95,
+        evidence=[{"page": 10}],
+    )
+
+
+class P2FactBindingTests(unittest.TestCase):
+    def test_missing_statement_is_inferred_only_from_repeated_exact_rows(self):
+        table = _table(["货币资金", "定期存款"], currency="人民币", unit="百万元")
+        cells, pending = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertEqual("资产负债表", table.statement_type)
+        self.assertEqual("repeated_exact_row_semantics",
+                         table.evidence[0]["statement_inference"]["basis"])
+        self.assertTrue(all(cell.status == "bound" for cell in cells))
+        self.assertEqual([], pending)
+        self.assertTrue(all(cell.period["kind"] == "as_of" for cell in cells))
+
+    def test_cleaned_label_can_match_without_overwriting_raw_label(self):
+        table = _table(
+            ["货币资金（附注七、1）", "定期存款（附注七、2）"],
+            statement="资产负债表",
+            currency="人民币",
+            unit="百万元",
+        )
+        cells, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertEqual(["bs-cash", "bs-term-deposits"], [cell.concept_id for cell in cells])
+        self.assertEqual(
+            ["货币资金（附注七、1）", "定期存款（附注七、2）"],
+            [cell.label for cell in cells],
+        )
+
+    def test_profile_currency_and_unit_are_explicit_fallbacks(self):
+        table = _table(["货币资金", "定期存款"], title="合并资产负债表",
+                       statement="资产负债表")
+        cells, _ = amount_cells_from_table(
+            table,
+            _Terminology(),
+            industry="保险",
+            default_currency="人民币",
+            default_unit="百万元",
+        )
+
+        self.assertTrue(all(cell.status == "bound" for cell in cells))
+        self.assertEqual({"人民币"}, {cell.currency for cell in cells})
+        self.assertEqual({"百万元"}, {cell.unit for cell in cells})
+        self.assertEqual("profile_fallback", cells[0].binding["currency"]["source"])
+
+    def test_binding_diagnostics_expose_field_and_candidate_reasons(self):
+        table = _table(["未知项目", "另一个项目"], title="未知表格")
+        cells, pending = amount_cells_from_table(table, _Terminology(), industry="保险")
+        diagnostics = binding_diagnostics(cells, pending, [table])
+
+        self.assertEqual(2, diagnostics["candidate_worklist_count"])
+        self.assertGreater(diagnostics["reason_counts"]["concept_unknown"], 0)
+        self.assertGreater(diagnostics["field_status_counts"]["concept:pending"], 0)
+        self.assertTrue(all(item["table_title"] == "未知表格"
+                            for item in diagnostics["candidate_worklist"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

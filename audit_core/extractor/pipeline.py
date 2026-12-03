@@ -74,11 +74,13 @@ class GenericExtractionPipeline:
             or ""
         )
         stage_started = perf_counter()
-        amount_cells, facts, pending = extract_table_facts(
+        amount_cells, facts, pending, binding_report = extract_table_facts(
             tables, self.terminology, document_sha256,
             entity=str(meta.get("company") or source.get("company") or ""),
             industry=str(meta.get("industry") or ""),
             profile_hints=self.profile_hints,
+            default_currency=str(meta.get("profile_currency") or ""),
+            default_unit=str(meta.get("profile_unit") or ""),
         )
         fact_seconds = round(perf_counter() - stage_started, 3)
         stage_started = perf_counter()
@@ -121,6 +123,7 @@ class GenericExtractionPipeline:
             "pending_cells": len(pending),
             "facts": len(facts),
             "bound_rate": round(bound / total_cells, 3) if total_cells else 0.0,
+            "fact_binding": binding_report,
             "statement_coverage": {
                 statement: sum(table.statement_type == statement for table in tables)
                 for statement in sorted({table.statement_type for table in tables})
