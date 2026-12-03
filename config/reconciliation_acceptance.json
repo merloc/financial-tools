@@ -35,7 +35,7 @@
       "path": "新华保险：新华保险2025年年度报告.pdf",
       "min_checks": 10,
       "required_concepts": [
-        "cf-ending-cash"
+        "cf-operating-net-cash"
       ]
     },
     {
