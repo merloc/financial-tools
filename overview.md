@@ -213,6 +213,7 @@ FactCollection
   -> evaluate_notes()
   -> evaluate_note_internal()
   -> evaluate_movements()
+  -> build_rule_ledger()
   -> build_coverage()
   -> UnifiedResultEnvelope
 ```
@@ -226,13 +227,15 @@ FactCollection
 | `audit_core/organizer/fact_book.py` | `FactKey` | 定义事实唯一键。 |
 | `audit_core/organizer/fact_book.py` | `FactSelection` | 保存一次事实选择及候选集合。 |
 | `audit_core/organizer/fact_book.py` | `FactBook` | 建立事实索引、唯一事实选择、冲突和候选决策，供规则执行。 |
-| `audit_core/organizer/pipeline.py` | `DataOrganizer` | 固定编排目录、关系、附注、内部加总、同比、覆盖和 envelope 构建。 |
+| `audit_core/organizer/pipeline.py` | `DataOrganizer` | 固定编排目录、关系、附注、内部加总、同比、范表规则台账、覆盖和 envelope 构建；为 legacy 规则注入范表编号。 |
 | `audit_core/organizer/producer.py` | `DataOrganizerProducer` | 实现 `ResultProducer`，把事实集合交给 `DataOrganizer` 并返回 canonical envelope。 |
 | `audit_core/organizer/relations.py` | 无类规则执行器 | 加载通用关系规则，解析操作数、计算差异、生成证据和候选决策。 |
 | `audit_core/organizer/notes.py` | 无类规则执行器 | 核对主表与附注金额以及附注内部小计关系。 |
 | `audit_core/organizer/movement.py` | 无类规则执行器 | 基于同口径相邻年度事实生成同比合理性检查。 |
 | `audit_core/organizer/coverage.py` | 无类汇总器 | 生成报表、检查、附注和关系缺口覆盖状态。 |
 | `audit_core/organizer/catalog.py` | 无类汇总器 | 从事实和报表章节生成报表目录。 |
+| `audit_core/organizer/rules/registry.py` | `load_reconciliation_items` | 校验 161 项范表注册表、legacy 规则单一执行所有者，并输出目录哈希和版本。 |
+| `audit_core/organizer/rules/ledger.py` | `build_rule_ledger`、`summarize_rule_ledger` | 按范表项生成 executed/data_missing/not_applicable 与证据、缺失原因汇总；planned 不计通过。 |
 | `audit_core/semantics/terminology.py` | `TerminologyStore` | 加载默认术语、覆盖层、别名和摘要哈希，提供标签解析。 |
 | `audit_core/semantics/relations.py` | `Derivation` | 定义可推导金额关系并被关系规则使用。 |
 | `audit_core/presentation_rules.py` | `PresentationRule` | 定义展示方向、单位换算和舍入规则，用于事实对照。 |
@@ -271,6 +274,7 @@ FactCollection
 |---|---|
 | `config/generic_table_grammar.json` | 通用表头、表题和列语法。 |
 | `config/generic_relation_rules.json` | 主表和附注通用关系规则。 |
+| `config/reconciliation_items.json` | 161 项机器可读范表参考目录；不含样本金额、固定页码和发行人分支。 |
 | `config/note_aliases.json` | 附注标签等价和行映射。 |
 | `config/presentation_rules.json` | 展示方向、单位和舍入规则。 |
 | `config/terminology.default.json` | 只读默认术语知识库。 |
@@ -307,7 +311,7 @@ FactCollection
 | canonical 结果 | `application/processing_service.py`、`audit_core/organizer/producer.py`、`audit_core/contracts/results.py` | `ProcessingService` 只保存 `UnifiedResultEnvelope`；查询、复核、导出和验收都从 envelope 读取。 |
 | 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/pipeline.py` | 读取层生成页面和准备结果，通用抽取器生成表格、金额单元格和事实。 |
 | OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
-| 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论。P2 的附注局部概念不绕过组织器证据门槛。 |
+| 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py`、`organizer/rules/*` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论；范表注册表与台账解释规则是否实现、适用、执行或缺证据。P2 的附注局部概念不绕过组织器证据门槛。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
 | 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
