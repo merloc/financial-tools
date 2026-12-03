@@ -38,7 +38,7 @@ class _Terminology:
 
 class _AmbiguousTotalTerminology(_Terminology):
     def match(self, label, statement=None, industry=None):
-        if str(label or "").strip() == "合计":
+        if str(label or "").strip() in {"合计", "股东权益"}:
             return [
                 {
                     "id": "bs-assets-total",
@@ -233,6 +233,28 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertEqual(1, len(facts))
         self.assertEqual("bs-cash", facts[0].concept_id)
         self.assertEqual("note_title", facts[0].evidence["concept_match_basis"])
+        self.assertEqual([], pending)
+
+    def test_detail_note_falls_back_to_raw_label_without_becoming_pending(self):
+        table = _table(
+            ["股东权益"],
+            title="会计政策变更",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        table.evidence[0]["note_reference"] = "2"
+        facts, pending, _ = facts_from_note_tables(
+            [table],
+            [],
+            _AmbiguousTotalTerminology(),
+            entity="test",
+            document_sha256="hash",
+        )
+
+        self.assertEqual(1, len(facts))
+        self.assertTrue(facts[0].concept_id.startswith("note_raw:"))
+        self.assertEqual("raw_label", facts[0].evidence["concept_match_basis"])
         self.assertEqual([], pending)
 
     def test_binding_diagnostics_expose_field_and_candidate_reasons(self):

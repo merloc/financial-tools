@@ -712,7 +712,13 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 ]
             if not concept_id:
                 concept_id = f"note_raw:{normalize_text(cell.label)}"
-                reasons = [reason for reason in reasons if reason != "concept_unknown"]
+                reasons = [
+                    reason for reason in reasons
+                    if reason not in {
+                        "concept_unknown", "concept_ambiguous",
+                        "concept_candidate_review",
+                    }
+                ]
                 basis = "raw_label"
             if not cell.period.get("year"):
                 reasons.append("period_unbound")
