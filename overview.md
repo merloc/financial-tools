@@ -84,7 +84,7 @@ Web 工作台
 | `application/review_service.py` | `ReviewService` | 校验并保存独立复核决定，把决定同步回 envelope，但不覆盖原始事实、证据或结论。 |
 | `application/extraction_service.py` | `ExtractionService` | 从 canonical 提取任务数据构建高级提取目录、记录列表、详情和人工确认视图。 |
 | `application/export_service.py` | `ExportService` | 从任务和 ViewModel 生成审核 Excel/JSON，不参与事实计算；当前 Web JSON 导出路由直接调用 `presentation/json_export.py`，Excel 导出使用此服务。 |
-| `application/evaluation_metrics.py` | `MetricEvaluator` | 从文件结果、envelope 和诊断生成文件级与批次级指标；由 `BatchService` 调用。 |
+| `application/evaluation_metrics.py` | `MetricEvaluator` | 从文件结果、envelope 和诊断生成文件级与批次级指标，并投影事实绑定工作单、OCR 必需目标执行率和接受率；由 `BatchService` 调用。 |
 | `application/evaluation_rules.py` | `AcceptanceRule` | 保存一条验收规则的 ID、作用域、指标、操作符、阈值、严重级别和消息。 |
 | `application/evaluation_rules.py` | `AcceptanceConfig` | 保存验收 profile、规则集合、来源路径和配置哈希。 |
 | `application/evaluation_rules.py` | `AcceptanceEvaluator` | 按 run、file、file group 和 baseline delta 作用域执行规则，并返回批次验收与逐文件验收结果。 |
@@ -171,7 +171,7 @@ document path / prepared pages
 | `audit_core/extraction/ocr_tasks.py` | `OcrTarget` | 描述一个 OCR 目标页、区域、来源、优先级、语言、PSM、缩放和预估成本。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrBatch`、`OcrResult` | 保存多目标批次计划以及逐目标 OCR 文本、词、置信度、耗时和错误。 |
 | `audit_core/extraction/ocr_tasks.py` | `TableAmountCandidateClassifier` | 根据覆盖率、表头、金额行、数字列、视觉证据和说明文本判断页面是否需要 OCR。 |
-| `audit_core/extraction/ocr_tasks.py` | `OcrTargetPlanner` | 合并导航、覆盖率和图片目标，选择表带、金额列或表头带区域，并规划有限扩围。 |
+| `audit_core/extraction/ocr_tasks.py` | `OcrTargetPlanner` | 合并导航、覆盖率和图片目标，选择表带、金额列或表头带区域，标记 P0/P1/P2 优先级并规划有限扩围；原生文字充分页保留明确跳过原因。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrBatchScheduler` | 按成本拆分批次、去重目标并保持目标 ID 与结果一一映射。 |
 | `audit_core/extraction/ocr_planner.py` | `OcrRequest` | 保留旧 OCR 请求契约，作为统一任务图的兼容入口。 |
 | `audit_core/extraction/ocr_executor.py` | 无类执行器 | 把多个 OCR 目标渲染成 TIFF 批次，调用 Tesseract TSV，解析结果并隔离批次失败。 |
@@ -184,7 +184,7 @@ document path / prepared pages
 | `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息，由表格恢复过程和提取诊断使用。 |
 | `audit_core/extractor/notes.py` | `NoteHead` | 保存附注标题、编号、范围、页和候选表格信息，由附注事实生产调用。 |
 | `audit_core/extractor/grammar.py` | `GrammarError` | 表示通用表头语法无效；由 `load_grammar()`、表头识别和测试使用。 |
-| `audit_core/extractor/facts.py` | 无类实现 | 从表格金额单元格生成绑定事实和 pending 项，并处理期间、口径、单位、概念和附注引用。 |
+| `audit_core/extractor/facts.py` | 无类实现 | 从表格金额单元格生成绑定事实和 pending 项；按标签、金额、概念、期间、口径、币种和单位分别记录绑定状态；上下文缺失时只从重复精确行推断报表类型，附注行使用稳定的文档内局部概念和显式原始标签回退。 |
 | `audit_core/extractor/headers.py` | 无类实现 | 识别表题、报表类型、期间、口径、币种和单位，并绑定到列。 |
 | `audit_core/extractor/sections.py` | 无类实现 | 根据表头、期间和页面延续关系构建报表章节。 |
 | `audit_core/extractor/reader.py` | 无类实现 | 把原始页面、准备结果或文档输入统一转换为页面对象。 |
@@ -306,8 +306,8 @@ FactCollection
 | 批次编排与生产链 | `application/batch_service.py`、`application/runtime_factory.py`、`application/processing_service.py` | `BatchService` 通过运行时工厂复用与 Web 相同的处理服务，不复制抽取逻辑。 |
 | canonical 结果 | `application/processing_service.py`、`audit_core/organizer/producer.py`、`audit_core/contracts/results.py` | `ProcessingService` 只保存 `UnifiedResultEnvelope`；查询、复核、导出和验收都从 envelope 读取。 |
 | 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/pipeline.py` | 读取层生成页面和准备结果，通用抽取器生成表格、金额单元格和事实。 |
-| OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py` | 覆盖率判断目标需求，规划器限定区域，执行器批量运行 Tesseract，融合器回填证据。 |
-| 事实到检查 | `audit_core/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py` | 抽取器只产生事实；组织器负责唯一选择、候选决策和检查结论。 |
+| OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
+| 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论。P2 的附注局部概念不绕过组织器证据门槛。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
 | 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
