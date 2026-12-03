@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 from collections import Counter
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
@@ -104,7 +105,9 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
         for candidate_label in labels:
             try:
                 candidates = terminology.match(
-                    candidate_label, statement if statement != "未知表格" else None, industry
+                    candidate_label,
+                    statement if statement not in {"未知表格", "附注"} else None,
+                    industry,
                 )
             except (AttributeError, TypeError, ValueError):
                 candidates = []
@@ -131,6 +134,39 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
     if hint is not None:
         return hint["id"], hint["standard_name"], "profile_hint", []
     return "", "", "", ["concept_unknown"]
+
+
+def _contextual_note_concept(table, row, duplicate_labels, parent_label=""):
+    """Create a stable local role for a unique label or explicit row context."""
+    if table.statement_type != "附注":
+        return None
+    label = row.label
+    normalized = _normalize_label(label)
+    if not normalized:
+        return None
+    if re.fullmatch(r"(?:19|20)\d{2}(?:年|月|日|年度)*", normalized):
+        return None
+    if "年度报告" in normalized or "年报" in normalized:
+        return None
+    if normalized in {"项目", "項目", "单位", "單位", "附注", "附註"}:
+        return None
+    if not re.search(r"[\u3400-\u9fffA-Za-z]", normalized):
+        return None
+    context = (
+        f"{_normalize_label(parent_label)}|{row.role}|{row.level}|{row.index}"
+        if normalized in duplicate_labels else ""
+    )
+    digest = hashlib.sha256(
+        f"{table.id}|{table.title}|{normalized}|{context}".encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "id": f"note-context-{digest}",
+        "name": str(label).strip(),
+        "basis": (
+            "contextual_row_role"
+            if normalized in duplicate_labels else "contextual_note_label"
+        ),
+    }
 
 
 def _statement_inference(table, terminology, industry):
@@ -243,6 +279,11 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
     _apply_statement_inference(table, _statement_inference(table, terminology, industry))
     cells, pending = [], []
     row_by_index = {row.index: row for row in table.rows}
+    label_counts = Counter(_normalize_label(row.label) for row in table.rows)
+    duplicate_labels = {
+        label for label, count in label_counts.items()
+        if count > 1
+    }
     for row in table.rows:
         parent = row_by_index.get(row.parent_row)
         parent_label = parent.label if parent is not None else ""
@@ -256,6 +297,18 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             concept_id, concept_name, concept_match_basis, concept_reasons = _match_concept(
                 terminology, row.label, table.statement_type, industry, profile_hints
             )
+            if not concept_id and not any(
+                reason in {"concept_ambiguous", "concept_candidate_review"}
+                for reason in concept_reasons
+            ):
+                contextual = _contextual_note_concept(
+                    table, row, duplicate_labels, parent_label,
+                )
+                if contextual is not None:
+                    concept_id = contextual["id"]
+                    concept_name = contextual["name"]
+                    concept_match_basis = contextual["basis"]
+                    concept_reasons = []
             reasons = list(grid_cell.reasons)
             if table.statement_type == "未知表格":
                 reasons.append("statement_title_unbound")

@@ -119,6 +119,75 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertEqual({"百万元"}, {cell.unit for cell in cells})
         self.assertEqual("profile_fallback", cells[0].binding["currency"]["source"])
 
+    def test_note_table_uses_general_terminology_without_losing_raw_label(self):
+        table = _table(
+            ["货币资金", "定期存款"],
+            title="1.货币资金",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        cells, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertEqual(["bs-cash", "bs-term-deposits"], [cell.concept_id for cell in cells])
+        self.assertEqual(["货币资金", "定期存款"], [cell.label for cell in cells])
+        self.assertNotIn("concept_unknown", cells[0].reasons)
+
+    def test_unique_note_rows_get_stable_contextual_concepts(self):
+        table = _table(
+            ["种植物保险", "森林保险"],
+            title="保险业务收入",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        first, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+        second, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertEqual(
+            [cell.concept_id for cell in first],
+            [cell.concept_id for cell in second],
+        )
+        self.assertTrue(all(cell.concept_id.startswith("note-context-") for cell in first))
+        self.assertTrue(all(
+            cell.concept_match_basis == "contextual_note_label" for cell in first
+        ))
+        self.assertTrue(all("concept_unknown" not in cell.reasons for cell in first))
+
+    def test_duplicate_note_row_labels_use_explicit_row_context(self):
+        table = _table(
+            ["明细A", "明细A"],
+            title="其他信息",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        cells, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertTrue(all(cell.concept_id.startswith("note-context-") for cell in cells))
+        self.assertNotEqual(cells[0].concept_id, cells[1].concept_id)
+        self.assertTrue(all(
+            cell.concept_match_basis == "contextual_row_role" for cell in cells
+        ))
+
+    def test_duplicate_role_labels_get_row_context_concepts(self):
+        table = _table(
+            ["合计", "合计"],
+            title="分部信息",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        table.rows[0].role = "total"
+        table.rows[1].role = "total"
+        cells, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+
+        self.assertTrue(all(cell.concept_id.startswith("note-context-") for cell in cells))
+        self.assertNotEqual(cells[0].concept_id, cells[1].concept_id)
+        self.assertTrue(all(
+            cell.concept_match_basis == "contextual_row_role" for cell in cells
+        ))
+
     def test_binding_diagnostics_expose_field_and_candidate_reasons(self):
         table = _table(["未知项目", "另一个项目"], title="未知表格")
         cells, pending = amount_cells_from_table(table, _Terminology(), industry="保险")
