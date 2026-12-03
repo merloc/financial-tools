@@ -513,9 +513,17 @@ class MetricEvaluator:
                 "ocr_required_execution_rate",
                 _float(ocr_decisions.get("required_execution_rate"), 1.0),
             ),
+            "ocr_required_acceptance_rate": _metric(
+                "ocr_required_acceptance_rate",
+                _float(ocr_decisions.get("required_acceptance_rate"), 1.0),
+            ),
             "ocr_required_failed_count": _metric(
                 "ocr_required_failed_count",
                 _int(ocr_decisions.get("required_failed_count")),
+            ),
+            "ocr_required_error_count": _metric(
+                "ocr_required_error_count",
+                _int(ocr_decisions.get("required_error_count")),
             ),
             "note_page_count": _metric("note_page_count", _int(note.get("note_pages_considered"))),
             "note_head_count": _metric("note_head_count", note_heads),

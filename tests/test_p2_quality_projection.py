@@ -24,6 +24,8 @@ class P2QualityProjectionTests(unittest.TestCase):
                         "required_target_count": 4,
                         "required_execution_rate": 0.75,
                         "required_failed_count": 1,
+                        "required_acceptance_rate": 0.5,
+                        "required_error_count": 0,
                     },
                 },
             },
@@ -50,6 +52,8 @@ class P2QualityProjectionTests(unittest.TestCase):
         self.assertEqual(4, metrics["ocr_required_target_count"].value)
         self.assertEqual(0.75, metrics["ocr_required_execution_rate"].value)
         self.assertEqual(1, metrics["ocr_required_failed_count"].value)
+        self.assertEqual(0.5, metrics["ocr_required_acceptance_rate"].value)
+        self.assertEqual(0, metrics["ocr_required_error_count"].value)
 
 
 if __name__ == "__main__":

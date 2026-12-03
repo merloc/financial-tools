@@ -336,6 +336,14 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
     required_ids = {str(item.get("target_id") or "") for item in required_requests}
     executed_required = required_ids & executed_ids
     failed_required = required_ids & failed_ids
+    attempted_required = required_ids & (executed_ids | failed_ids)
+    fusion_rejected_ids = {
+        str(item.get("target_id") or "")
+        for item in failed
+        if str(item.get("reason") or "") == "fusion_not_accepted"
+    }
+    required_fusion_rejected = required_ids & fusion_rejected_ids
+    required_errors = failed_required - required_fusion_rejected
     priority_counts = Counter(str((item.get("evidence") or {}).get("priority_band") or "P2")
                               for item in required_requests)
     skip_reason_counts = Counter(
@@ -360,7 +368,13 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
             "required_target_count": len(required_requests),
             "required_executed_count": len(executed_required),
             "required_failed_count": len(failed_required),
+            "required_attempted_count": len(attempted_required),
+            "required_fusion_rejected_count": len(required_fusion_rejected),
+            "required_error_count": len(required_errors),
             "required_execution_rate": round(
+                len(attempted_required) / len(required_requests), 3
+            ) if required_requests else 1.0,
+            "required_acceptance_rate": round(
                 len(executed_required) / len(required_requests), 3
             ) if required_requests else 1.0,
             "priority_counts": dict(sorted(priority_counts.items())),

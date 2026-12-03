@@ -303,7 +303,10 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertEqual(2, plan["decisions"]["required_target_count"])
         self.assertEqual(1, plan["decisions"]["required_executed_count"])
         self.assertEqual(1, plan["decisions"]["required_failed_count"])
-        self.assertEqual(0.5, plan["decisions"]["required_execution_rate"])
+        self.assertEqual(2, plan["decisions"]["required_attempted_count"])
+        self.assertEqual(1.0, plan["decisions"]["required_execution_rate"])
+        self.assertEqual(0.5, plan["decisions"]["required_acceptance_rate"])
+        self.assertEqual(1, plan["decisions"]["required_error_count"])
         self.assertEqual({"P0": 1, "P1": 1}, plan["decisions"]["priority_counts"])
         self.assertEqual(
             1,
