@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import json
 import sys
 from pathlib import Path
@@ -37,14 +38,15 @@ def _task_files(root: Path) -> Iterable[Path]:
         yield path
 
 
-def load_sources(task_roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
-    sources: dict[str, dict[str, Any]] = {}
+def index_sources(task_roots: Iterable[Path]) -> dict[str, tuple[Path, int]]:
+    sources: dict[str, tuple[Path, int]] = {}
     for root in task_roots:
         for path in _task_files(root):
             task = json.loads(path.read_text(encoding="utf-8"))
-            for source in task.get("files") or []:
+            for index, source in enumerate(task.get("files") or []):
                 if source.get("result_envelope"):
-                    sources[str(source.get("name") or source.get("id"))] = source
+                    sources[str(source.get("name") or source.get("id"))] = (path, index)
+            del task
     return sources
 
 
@@ -75,7 +77,20 @@ def _negative_rows(envelope: Any) -> list[list[Any]]:
     return rows
 
 
-def write_reports(sources: dict[str, dict[str, Any]], output_dir: Path) -> dict[str, Any]:
+def _iter_sources(index: dict[str, tuple[Path, int]]) -> Iterable[tuple[str, dict[str, Any]]]:
+    by_path: dict[Path, list[tuple[str, int]]] = {}
+    for name, (path, source_index) in index.items():
+        by_path.setdefault(path, []).append((name, source_index))
+    for path, entries in sorted(by_path.items()):
+        task = json.loads(path.read_text(encoding="utf-8"))
+        for name, source_index in entries:
+            source = task.get("files", [])[source_index]
+            yield name, source
+        del task
+        gc.collect()
+
+
+def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
     producer = DataOrganizerProducer()
     evaluator = MetricEvaluator()
@@ -84,7 +99,7 @@ def write_reports(sources: dict[str, dict[str, Any]], output_dir: Path) -> dict[
     negative_rows = []
     comparisons = []
     total_checks = 0
-    for name, source in sorted(sources.items()):
+    for name, source in _iter_sources(index):
         envelope_payload = dict(source.get("result_envelope") or {})
         collection = FactCollection(
             facts=list(envelope_payload.get("facts") or []),
@@ -133,6 +148,8 @@ def write_reports(sources: dict[str, dict[str, Any]], output_dir: Path) -> dict[
                  .get("execution_status_counts") or {}).get("executed") or 0
             ),
         })
+        del envelope, collection, envelope_payload, source
+        gc.collect()
 
     with (output_dir / "extraction_quality.csv").open(
         "w", encoding="utf-8-sig", newline="",
@@ -159,7 +176,7 @@ def write_reports(sources: dict[str, dict[str, Any]], output_dir: Path) -> dict[
 
     summary = {
         "schema_version": 1,
-        "files": len(sources),
+        "files": len(index),
         "total_checks": total_checks,
         "rule_rows": len(rule_rows),
         "negative_cases": len(negative_rows),
@@ -172,7 +189,7 @@ def write_reports(sources: dict[str, dict[str, Any]], output_dir: Path) -> dict[
     lines = [
         "# Organizer 全量回归",
         "",
-        f"- 文件数：{len(sources)}",
+        f"- 文件数：{len(index)}",
         f"- 正式检查数：{total_checks}",
         f"- 规则台账行：{len(rule_rows)}",
         f"- 负向/复核用例：{len(negative_rows)}",
@@ -199,14 +216,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--expected-files", type=int, default=0)
     args = parser.parse_args(argv)
-    sources = load_sources(Path(value) for value in args.task_root)
-    if args.expected_files and len(sources) != args.expected_files:
+    index = index_sources(Path(value) for value in args.task_root)
+    if args.expected_files and len(index) != args.expected_files:
         print(
-            f"expected {args.expected_files} unique files, got {len(sources)}",
+            f"expected {args.expected_files} unique files, got {len(index)}",
             file=sys.stderr,
         )
         return 2
-    summary = write_reports(sources, Path(args.output_dir))
+    summary = write_reports(index, Path(args.output_dir))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

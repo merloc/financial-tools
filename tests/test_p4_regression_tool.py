@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.organizer_regression import load_sources, write_reports
+from tools.organizer_regression import index_sources, write_reports
 
 
 def _task(directory: Path, *, name: str, checks: int) -> Path:
@@ -41,10 +41,10 @@ class P4RegressionToolTests(unittest.TestCase):
             _task(first, name="same.pdf", checks=1)
             _task(second, name="same.pdf", checks=2)
 
-            sources = load_sources([first, second])
-            summary = write_reports(sources, output)
+            index = index_sources([first, second])
+            summary = write_reports(index, output)
 
-            self.assertEqual(1, len(sources))
+            self.assertEqual(1, len(index))
             self.assertEqual(1, summary["files"])
             self.assertTrue((output / "extraction_quality.csv").is_file())
             self.assertTrue((output / "reconciliation_quality.csv").is_file())
