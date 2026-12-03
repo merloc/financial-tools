@@ -151,6 +151,75 @@ class P1NoteRangeTests(unittest.TestCase):
             note_range["fallback_reason"],
         )
 
+    def test_note_ranges_are_aggregated_and_generic_sections_are_not_trusted(self):
+        producer = Mock(return_value=([], {
+            "range": {"range_source": "explicit", "fallback": False},
+            "pending_items": [],
+        }))
+        stage = FactAssemblyStage(producer)
+        extracted = SimpleNamespace(
+            pages=[],
+            generic=SimpleNamespace(facts=[], pending_items=[], diagnostics={}),
+            meta={},
+        )
+        source = {
+            "diagnostics": {},
+            "navigation": {"targets": [
+                {
+                    "name": "附注",
+                    "pages": [139, 140],
+                    "status": "verified",
+                    "mapping_method": "near_toc_mapping",
+                },
+                {
+                    "name": "附注",
+                    "pages": [141],
+                    "status": "fallback",
+                    "mapping_method": "global_fallback",
+                },
+                {
+                    "name": "附注",
+                    "pages": [99],
+                    "status": "field_pending",
+                    "mapping_method": "generic_table_section",
+                },
+            ]},
+        }
+        stage.run(
+            source=source,
+            extracted=extracted,
+            extraction_mode=False,
+            terminology=object(),
+            note_rules=object(),
+            presentation_rules=object(),
+            timings={},
+            progress=lambda *args, **kwargs: None,
+        )
+        self.assertEqual([139, 140, 141], producer.call_args.kwargs["note_page_numbers"])
+
+        producer.reset_mock()
+        source["navigation"]["targets"] = [{
+            "name": "附注",
+            "pages": [112],
+            "status": "field_pending",
+            "mapping_method": "generic_table_section",
+        }]
+        collection = stage.run(
+            source=source,
+            extracted=extracted,
+            extraction_mode=False,
+            terminology=object(),
+            note_rules=object(),
+            presentation_rules=object(),
+            timings={},
+            progress=lambda *args, **kwargs: None,
+        )
+        self.assertIsNone(producer.call_args.kwargs["note_page_numbers"])
+        self.assertEqual(
+            "navigation_note_range_unverified",
+            collection.diagnostics["note_fact_producer"]["range"]["fallback_reason"],
+        )
+
     def test_scope_heading_no_longer_truncates_explicit_note_range(self):
         note_page = _page(10, "1.货币资金")
         later_scope_page = _page(20, "十一、合并财务报表项目附注", y=70)

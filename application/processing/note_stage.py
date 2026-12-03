@@ -10,28 +10,39 @@ from .extraction_stage import ExtractionOutput
 
 
 def _navigation_note_range(navigation: dict[str, Any] | None) -> dict[str, Any]:
-    for target in (navigation or {}).get("targets") or []:
-        if str(target.get("name") or "") != "附注":
-            continue
-        pages = sorted({
-            int(number) for number in target.get("pages") or []
-            if number is not None
-        })
-        if not pages:
-            return {
-                "pages": [],
-                "status": str(target.get("status") or "not_found"),
-                "mapping_method": str(target.get("mapping_method") or ""),
-            }
+    note_targets = [
+        target for target in (navigation or {}).get("targets") or []
+        if str(target.get("name") or "") == "附注"
+    ]
+    trusted_targets = [
+        target for target in note_targets
+        if str(target.get("mapping_method") or "") != "generic_table_section"
+        and str(target.get("status") or "fallback") in {"verified", "fallback"}
+    ]
+    pages = sorted({
+        int(number)
+        for target in trusted_targets
+        for number in target.get("pages") or []
+        if number is not None
+    })
+    if pages:
+        statuses = {str(target.get("status") or "fallback") for target in trusted_targets}
+        methods = {str(target.get("mapping_method") or "") for target in trusted_targets}
         return {
             "pages": pages,
-            "status": str(target.get("status") or "fallback"),
-            "mapping_method": str(target.get("mapping_method") or ""),
+            "status": "verified" if statuses == {"verified"} else "fallback",
+            "mapping_method": methods.pop() if len(methods) == 1 else "mixed",
+            "fallback_reason": "",
         }
+    reason = (
+        "navigation_note_range_unverified"
+        if note_targets else "navigation_note_range_unavailable"
+    )
     return {
         "pages": [],
-        "status": "not_found",
+        "status": "unverified" if note_targets else "not_found",
         "mapping_method": "",
+        "fallback_reason": reason,
     }
 
 
@@ -55,7 +66,7 @@ def _attach_range_diagnostic(
         producer_range.update({
             "range_source": str(producer_range.get("range_source") or "text_fallback"),
             "fallback": True,
-            "fallback_reason": "navigation_note_range_unavailable",
+            "fallback_reason": navigation_range["fallback_reason"],
         })
     diagnostics["range"] = producer_range
     return producer_range
