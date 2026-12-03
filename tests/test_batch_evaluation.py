@@ -1,3 +1,4 @@
+import csv
 import json
 import tempfile
 import unittest
@@ -85,7 +86,26 @@ def make_envelope(*, conclusion="一致", value="100", source_id="source"):
             resolution_status="CONFIRMED",
         )],
         catalog=[{"name": "资产负债表", "facts_count": 1, "auto": 1}],
-        coverage={"status": "COVERED", "fact_count": 1, "main_statement_fact_count": 1},
+        coverage={
+            "status": "COVERED", "fact_count": 1, "main_statement_fact_count": 1,
+            "reconciliation_summary": {
+                "item_count": 1,
+                "implementation_status_counts": {"implemented": 1},
+                "execution_status_counts": {"executed": 1},
+                "evidence_status_counts": {"complete": 1},
+            },
+            "reconciliation_items": [{
+                "reference_id": "A11",
+                "category": "资产负债表",
+                "implementation_status": "implemented",
+                "applicability_status": "applicable",
+                "execution_status": "executed",
+                "evidence_status": "complete",
+                "missing_reasons": [],
+                "check_keys": [f"{source_id}:BS-1"],
+                "legacy_rule_ids": ["GEN-BS01"],
+            }],
+        },
     )
 
 
@@ -442,18 +462,27 @@ class BatchExportTests(unittest.TestCase):
             for artifact in (json_artifact, csv_artifact, xlsx_artifact, markdown_artifact):
                 self.assertTrue(Path(artifact.path).is_file())
                 self.assertEqual(64, len(artifact.sha256))
-            for name in ("file_results.csv", "metrics.csv", "checks.csv", "facts.csv", "pending.csv"):
+            for name in (
+                "file_results.csv", "metrics.csv", "checks.csv", "facts.csv",
+                "pending.csv", "extraction_quality.csv", "reconciliation_quality.csv",
+                "negative_cases.csv",
+            ):
                 self.assertTrue((output / name).is_file(), name)
+            quality_rows = list(csv.DictReader(
+                (output / "reconciliation_quality.csv").open(encoding="utf-8-sig")
+            ))
+            self.assertEqual("A11", quality_rows[0]["reference_id"])
             payload = json.loads(Path(json_artifact.path).read_text(encoding="utf-8"))
             self.assertEqual("run", payload["report"]["run_id"])
             self.assertEqual("未提供", payload["report"]["acceptance"]["accuracy_reason"][:3])
             workbook = load_workbook(xlsx_artifact.path, read_only=True)
-            self.assertEqual(
-                ["批次汇总", "指标明细", "检查项", "失败与警告", "基线对比", "指标定义", "运行配置"],
-                workbook.sheetnames,
-            )
+            self.assertEqual([
+                "批次汇总", "指标明细", "检查项", "规则台账", "规则缺口",
+                "负向用例", "失败与警告", "基线对比", "指标定义", "运行配置",
+            ], workbook.sheetnames)
             checks = list(workbook["检查项"].values)
             self.assertEqual("BS-1", checks[1][1])
+            self.assertEqual("A11", list(workbook["规则台账"].values)[1][1])
             self.assertIn("批量抽取验收报告", Path(markdown_artifact.path).read_text(encoding="utf-8"))
 
 

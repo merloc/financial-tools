@@ -13,6 +13,7 @@ from audit_core.organizer.rules import (
 )
 from audit_core.contracts.results import ProcessingContext
 from application.evaluation_metrics import MetricEvaluator
+from presentation.view_models import CoverageView
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +99,9 @@ class P3RuleRegistryTests(unittest.TestCase):
         self.assertEqual(161, metrics["reconciliation_item_count"].value)
         self.assertGreater(metrics["rule_implemented_count"].value, 0)
         self.assertGreater(metrics["rule_executed_count"].value, 0)
+        coverage_view = CoverageView.from_envelope(envelope)
+        self.assertEqual(161, coverage_view.reconciliationSummary["item_count"])
+        self.assertEqual(161, len(coverage_view.ruleLedger))
 
     def test_planned_items_and_missing_evidence_are_not_passed(self):
         definitions, _ = load_reconciliation_items()

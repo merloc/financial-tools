@@ -119,6 +119,58 @@ def _fact_view(item: dict[str, Any], sha256: str, relative_path: str) -> BatchFa
     )
 
 
+def _rule_rows(result: ReconciliationRunResult) -> Iterable[list[Any]]:
+    for item in result.files:
+        if not item.envelope:
+            continue
+        for row in item.envelope.coverage.get("reconciliation_items") or []:
+            yield [
+                item.relative_path,
+                row.get("reference_id"),
+                row.get("category"),
+                row.get("implementation_status"),
+                row.get("applicability_status"),
+                row.get("execution_status"),
+                row.get("evidence_status"),
+                ";".join(str(value) for value in row.get("missing_reasons") or []),
+                ";".join(str(value) for value in row.get("check_keys") or []),
+                ";".join(str(value) for value in row.get("legacy_rule_ids") or []),
+            ]
+
+
+def _negative_case_rows(result: ReconciliationRunResult) -> Iterable[list[Any]]:
+    for item in result.files:
+        if not item.envelope:
+            continue
+        for row in item.envelope.coverage.get("reconciliation_items") or []:
+            reasons = [str(value) for value in row.get("missing_reasons") or []]
+            if not any(
+                marker in reason.upper()
+                for reason in reasons
+                for marker in ("MULTIPLE", "AMBIGUOUS", "PRESENTATION")
+            ):
+                continue
+            yield [
+                item.relative_path,
+                row.get("reference_id"),
+                row.get("category"),
+                row.get("execution_status"),
+                ";".join(reasons),
+                ";".join(str(value) for value in row.get("check_keys") or []),
+            ]
+        for check in item.envelope.checks:
+            if not check.candidates:
+                continue
+            yield [
+                item.relative_path,
+                check.metadata.get("reference_id") or check.display_id,
+                check.category,
+                check.resolution_status,
+                "CANDIDATE_REVIEW",
+                check.key,
+            ]
+
+
 def build_report_view(
     result: ReconciliationRunResult,
     *,
@@ -349,6 +401,51 @@ def _write_csv_files(
                                      metric.definition_version])
         generated.append("metrics.csv")
 
+        with (temporary_dir / "extraction_quality.csv").open(
+            "w", encoding="utf-8-sig", newline="",
+        ) as stream:
+            writer = csv.writer(stream)
+            metrics = (
+                "page_count", "ocr_pages", "ocr_attempted_pages", "ocr_accepted_pages",
+                "table_count", "amount_cell_count", "bound_cell_count", "bound_rate",
+                "fact_count", "concept_unknown_cell_count", "concept_unknown_rate",
+                "period_unbound_rate", "scope_unbound_rate", "currency_unbound_rate",
+                "unit_unbound_rate", "binding_candidate_worklist_count",
+                "ocr_required_target_count", "ocr_required_execution_rate",
+                "ocr_required_acceptance_rate", "ocr_required_error_count",
+            )
+            writer.writerow(["sha256", "relative_path", *metrics])
+            for file in view.files:
+                writer.writerow([
+                    file.sha256, file.relative_path,
+                    *[file.metrics.get(name).value if file.metrics.get(name) else None
+                      for name in metrics],
+                ])
+        generated.append("extraction_quality.csv")
+
+        with (temporary_dir / "reconciliation_quality.csv").open(
+            "w", encoding="utf-8-sig", newline="",
+        ) as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "relative_path", "reference_id", "category", "implementation_status",
+                "applicability_status", "execution_status", "evidence_status",
+                "missing_reasons", "check_keys", "legacy_rule_ids",
+            ])
+            writer.writerows(_rule_rows(result))
+        generated.append("reconciliation_quality.csv")
+
+        with (temporary_dir / "negative_cases.csv").open(
+            "w", encoding="utf-8-sig", newline="",
+        ) as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "relative_path", "reference_id", "category", "status",
+                "reasons", "check_key",
+            ])
+            writer.writerows(_negative_case_rows(result))
+        generated.append("negative_cases.csv")
+
         if request.include_checks:
             with (temporary_dir / "checks.csv").open(
                 "w", encoding="utf-8-sig", newline="",
@@ -533,6 +630,27 @@ def _write_xlsx(
         ["文件", "检查编号", "类型", "部分", "类别", "口径", "期间", "标题", "公式",
          "计算值", "披露值", "差异", "结论", "严重程度", "置信度", "页码", "复核状态"],
         _check_rows(result),
+    )
+    rule_rows = list(_rule_rows(result))
+    _append_write_only_sheet(
+        workbook,
+        "规则台账",
+        ["文件", "范表编号", "类别", "实现状态", "适用性", "执行状态", "证据状态",
+         "缺失原因", "检查键", "Legacy规则"],
+        rule_rows,
+    )
+    _append_write_only_sheet(
+        workbook,
+        "规则缺口",
+        ["文件", "范表编号", "类别", "执行状态", "证据状态", "缺失原因"],
+        [row[0:1] + row[1:3] + row[5:8] for row in rule_rows
+         if row[5] in {"data_missing", "not_applicable"}],
+    )
+    _append_write_only_sheet(
+        workbook,
+        "负向用例",
+        ["文件", "范表编号", "类别", "状态", "原因", "检查键"],
+        _negative_case_rows(result),
     )
     _append_write_only_sheet(
         workbook,

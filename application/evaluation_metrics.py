@@ -237,11 +237,17 @@ def stable_result_fingerprint(envelope: UnifiedResultEnvelope | None) -> str:
                 "currency", "unit", "candidates", "resolution_status", "metadata",
             )
         })
+    coverage_payload = _normalize_for_fingerprint(envelope.coverage)
+    for item in coverage_payload.get("reconciliation_items") or []:
+        if isinstance(item, dict):
+            # Check keys are already fingerprinted in the canonical checks list;
+            # their source prefix would otherwise leak run identity here.
+            item.pop("check_keys", None)
     payload = {
         "facts": sorted(facts, key=_json_text),
         "checks": sorted(checks, key=_json_text),
         "catalog": _normalize_for_fingerprint(envelope.catalog),
-        "coverage": _normalize_for_fingerprint(envelope.coverage),
+        "coverage": coverage_payload,
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

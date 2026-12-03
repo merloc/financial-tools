@@ -222,6 +222,8 @@ class CoverageView:
     uncovered: list[str]
     reason: str
     references: list[dict[str, Any]]
+    reconciliationSummary: dict[str, Any] = field(default_factory=dict)
+    ruleLedger: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_envelope(cls, envelope: Any) -> "CoverageView":
@@ -236,6 +238,8 @@ class CoverageView:
             uncovered=list(coverage.get("uncovered") or []),
             reason=str(coverage.get("reason") or envelope.source.get("error") or ""),
             references=list(coverage.get("references") or []),
+            reconciliationSummary=dict(coverage.get("reconciliation_summary") or {}),
+            ruleLedger=list(coverage.get("reconciliation_items") or []),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -249,6 +253,8 @@ class CoverageView:
             "uncovered": list(self.uncovered),
             "reason": self.reason,
             "references": list(self.references),
+            "reconciliationSummary": dict(self.reconciliationSummary),
+            "ruleLedger": list(self.ruleLedger),
         }
 
 
