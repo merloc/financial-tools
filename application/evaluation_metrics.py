@@ -266,6 +266,10 @@ class MetricEvaluator:
         page_details = _page_details(source)
         generic = _generic_diagnostics(source)
         counts = _generic_counts(source)
+        generic_full = _dict(source.get("generic_extraction"))
+        generic_inner = _dict(generic_full.get("diagnostics"))
+        binding = _dict(generic.get("fact_binding") or generic_inner.get("fact_binding"))
+        ocr_decisions = _dict(_dict(generic.get("ocr_plan")).get("decisions"))
         cells = _cells(source)
         organizer = _organizer(source, envelope)
         note = _note_diagnostics(source, envelope)
@@ -491,6 +495,27 @@ class MetricEvaluator:
             "unit_unbound_rate": _rate("unit_unbound_rate", unit_unbound, amount_cells),
             "cell_source_complete_rate": _rate(
                 "cell_source_complete_rate", source_complete, amount_cells,
+            ),
+            "binding_candidate_worklist_count": _metric(
+                "binding_candidate_worklist_count",
+                _int(binding.get("candidate_worklist_count")),
+            ),
+            "binding_top_reason": _metric(
+                "binding_top_reason",
+                (_list(binding.get("top_reasons"))[0] or {}).get("reason")
+                if binding.get("top_reasons") else "",
+            ),
+            "ocr_required_target_count": _metric(
+                "ocr_required_target_count",
+                _int(ocr_decisions.get("required_target_count")),
+            ),
+            "ocr_required_execution_rate": _metric(
+                "ocr_required_execution_rate",
+                _float(ocr_decisions.get("required_execution_rate"), 1.0),
+            ),
+            "ocr_required_failed_count": _metric(
+                "ocr_required_failed_count",
+                _int(ocr_decisions.get("required_failed_count")),
             ),
             "note_page_count": _metric("note_page_count", _int(note.get("note_pages_considered"))),
             "note_head_count": _metric("note_head_count", note_heads),

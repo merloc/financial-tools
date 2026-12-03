@@ -153,6 +153,19 @@ def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
             "amount_cells": len(amount_cells),
             "facts": len(result.facts),
             "pending_items": len(result.pending_items),
+            "binding_candidate_worklist": (
+                (result.diagnostics.get("fact_binding") or {}).get(
+                    "candidate_worklist_count"
+                )
+                if (result.diagnostics.get("fact_binding") or {}).get(
+                    "candidate_worklist_count"
+                ) is not None
+                else len(
+                    (result.diagnostics.get("fact_binding") or {}).get(
+                        "candidate_worklist"
+                    ) or []
+                )
+            ),
         },
     }
     source["diagnostics"]["generic_extraction"] = {
@@ -160,7 +173,7 @@ def attach_generic_extraction(source: dict[str, Any], result: Any) -> None:
         for key in (
             "pipeline_version", "grammar", "tables", "sections", "amount_cells",
             "bound_cells", "pending_cells", "facts", "bound_rate", "coverage",
-            "ocr_plan", "boundary",
+            "ocr_plan", "fact_binding", "boundary",
         )
     }
 
