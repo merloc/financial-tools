@@ -598,25 +598,41 @@ def _first_scope_page(pages):
     return None
 
 
+def _fallback_note_page_numbers(pages):
+    return [
+        page.page_number for page in pages
+        if any(marker in str(page.raw or page.text or "") for marker in (
+            "财务报表附注", "財務報表附註", "财务报表项目附注",
+        ))
+    ]
+
+
 def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
                        main_facts=(), meta=None, source=None, terminology=None,
-                       note_rules=None, presentation_rules=None) -> tuple[list[AmountFact], dict[str, Any]]:
+                       note_rules=None, presentation_rules=None,
+                       range_source: str | None = None) -> tuple[list[AmountFact], dict[str, Any]]:
     """Production entry point used by the processing service."""
     meta = meta or {}
     source = source or {}
     pages = coerce_pages(pages)
+    explicit_range = note_page_numbers is not None
     if note_page_numbers is None:
-        note_page_numbers = []
-        for page in pages:
-            text = str(page.raw if hasattr(page, "raw") else page.get("raw") or "")
-            if any(marker in text for marker in ("财务报表附注", "財務報表附註", "财务报表项目附注")):
-                note_page_numbers.append(
-                    page.page_number if hasattr(page, "page_number") else page.get("page")
-                )
-    note_page_numbers = [number for number in note_page_numbers if number is not None]
+        note_page_numbers = _fallback_note_page_numbers(pages)
+        range_source = range_source or "text_fallback"
+    else:
+        range_source = range_source or "explicit"
+    declared_page_numbers = sorted({
+        int(number) for number in note_page_numbers if number is not None
+    })
+    available_page_numbers = {page.page_number for page in pages}
+    note_page_numbers = [
+        number for number in declared_page_numbers if number in available_page_numbers
+    ]
+    excluded_pages = [
+        {"page": number, "reason": "page_missing"}
+        for number in declared_page_numbers if number not in available_page_numbers
+    ]
     first_scope_page = _first_scope_page(pages)
-    if first_scope_page is not None:
-        note_page_numbers = [number for number in note_page_numbers if number >= first_scope_page]
     scope_candidates = _main_scopes(main_facts)
     fallback_scope = next(iter(scope_candidates)) if len(scope_candidates) == 1 else "unknown"
     tables, heads, table_diagnostics = extract_note_tables(
@@ -639,6 +655,18 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
         **fact_diagnostics,
         "first_scope_page": first_scope_page,
         "note_pages_considered": len(note_page_numbers),
+        "range": {
+            "range_source": range_source,
+            "declared_pages": len(declared_page_numbers),
+            "declared_page_numbers": declared_page_numbers,
+            "used_pages": len(note_page_numbers),
+            "used_page_numbers": note_page_numbers,
+            "excluded_pages": excluded_pages,
+            "fallback": not explicit_range,
+            "fallback_reason": (
+                "explicit_note_range_not_supplied" if not explicit_range else ""
+            ),
+        },
         "pending_items": pending,
     }
     return facts, diagnostics
