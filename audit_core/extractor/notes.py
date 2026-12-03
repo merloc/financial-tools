@@ -703,7 +703,13 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 basis = "note_title"
             reasons = list(cell.reasons)
             if role in {"note_total", "note_subtotal"} and title_concept[0]:
-                reasons = [reason for reason in reasons if reason != "concept_unknown"]
+                reasons = [
+                    reason for reason in reasons
+                    if reason not in {
+                        "concept_unknown", "concept_ambiguous",
+                        "concept_candidate_review",
+                    }
+                ]
             if not concept_id:
                 concept_id = f"note_raw:{normalize_text(cell.label)}"
                 reasons = [reason for reason in reasons if reason != "concept_unknown"]

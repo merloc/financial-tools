@@ -4,6 +4,7 @@ from audit_core.contracts.document import TableGrid, TableGridCell, TableGridCol
 from audit_core.extraction.ocr_tasks import PageGeometryBuilder
 from audit_core.extraction.preparation import _combined_ocr_plan
 from audit_core.extractor.facts import amount_cells_from_table, binding_diagnostics
+from audit_core.extractor.notes import facts_from_note_tables
 
 
 class _Terminology:
@@ -33,6 +34,30 @@ class _Terminology:
             "match_score": 1.0,
             "requires_review": False,
         }]
+
+
+class _AmbiguousTotalTerminology(_Terminology):
+    def match(self, label, statement=None, industry=None):
+        if str(label or "").strip() == "合计":
+            return [
+                {
+                    "id": "bs-assets-total",
+                    "standard_name": "资产总计",
+                    "statements": ["资产负债表"],
+                    "match_basis": "exact",
+                    "match_score": 1.0,
+                    "requires_review": False,
+                },
+                {
+                    "id": "bs-liabilities-total",
+                    "standard_name": "负债合计",
+                    "statements": ["资产负债表"],
+                    "match_basis": "exact",
+                    "match_score": 1.0,
+                    "requires_review": False,
+                },
+            ]
+        return super().match(label, statement, industry)
 
 
 def _table(labels, *, title="", statement="未知表格", currency="", unit=""):
@@ -187,6 +212,28 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertTrue(all(
             cell.concept_match_basis == "contextual_row_role" for cell in cells
         ))
+
+    def test_unique_note_title_concept_resolves_total_row_ambiguity(self):
+        table = _table(
+            ["合计"],
+            title="货币资金",
+            statement="附注",
+            currency="人民币",
+            unit="百万元",
+        )
+        table.evidence[0]["note_reference"] = "1"
+        facts, pending, _ = facts_from_note_tables(
+            [table],
+            [],
+            _AmbiguousTotalTerminology(),
+            entity="test",
+            document_sha256="hash",
+        )
+
+        self.assertEqual(1, len(facts))
+        self.assertEqual("bs-cash", facts[0].concept_id)
+        self.assertEqual("note_title", facts[0].evidence["concept_match_basis"])
+        self.assertEqual([], pending)
 
     def test_binding_diagnostics_expose_field_and_candidate_reasons(self):
         table = _table(["未知项目", "另一个项目"], title="未知表格")
