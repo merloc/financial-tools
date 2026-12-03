@@ -19,6 +19,7 @@ from typing import Any, Iterable
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 from audit_core.extraction.amounts import amount_tokens, detect_currency_unit
 from audit_core.extraction.coverage import load_extraction_policy
+from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
 from audit_core.extraction.regions import region_for_bbox, regions_for_page
 
 from .facts import _match_concept, _period_object, row_note_reference
@@ -408,12 +409,15 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
     identity = f"{head.scope}:{head.physical_reference}:{head.page}:{head.start}:{head.title}"
     table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
     region = region_for_bbox(regions_for_page(page), table.bbox)
-    if region is not None:
-        table.evidence[0]["region_id"] = region.id
-        table.evidence[0]["region_method"] = region.method
-        for row in table.rows:
-            for cell in row.cells:
-                cell.region_id = region.id
+    region_id = region.id if region is not None else (
+        "NRG-" + hashlib.sha256(f"{table.id}:{table.bbox}".encode("utf-8")).hexdigest()[:12]
+    )
+    region_method = region.method if region is not None else "table_bbox"
+    table.evidence[0]["region_id"] = region_id
+    table.evidence[0]["region_method"] = region_method
+    for row in table.rows:
+        for cell in row.cells:
+            cell.region_id = region_id
     table.title = head.title
     table.statement_type = NOTE_STATEMENT
     table.scope = head.scope if head.scope != "unknown" else table.scope
@@ -442,6 +446,15 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
         "scope_basis": head.scope_basis,
         "continuation": head.continuation,
         "table_signature": normalize_text(f"{head.scope}:{head.reference}:{head.title}"),
+        "label_source": next(
+            (cell.label_source for row in table.rows for cell in row.cells if cell.label_source),
+            head.source_method,
+        ),
+        "amount_source": next(
+            (cell.amount_source for row in table.rows for cell in row.cells if cell.amount_source),
+            head.source_method,
+        ),
+        "page_method": head.source_method,
     })
     return table, ""
 
@@ -633,10 +646,26 @@ def _pending_from_cell(table, cell, reasons):
         "bbox": cell.bbox,
         "method": cell.method,
         "confidence": cell.confidence,
+        "region_id": getattr(cell, "region_id", ""),
+        "label_source": cell.label_source,
+        "amount_source": cell.amount_source,
         "evidence": {
             "table_title": table.title,
+            "table_id": table.id,
             "note_reference": table.evidence[0].get("note_reference"),
+            "note_physical_reference": table.evidence[0].get("note_physical_reference", ""),
+            "note_identity": dict(table.evidence[0].get("note_identity") or {}),
             "statement_type": NOTE_STATEMENT,
+            "bbox": cell.bbox,
+            "page_method": table.source_method,
+            "label_source": cell.label_source,
+            "amount_source": cell.amount_source,
+            "region_id": getattr(cell, "region_id", ""),
+            "period": dict(cell.period),
+            "scope": cell.scope,
+            "currency": cell.currency,
+            "unit": cell.unit,
+            "concept_id": cell.concept_id,
         },
     }
 
@@ -647,6 +676,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
 
     note_facts: list[AmountFact] = []
     pending: list[dict[str, Any]] = []
+    projected_amount_count = 0
     title_concepts = {}
     for table in tables:
         title_ids = {
@@ -663,6 +693,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         title_concepts[table.id] = title_concept
         row_by_index = {row.index: row for row in table.rows}
         table_cells, _ = amount_cells_from_table(table, terminology, profile_hints=None)
+        projected_amount_count += len(table_cells)
         for cell in table_cells:
             row = row_by_index.get(cell.row)
             role = _note_role(row.label if row is not None else cell.label)
@@ -755,6 +786,16 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         "linked_main_fact_count": linked,
         "internal_component_group_count": internal_groups,
         "pending_count": len(pending),
+        "pending_reason_counts": summarize_pending_reasons(pending),
+        "evidence_summary": summarize_evidence([*note_facts, *pending]),
+        "amount_projection_alignment": {
+            "note_table_count": len(tables),
+            "note_fact_count": len(note_facts),
+            "note_pending_count": len(pending),
+            "projected_amount_count": len(note_facts) + len(pending),
+            "amount_cell_count": projected_amount_count,
+            "consistent": len(note_facts) + len(pending) == projected_amount_count,
+        },
         "boundary": "GENERIC NOTE FACTS ONLY; matching uses metadata and never target amounts",
     }
     return note_facts, pending, diagnostics

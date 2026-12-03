@@ -12,6 +12,95 @@ from audit_core.extraction import document as document_module
 from audit_core.extraction.methods import PDF_TEXT_OCR_FUSION, TARGET_OCR
 
 
+SOURCE_FIELDS = ("label_source", "amount_source", "page_method", "table_id", "bbox", "region_id")
+BINDING_FIELDS = ("period", "scope", "currency", "unit", "concept")
+
+
+def _record_value(record: Any, field: str) -> Any:
+    evidence = getattr(record, "evidence", None)
+    if evidence is None and isinstance(record, dict):
+        evidence = record.get("evidence")
+    if isinstance(evidence, dict) and field in evidence:
+        return evidence.get(field)
+    if isinstance(record, dict):
+        return record.get(field)
+    return getattr(record, field, None)
+
+
+def _is_present(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple, dict, set)):
+        return bool(value)
+    return True
+
+
+def _binding_present(record: Any, field: str) -> bool:
+    if field == "period":
+        period = getattr(record, "period", None)
+        if period is not None:
+            return str(getattr(period, "kind", "unknown")) != "unknown"
+        value = _record_value(record, "period")
+        return isinstance(value, dict) and _is_present(value.get("year") or value.get("kind"))
+    if field == "scope":
+        value = _record_value(record, "scope")
+        return _is_present(value) and str(value) != "unknown"
+    if field == "concept":
+        value = (
+            getattr(record, "concept_id", None)
+            if not isinstance(record, dict)
+            else record.get("concept_id")
+        )
+        return _is_present(value) and str(value) != "unknown"
+    value = _record_value(record, field)
+    return _is_present(value)
+
+
+def _completion_metric(records: list[Any], checker) -> dict[str, Any]:
+    complete = sum(bool(checker(record)) for record in records)
+    total = len(records)
+    return {
+        "complete": complete,
+        "total": total,
+        "rate": round(complete / total, 4) if total else 1.0,
+    }
+
+
+def summarize_evidence(
+    records: Iterable[Any],
+) -> dict[str, Any]:
+    """Summarize source and semantic completeness without changing fact status."""
+    values = list(records)
+    return {
+        "record_count": len(values),
+        "source_completion": {
+            field: _completion_metric(values, lambda item, key=field: _is_present(
+                _record_value(item, key)
+            ))
+            for field in SOURCE_FIELDS
+        },
+        "binding_completion": {
+            field: _completion_metric(values, lambda item, key=field: _binding_present(item, key))
+            for field in BINDING_FIELDS
+        },
+    }
+
+
+def summarize_pending_reasons(records: Iterable[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for record in records:
+        reasons = getattr(record, "reasons", None)
+        if reasons is None and isinstance(record, dict):
+            reasons = record.get("reasons")
+        for reason in reasons or []:
+            key = str(reason or "")
+            if key:
+                counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def _copy_word(word: dict[str, Any], *, source: str, method: str) -> dict[str, Any]:
     result = dict(word)
     result["source"] = source
@@ -254,4 +343,11 @@ def execute_ocr_requests(
     return plan
 
 
-__all__ = ["execute_ocr_requests", "fuse_page_evidence"]
+__all__ = [
+    "BINDING_FIELDS",
+    "SOURCE_FIELDS",
+    "execute_ocr_requests",
+    "fuse_page_evidence",
+    "summarize_evidence",
+    "summarize_pending_reasons",
+]

@@ -456,6 +456,14 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
             "method": page_method,
         }],
     )
+    fallback_region_id = "NRG-" + hashlib.sha256(
+        f"{table_id}:{bbox}".encode("utf-8")
+    ).hexdigest()[:12]
+    table.evidence[0].update({
+        "region_id": fallback_region_id,
+        "region_method": "table_bbox",
+        "page_method": page_method,
+    })
     table.columns = [
         TableGridColumn(index=index, x_center=item["x_center"], support=item["support"],
                         currency="", unit="")
@@ -477,7 +485,7 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
                 reasons=reasons,
                 label_source=next((str(item.get("source") or "") for item in line.tokens), page_method),
                 amount_source=str(token.get("source") or page_method),
-                region_id=str(table.evidence[0].get("region_id") or ""),
+                region_id=str(table.evidence[0].get("region_id") or fallback_region_id),
             ))
         table.rows.append(TableGridRow(
             index=row_index, label=label, cells=cells, bbox=line.bbox,
@@ -486,6 +494,14 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
             reasons=[] if all(cell.column >= 0 for cell in cells) else ["coordinate_unbound"],
         ))
     _infer_row_hierarchy(table.rows)
+    table.evidence[0]["label_source"] = next(
+        (cell.label_source for row in table.rows for cell in row.cells if cell.label_source),
+        page_method,
+    )
+    table.evidence[0]["amount_source"] = next(
+        (cell.amount_source for row in table.rows for cell in row.cells if cell.amount_source),
+        page_method,
+    )
     if not title:
         table.reasons.append("statement_title_unbound")
     bind_header(table, header_lines, grammar, title=title, context_text=context_text)

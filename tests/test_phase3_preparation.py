@@ -84,6 +84,12 @@ class Phase3PreparationTests(unittest.TestCase):
         self.assertTrue(prepared.pages[0]["ocr_alternative"])
         self.assertIn("ocr_alternative_retained", prepared.quality_report["page_details"][0])
         self.assertTrue(prepared.quality_report["page_details"][0]["ocr_alternative_retained"])
+        self.assertTrue(prepared.quality_report["page_details"][0]["label_source"])
+        self.assertTrue(prepared.quality_report["page_details"][0]["amount_source"])
+        selection = prepared.quality_report["page_selection"][0]
+        self.assertEqual("included", selection["decision"])
+        self.assertEqual("navigation_target_range", selection["reason"])
+        self.assertEqual(["资产负债表"], selection["navigation_targets"])
         region = next(item for item in prepared.candidate_regions if item["kind"] == "statement_range")
         self.assertEqual("资产负债表", region["statement_type"])
         self.assertEqual([1], region["table_supported_pages"])

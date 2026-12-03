@@ -44,7 +44,16 @@ def _main_fact():
         source_path=("MAIN",),
         method="pdf-text",
         confidence=0.95,
-        evidence={"statement_type": "资产负债表", "raw_label": "货币资金"},
+        evidence={
+            "statement_type": "资产负债表",
+            "raw_label": "货币资金",
+            "label_source": "pdf-text",
+            "amount_source": "pdf-text",
+            "page_method": "pdf-text",
+            "table_id": "GT-main",
+            "bbox": [0, 0, 10, 10],
+            "region_id": "REG-main",
+        },
     )
 
 
@@ -97,6 +106,12 @@ class P1NoteRangeTests(unittest.TestCase):
         self.assertEqual("navigation", note_range["range_source"])
         self.assertEqual(3, note_range["declared_pages"])
         self.assertFalse(note_range["fallback"])
+        evidence = collection.diagnostics["evidence_projection"]
+        self.assertEqual(1, evidence["collection"]["fact_count"])
+        self.assertEqual(
+            1.0,
+            evidence["evidence"]["source_completion"]["label_source"]["rate"],
+        )
 
     def test_fact_assembly_marks_navigation_fallback_without_note_target(self):
         producer = Mock(return_value=([], {

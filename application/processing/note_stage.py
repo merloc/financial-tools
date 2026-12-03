@@ -4,6 +4,7 @@ from __future__ import annotations
 from time import perf_counter
 from typing import Any, Callable
 
+from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
 from audit_core.facts import FactCollection
 from .extraction_stage import ExtractionOutput
 
@@ -60,6 +61,46 @@ def _attach_range_diagnostic(
     return producer_range
 
 
+def _evidence_projection(extracted: ExtractionOutput, note_diagnostics: dict[str, Any],
+                         collection: FactCollection) -> dict[str, Any]:
+    generic = extracted.generic
+    generic_tables = len(getattr(generic, "tables", []) or [])
+    generic_amount_cells = len(getattr(generic, "amount_cells", []) or [])
+    generic_facts = len(getattr(generic, "facts", []) or [])
+    generic_pending = len(getattr(generic, "pending_items", []) or [])
+    note_alignment = dict(note_diagnostics.get("amount_projection_alignment") or {})
+    generic_aligned = (
+        generic_amount_cells == generic_facts + generic_pending
+        if generic_amount_cells else generic_facts == generic_pending == 0
+    )
+    return {
+        "generic": {
+            "table_count": generic_tables,
+            "amount_cell_count": generic_amount_cells,
+            "fact_count": generic_facts,
+            "pending_count": generic_pending,
+            "amount_projection_consistent": generic_aligned,
+        },
+        "note": {
+            "table_count": int(note_diagnostics.get("note_table_count") or 0),
+            "amount_cell_count": int(note_alignment.get("amount_cell_count") or 0),
+            "fact_count": int(note_diagnostics.get("note_fact_count") or 0),
+            "pending_count": int(note_diagnostics.get("pending_count") or 0),
+            "amount_projection_consistent": bool(note_alignment.get("consistent")),
+        },
+        "collection": {
+            "fact_count": len(collection.facts),
+            "pending_count": len(collection.pending),
+        },
+        "evidence": summarize_evidence([*collection.facts, *collection.pending]),
+        "pending_reason_counts": summarize_pending_reasons(collection.pending),
+        "alignment": {
+            "generic": generic_aligned,
+            "note": bool(note_alignment.get("consistent")),
+        },
+    }
+
+
 class FactAssemblyStage:
     def __init__(self, note_fact_producer: Callable) -> None:
         self.note_fact_producer = note_fact_producer
@@ -94,10 +135,14 @@ class FactAssemblyStage:
             source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
             progress(88, "note_facts", "附注事实生产完成", force=True)
         note_pending = list(note_fact_diagnostics.get("pending_items") or [])
-        return FactCollection(
+        collection = FactCollection(
             facts=[*main_facts, *note_facts],
             pending=[*generic.pending_items, *note_pending],
             diagnostics={**dict(generic.diagnostics), "main_fact_count": len(main_facts),
                          "note_pending_count": len(note_pending),
                          "note_fact_producer": note_fact_diagnostics},
         )
+        collection.diagnostics["evidence_projection"] = _evidence_projection(
+            extracted, note_fact_diagnostics, collection,
+        )
+        return collection

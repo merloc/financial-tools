@@ -58,6 +58,9 @@ class GenericExtractionTests(unittest.TestCase):
         self.assertEqual("2024-12-31", result.facts[0].period.as_of)
         self.assertEqual("GENERIC_TABLE", result.facts[0].source_type)
         self.assertIn(table.id, result.facts[0].source_path)
+        self.assertTrue(result.facts[0].evidence["label_source"])
+        self.assertTrue(result.facts[0].evidence["amount_source"])
+        self.assertTrue(result.facts[0].evidence["region_id"])
 
     def test_headerless_amounts_stay_pending_not_facts(self):
         words = [

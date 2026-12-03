@@ -92,6 +92,7 @@ def _page_quality(page: dict[str, Any], coverage: dict[str, Any] | None = None) 
     text = _page_text(page)
     method = str(page.get("method") or "unknown")
     merge = dict(page.get("ocr_merge") or {})
+    token_sources = dict(page.get("token_sources") or {})
     native_text = str(page.get("original_raw") or page.get("original_text") or text)
     native_numeric_tokens = sum(
         len(amount_tokens(line))
@@ -115,6 +116,10 @@ def _page_quality(page: dict[str, Any], coverage: dict[str, Any] | None = None) 
         "unreadable": method == UNREADABLE,
         "ocr_alternative_retained": bool(page.get("ocr_alternative")),
         "original_text_retained": "original_text" in page or "original_raw" in page,
+        "token_sources": token_sources,
+        "label_source": str(token_sources.get("labels") or method),
+        "amount_source": str(token_sources.get("numbers") or method),
+        "coverage_reasons": list((coverage or {}).get("reasons") or []),
         "low_confidence": bool(page.get("confidence")) and float(page.get("confidence") or 0) < 0.6,
         "page_suspect": (
             method == UNREADABLE
@@ -122,6 +127,54 @@ def _page_quality(page: dict[str, Any], coverage: dict[str, Any] | None = None) 
             or (bool(page.get("visual_table_evidence") or page.get("visual_tables")) and len(text.strip()) < 20)
         ),
     }
+
+
+def _page_selection(pages, navigation, candidate_regions, page_quality):
+    targets_by_page = {}
+    for target in navigation.get("targets") or []:
+        name = str(target.get("name") or "")
+        for number in target.get("pages") or []:
+            if number is not None:
+                targets_by_page.setdefault(int(number), []).append(name)
+    candidate_pages = {
+        int(number)
+        for region in candidate_regions
+        for number in region.get("pages") or []
+        if number is not None
+    }
+    quality_by_page = {
+        int(item["page"]): item for item in page_quality if item.get("page") is not None
+    }
+    result = []
+    for page in pages:
+        number = page.get("page") or page.get("page_number")
+        if number is None:
+            continue
+        number = int(number)
+        quality = quality_by_page.get(number, {})
+        targets = targets_by_page.get(number) or []
+        if targets:
+            decision = "included"
+            reason = "navigation_target_range"
+        elif quality.get("page_suspect"):
+            decision = "degraded"
+            reason = "page_quality_suspect"
+        elif number in candidate_pages:
+            decision = "candidate"
+            reason = "unmapped_table_signal"
+        else:
+            decision = "not_selected"
+            reason = "no_navigation_target"
+        result.append({
+            "page": number,
+            "decision": decision,
+            "reason": reason,
+            "navigation_targets": targets,
+            "method": str(quality.get("method") or page.get("method") or "unknown"),
+            "coverage_status": str((quality.get("coverage") or {}).get("status") or ""),
+            "coverage_reasons": list(quality.get("coverage_reasons") or []),
+        })
+    return result
 
 
 def _candidate_regions(pages, navigation):
@@ -217,6 +270,9 @@ def _quality_report(pages, navigation, candidate_regions, coverage=None, ocr_pla
             ),
         },
         "page_details": page_quality,
+        "page_selection": _page_selection(
+            pages, navigation, candidate_regions, page_quality,
+        ),
         "coverage": list(coverage or []),
         "ocr_plan": ocr_plan,
     }

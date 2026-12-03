@@ -85,6 +85,17 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertEqual("main-cash-2024", linked[0].evidence["note_links"][0]["main_fact_id"])
         self.assertEqual(1, diagnostics["linked_main_fact_count"])
         self.assertEqual(2, diagnostics["internal_component_group_count"])
+        self.assertTrue(diagnostics["amount_projection_alignment"]["consistent"])
+        self.assertEqual(
+            1.0,
+            diagnostics["evidence_summary"]["source_completion"]["label_source"]["rate"],
+        )
+        self.assertEqual(
+            1.0,
+            diagnostics["evidence_summary"]["source_completion"]["region_id"]["rate"],
+        )
+        self.assertTrue(all(fact.evidence["page_method"] for fact in facts))
+        self.assertTrue(all(fact.evidence["region_id"] for fact in facts))
 
     def test_child_heading_and_next_page_continuation_are_explicit(self):
         first = _note_page(10)
