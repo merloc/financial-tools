@@ -18,25 +18,24 @@
 
 ```text
 Web 工作台
-  launcher.py / desktop.py / local_server.py
-    -> app.Handler
-       -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
-       -> 后台 _run_processing()
-            -> application/bootstrap.assemble_web()
-                 -> ProcessingService.process() -> ProcessingCoordinator
-                      -> extract_document()
-                      -> GenericExtractionPipeline
-                           -> build_table_grids()
-                           -> extract_table_facts()
-                           -> build_sections()
-                      -> extract_note_facts()
-                      -> DataOrganizerProducer
-                           -> DataOrganizer
-                                -> FactBook
-                                -> relations / notes / movement / coverage / catalog
-                      -> UnifiedResultEnvelope
-                           -> TaskService
-                                -> QueryService -> ViewModel -> Web
+  app.py 加载 -> application/bootstrap.assemble_web() -> WebServices
+  launcher.py / desktop.py -> LocalHTTPServer(app.Handler)
+    -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
+    -> 后台 _run_processing() -> application/task_runner.run_task()
+         -> ProcessingService.process() -> ProcessingCoordinator
+              -> extract_document()
+              -> GenericExtractionPipeline
+                   -> build_table_grids()
+                   -> extract_table_facts()
+                   -> build_sections()
+              -> extract_note_facts()
+              -> DataOrganizerProducer
+                   -> DataOrganizer
+                        -> FactBook
+                        -> relations / notes / movement / coverage / catalog
+              -> UnifiedResultEnvelope
+                   -> TaskService
+                        -> QueryService -> ViewModel -> Web
 
 批量验收
   tools/batch_eval.py
@@ -60,7 +59,7 @@ Web 工作台
 |---|---|---|
 | `launcher.py` | 无类入口 | `main()` 负责依赖检查、OCR 运行准备、已有工作台探测、本地服务启动和浏览器打开。 |
 | `desktop.py` | `DesktopApp` | 提供桌面启动窗口，读取服务状态并负责关闭由当前窗口启动的本地服务。 |
-| `local_server.py` | `LocalHTTPServer` | 提供可复用端口和版本化服务记录，由 `app.create_local_server()` 创建。 |
+| `local_server.py` | `LocalHTTPServer` | 提供可复用端口和版本化服务记录；`launcher.py`、`desktop.py` 直接创建服务，`app.create_local_server()` 也提供创建入口。 |
 | `app.py` | `Handler` | 处理本地 HTTP 请求、上传、任务操作、视图读取、复核、导出和诊断下载；大部分业务计算委托给 application 服务。 |
 | `app.py` | 无业务类 | 提供 `create_local_server()`、任务存取适配和后台线程启动；业务服务由 `application/bootstrap.py` 装配。 |
 
@@ -84,12 +83,12 @@ Web 工作台
 | `application/query_service.py` | `QueryService` | 从 `result_envelope` 构建任务、结果列表、详情、覆盖和复核视图；处理中任务可生成只读占位 envelope。 |
 | `application/review_service.py` | `ReviewService` | 校验并保存独立复核决定，把决定同步回 envelope，但不覆盖原始事实、证据或结论。 |
 | `application/extraction_service.py` | `ExtractionService` | 从 canonical 提取任务数据构建高级提取目录、记录列表、详情和人工确认视图。 |
-| `application/export_service.py` | `ExportService` | 从任务、ViewModel 和复核状态生成审核 Excel/JSON，不参与事实计算。 |
+| `application/export_service.py` | `ExportService` | 从任务和 ViewModel 生成审核 Excel/JSON，不参与事实计算；当前 Web JSON 导出路由直接调用 `presentation/json_export.py`，Excel 导出使用此服务。 |
 | `application/evaluation_metrics.py` | `MetricEvaluator` | 从文件结果、envelope 和诊断生成文件级与批次级指标；由 `BatchService` 调用。 |
 | `application/evaluation_rules.py` | `AcceptanceRule` | 保存一条验收规则的 ID、作用域、指标、操作符、阈值、严重级别和消息。 |
 | `application/evaluation_rules.py` | `AcceptanceConfig` | 保存验收 profile、规则集合、来源路径和配置哈希。 |
 | `application/evaluation_rules.py` | `AcceptanceEvaluator` | 按 run、file、file group 和 baseline delta 作用域执行规则，并返回批次验收与逐文件验收结果。 |
-| `application/diagnostic_service.py` | 无类适配器 | `diagnostic_log()` 从任务和 canonical envelope 组装隐私受限的文本诊断摘要，由 `app.Handler` 的诊断接口调用。 |
+| `application/diagnostic_service.py` | 无类适配器 | `diagnostic_log()` 从任务、canonical envelope、日志索引和质量快照组装隐私受限的文本诊断摘要，由 `app.Handler` 的诊断接口调用。 |
 | `application/task_runner.py` | 无类应用服务 | 后台任务处理、资源采样、异常落盘和会话关闭；由 `app._run_processing()` 触发。 |
 | `application/task_actions.py` | 无类应用服务 | 处理确认、复核、来源查找和导出区域显示名，Handler 只转交请求数据。 |
 | `application/extraction_export_service.py` | 无类应用服务 | 准备提取视图和记录，再调用 presentation 的 JSON/Excel 序列化函数。 |
@@ -105,10 +104,10 @@ tools/batch_eval.py
        -> AcceptanceEvaluator
        -> BatchExporter
 
-app.Handler
+app.py 加载 -> bootstrap.assemble_web() -> WebServices
+LocalHTTPServer(app.Handler)
   -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
-  -> bootstrap.assemble_web()
-       -> ProcessingService -> ProcessingCoordinator
+  -> task_runner.run_task() -> ProcessingService -> ProcessingCoordinator
 ```
 
 批量工具不能直接导入 `TaskService`、`ProcessingService`、`MetricEvaluator`、
