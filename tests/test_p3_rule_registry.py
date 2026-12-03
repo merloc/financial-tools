@@ -4,6 +4,8 @@ from pathlib import Path
 
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer
+from audit_core.organizer.notes import evaluate_notes
+from audit_core.organizer.fact_book import FactBook
 from audit_core.organizer.rules import (
     build_rule_ledger,
     load_reconciliation_items,
@@ -140,6 +142,46 @@ class P3RuleRegistryTests(unittest.TestCase):
             for key in item.get("check_keys") or []
         }
         self.assertTrue(all(check.key not in registered_keys for check in note_checks))
+
+    def test_prebound_note_links_do_not_hide_remaining_note_gaps(self):
+        main_linked = AmountFact.from_dict({
+            **fact("bs-cash", 100).to_dict(),
+            "evidence": {
+                **fact("bs-cash", 100).evidence,
+                "raw_label": "货币资金",
+                "note_reference": "1",
+            },
+        })
+        main_unbound = AmountFact.from_dict({
+            **fact("bs-fixed-assets", 200).to_dict(),
+            "id": "main-fixed-assets",
+            "evidence": {
+                **fact("bs-fixed-assets", 200).evidence,
+                "raw_label": "固定资产",
+                "note_reference": "2",
+            },
+        })
+        note_linked = AmountFact.from_dict({
+            **fact("bs-cash", 100, statement="附注").to_dict(),
+            "id": "note-linked",
+            "source_type": "CITED_NOTE",
+            "measure_role": "note_total",
+            "evidence": {
+                **fact("bs-cash", 100, statement="附注").evidence,
+                "note_reference": "1",
+                "note_links": [{"main_fact_id": main_linked.id}],
+            },
+        })
+        checks, _, gaps = evaluate_notes(
+            FactBook(FactCollection([main_linked, main_unbound, note_linked])),
+            source_id="source",
+            source_name="sample.pdf",
+        )
+
+        self.assertEqual(1, len(checks))
+        self.assertEqual(1, len(gaps))
+        self.assertEqual("2", gaps[0]["note_reference"])
+        self.assertEqual(main_unbound.id, gaps[0]["main_fact_id"])
 
 
 if __name__ == "__main__":

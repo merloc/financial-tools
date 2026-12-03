@@ -112,7 +112,7 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
     checks: list[CheckResult] = []
     candidate_decisions = []
     gaps: list[dict[str, Any]] = []
-    linked_checks = 0
+    linked_main_ids: set[str] = set()
     for note_fact in book.facts:
         if note_fact.measure_role != "note_total":
             continue
@@ -140,17 +140,17 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
                                       source_multiplier=Decimal(str(link.get("source_multiplier") or "1"))
                                       if link.get("source_multiplier") is not None else None,
                                       presentation_rule=str(link.get("presentation_rule") or "")))
-            linked_checks += 1
-    if linked_checks:
-        return checks, candidate_decisions, gaps
+            linked_main_ids.add(str(main_fact.id))
 
-    # Fallback for generic note producers that provide semantic note totals but
-    # no pre-bound main/note fact links.
+    # Continue after pre-bound links so every remaining main-statement note
+    # reference is either checked or represented as an explicit gap.
     seen: set[FactKey] = set()
     for main_fact in book.facts:
         statement = str(main_fact.evidence.get("statement_type") or "")
         note_reference = str(main_fact.evidence.get("note_reference") or "").strip()
         if statement not in MAIN_STATEMENTS or not note_reference:
+            continue
+        if str(main_fact.id) in linked_main_ids:
             continue
         main_key = book.key_for(main_fact)
         if main_key in seen:
