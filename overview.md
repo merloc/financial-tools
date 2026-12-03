@@ -251,7 +251,7 @@ FactCollection
 |---|---|---|
 | `presentation/view_models.py` | `ReviewView`、`ResultItemView`、`DetailView`、`SourceView`、`CoverageView`、`ResultListView`、`TaskView` | 定义 GUI、API 和 Excel 的稳定 ViewModel，由 `QueryService` 构建。 |
 | `presentation/batch_view.py` | `BatchMetricView`、`BatchCheckView`、`BatchFactView`、`BatchPendingView`、`BatchFileView`、`BatchWarningView`、`BatchReportView` | 定义批次报告专用展示结构，由 `build_report_view()` 构建。 |
-| `presentation/batch_export.py` | `BatchExporter` | 把 `ReconciliationRunResult` 导出为 JSON、CSV、XLSX 和 Markdown；由公共 API 和批次命令行调用。 |
+| `presentation/batch_export.py` | `BatchExporter` | 把 `ReconciliationRunResult` 导出为 JSON、CSV、XLSX 和 Markdown；除既有指标/检查/事实外，还投影提取质量、勾稽质量、规则缺口和负向用例。 |
 | `presentation/extraction_view.py` | `ExtractionRecordView`、`ExtractionSourceView`、`ExtractionTaskView` | 定义高级提取工作台视图，由 `ExtractionService` 构建。 |
 | `presentation/excel_export.py` | 无类导出器 | 生成审核结果的 14 张工作表，由 `ExportService` 调用。 |
 | `presentation/json_export.py` | 无类导出器 | 输出任务 ViewModel JSON，由 `ExportService` 调用。 |
@@ -282,8 +282,10 @@ FactCollection
 | `config/report_profiles.json` | 发行人别名、币种和金额单位默认值。 |
 | `config/extraction_policy.json` | OCR、候选分类、区域和预算策略。 |
 | `config/batch_acceptance.example.json` | 批次验收规则示例。 |
+| `config/reconciliation_acceptance.json` | 六文件黄金集 SHA-256、最低检查数、必备概念和负向用例阈值。 |
 | `report_profiles.py` | 加载发行人 profile，执行公司和年度检测并提供金额默认值。 |
 | `tools/batch_eval.py` | 无类命令行入口，只调用 `application/audit_api.py` 的五个公共入口和导出能力。 |
+| `tools/organizer_regression.py` | 无类入口 | 流式读取冻结任务事实，重新运行组织器并生成提取质量、勾稽质量、负向用例和全量对比报告。 |
 
 ## 当前日志与诊断
 
