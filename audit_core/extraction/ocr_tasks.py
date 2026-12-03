@@ -495,27 +495,6 @@ class TableAmountCandidateClassifier:
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
             reasons.append("text_layer_gap")
-        min_amount_tokens = int(self.policy.get("min_amount_tokens", 2))
-        label_amount_gap = (
-            coverage.status == "labels_without_amounts"
-            and amount_count < min_amount_tokens
-            and financial
-        )
-        if label_amount_gap and (
-            structure or has_header or bool(regions) or len(text_columns) >= min_columns
-            or bool(images)
-        ):
-            # A financial page with labels but no recoverable amounts cannot be
-            # reclassified as prose.  The narrower region strategy still keeps
-            # OCR scoped to table/header/body evidence.
-            return self._result(
-                "table_amount_gap", True, 0.88,
-                ["labels_without_amounts", "financial_table_candidate"],
-                {"text_layer_gap": True, "financial_terms": True,
-                 "visual_table": visual, "image_regions": len(images),
-                 "numeric_columns": len(numeric_columns), "text_columns": len(text_columns),
-                 "structure_score": structure_score, "table_regions": len(regions)},
-            )
         if images and coverage.status == "image_dominated":
             return self._result("image_table", True, 0.85, ["image_dominated_requires_ocr"], {
                 "text_layer_gap": True, "financial_terms": financial,
@@ -790,20 +769,6 @@ class OcrTargetPlanner:
             geometry = self.geometry_builder.build(page, page_coverage)
             classification = self.classifier.classify(page, page_coverage, geometry)
             classifications.append({"page": number, **classification})
-            if (
-                page_coverage.status == "labels_without_amounts"
-                and classification["status"] == "table_amount_gap"
-                and number not in candidate_pages
-            ):
-                skipped.append({
-                    "page": number,
-                    "source": "coverage",
-                    "reason": "label_amount_gap_outside_financial_table",
-                    "skip_reason_code": "outside_supported_financial_candidate",
-                    "confidence": classification["confidence"],
-                    "reasons": classification["reasons"],
-                })
-                continue
             if not classification["requires_ocr"]:
                 skipped.append({"page": number, "source": "coverage",
                                 "reason": classification["status"],

@@ -184,35 +184,6 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual("P0", graph["targets"][0]["evidence"]["priority_band"])
         self.assertNotEqual("prose_no_amount", graph["targets"][0]["evidence"]["classification"])
 
-    def test_label_amount_gap_outside_supported_table_page_is_explicitly_skipped(self):
-        text = (
-            "合并资产负债表\n"
-            "项目 2025年 2024年\n"
-            "货币资金\n定期存款\n其他应收款\n投资性房地产\n"
-        )
-        words = [
-            {"text": "项目", "bbox": [30, 80, 100, 90]},
-            {"text": "2025年", "bbox": [300, 80, 360, 90]},
-            {"text": "2024年", "bbox": [430, 80, 490, 90]},
-            {"text": "货币资金", "bbox": [30, 110, 110, 120]},
-            {"text": "定期存款", "bbox": [30, 140, 110, 150]},
-            {"text": "其他应收款", "bbox": [30, 170, 120, 180]},
-            {"text": "投资性房地产", "bbox": [30, 200, 130, 210]},
-        ]
-        value = page(19, text, words=words, visual=True)
-        coverage = analyze_document_coverage([value], regions=[{"pages": [19]}])
-        graph = plan_ocr_graph(
-            [value], coverage,
-            candidate_regions=[{
-                "pages": [19], "table_supported_pages": [],
-            }],
-        )
-        self.assertEqual(0, graph["target_count"])
-        self.assertTrue(any(
-            item.get("skip_reason_code") == "outside_supported_financial_candidate"
-            for item in graph["skipped"]
-        ))
-
     def test_main_statement_navigation_page_stays_required_without_table_hint(self):
         text = (
             "合并资产负债表\n"
