@@ -12,6 +12,7 @@ from audit_core.organizer.rules import (
     summarize_rule_ledger,
 )
 from audit_core.contracts.results import ProcessingContext
+from application.evaluation_metrics import MetricEvaluator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +90,14 @@ class P3RuleRegistryTests(unittest.TestCase):
         self.assertEqual("implemented", a11["implementation_status"])
         self.assertEqual("executed", a11["execution_status"])
         self.assertTrue(a11["check_keys"])
+        metrics = MetricEvaluator().file_metrics({
+            "diagnostics": {"input": {"sha256": "hash"}, "organizer": {
+                "note_link_gap_count": 0, "relation_gap_count": 0,
+            }},
+        }, envelope)
+        self.assertEqual(161, metrics["reconciliation_item_count"].value)
+        self.assertGreater(metrics["rule_implemented_count"].value, 0)
+        self.assertGreater(metrics["rule_executed_count"].value, 0)
 
     def test_planned_items_and_missing_evidence_are_not_passed(self):
         definitions, _ = load_reconciliation_items()

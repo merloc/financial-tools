@@ -274,6 +274,10 @@ class MetricEvaluator:
         organizer = _organizer(source, envelope)
         note = _note_diagnostics(source, envelope)
         checks = list(envelope.checks) if envelope else []
+        coverage_payload = _dict(envelope.coverage) if envelope else {}
+        rule_summary = _dict(coverage_payload.get("reconciliation_summary"))
+        rule_execution = _dict(rule_summary.get("execution_status_counts"))
+        rule_implementation = _dict(rule_summary.get("implementation_status_counts"))
         conclusion_counts = Counter(
             check.effective_conclusion or check.conclusion or "未判定" for check in checks
         )
@@ -546,6 +550,34 @@ class MetricEvaluator:
             "note_internal_check_count": _metric("note_internal_check_count", note_internal),
             "movement_check_count": _metric("movement_check_count", movement_checks),
             "relation_gap_count": _metric("relation_gap_count", relation_gap),
+            "reconciliation_item_count": _metric(
+                "reconciliation_item_count", _int(rule_summary.get("item_count")),
+            ),
+            "rule_implemented_count": _metric(
+                "rule_implemented_count",
+                _int(rule_implementation.get("implemented")),
+            ),
+            "rule_planned_count": _metric(
+                "rule_planned_count",
+                _int(rule_implementation.get("planned")),
+            ),
+            "rule_executed_count": _metric(
+                "rule_executed_count",
+                _int(rule_execution.get("executed")),
+            ),
+            "rule_data_missing_count": _metric(
+                "rule_data_missing_count",
+                _int(rule_execution.get("data_missing")),
+            ),
+            "rule_not_applicable_count": _metric(
+                "rule_not_applicable_count",
+                _int(rule_execution.get("not_applicable")),
+            ),
+            "rule_execution_rate": _rate(
+                "rule_execution_rate",
+                _int(rule_execution.get("executed")),
+                _int(rule_execution.get("executed")) + _int(rule_execution.get("data_missing")),
+            ),
             "review_required_count": _metric("review_required_count", review_required),
             "conclusion_counts": _metric(
                 "conclusion_counts", _json_text(dict(sorted(conclusion_counts.items()))),
