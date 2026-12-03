@@ -495,6 +495,27 @@ class TableAmountCandidateClassifier:
         reasons = []
         if coverage.status in {"unreadable", "sparse_text"}:
             reasons.append("text_layer_gap")
+        min_amount_tokens = int(self.policy.get("min_amount_tokens", 2))
+        label_amount_gap = (
+            coverage.status == "labels_without_amounts"
+            and amount_count < min_amount_tokens
+            and financial
+        )
+        if label_amount_gap and (
+            structure or has_header or bool(regions) or len(text_columns) >= min_columns
+            or bool(images)
+        ):
+            # A financial page with labels but no recoverable amounts cannot be
+            # reclassified as prose.  The narrower region strategy still keeps
+            # OCR scoped to table/header/body evidence.
+            return self._result(
+                "table_amount_gap", True, 0.88,
+                ["labels_without_amounts", "financial_table_candidate"],
+                {"text_layer_gap": True, "financial_terms": True,
+                 "visual_table": visual, "image_regions": len(images),
+                 "numeric_columns": len(numeric_columns), "text_columns": len(text_columns),
+                 "structure_score": structure_score, "table_regions": len(regions)},
+            )
         if images and coverage.status == "image_dominated":
             return self._result("image_table", True, 0.85, ["image_dominated_requires_ocr"], {
                 "text_layer_gap": True, "financial_terms": financial,
@@ -712,6 +733,22 @@ class OcrTargetPlanner:
         candidates: list[OcrTarget] = []
         skipped: list[dict[str, Any]] = []
         classifications: list[dict[str, Any]] = []
+        candidate_pages = {
+            int(number)
+            for region in candidate_regions or []
+            for number in region.get("pages") or []
+            if number is not None
+        }
+        financial_nav_pages = {
+            int(number)
+            for target in (navigation or {}).get("targets") or []
+            if any(token in str(target.get("name") or "") for token in (
+                "资产负债", "資産負債", "利润", "利潤", "损益", "損益", "现金", "現金",
+                "权益", "權益", "收入", "附注", "附註",
+            ))
+            for number in target.get("pages") or []
+            if number is not None
+        }
 
         toc_pages = sorted({
             int(number) for number in ((navigation or {}).get("ocr") or {}).get("toc_candidates") or []
@@ -736,6 +773,8 @@ class OcrTargetPlanner:
             if page_coverage.status == "native_sufficient":
                 skipped.append({"page": number, "source": "coverage",
                                 "reason": "native_sufficient",
+                                "skip_reason_code": "native_text_sufficient",
+                                "reasons": ["native_sufficient"],
                                 "confidence": 1.0})
                 continue
             geometry = self.geometry_builder.build(page, page_coverage)
@@ -748,14 +787,34 @@ class OcrTargetPlanner:
                                 "reasons": classification["reasons"]})
                 continue
             strategies = select_region_strategy(page, geometry, classification, self.policy)
+            financial = any(
+                token in _page_text(page)
+                for token in TableAmountCandidateClassifier.FINANCIAL
+            )
+            priority = 2
+            priority_band = "P2"
+            if (
+                page_coverage.status == "labels_without_amounts"
+                and financial
+                and number in candidate_pages
+                and (geometry.table_regions or classification["status"] == "table_amount_gap")
+            ):
+                priority, priority_band = 0, "P0"
+            elif (
+                page_coverage.status == "labels_without_amounts"
+                and financial
+                and number in financial_nav_pages
+            ):
+                priority, priority_band = 1, "P1"
             for strategy in strategies[:1]:
                 candidates.append(self._target(
-                    page, strategy.get("bbox"), strategy["region_kind"], "coverage", 2,
+                    page, strategy.get("bbox"), strategy["region_kind"], "coverage", priority,
                     ";".join(classification["reasons"]) or classification["status"],
                     {
                         "classification": classification["status"],
                         "classification_confidence": classification["confidence"],
                         "coverage_status": page_coverage.status,
+                        "priority_band": priority_band,
                         "region_id": strategy.get("region_id", ""),
                         "region_reason": strategy["reason"],
                     }, round_number,
@@ -775,10 +834,6 @@ class OcrTargetPlanner:
                     ))
 
         if "table_candidate" in allowed_sources:
-            candidate_pages = set()
-            for region in candidate_regions or []:
-                for number in region.get("pages") or []:
-                    candidate_pages.add(int(number))
             for item in classifications:
                 if item["page"] in candidate_pages and item["requires_ocr"]:
                     # Coverage already emitted these.  This source remains in

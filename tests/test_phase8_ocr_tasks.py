@@ -147,6 +147,40 @@ class PlannerTests(unittest.TestCase):
         graph = plan_ocr_graph([value], coverage)
         self.assertEqual(0, graph["target_count"])
         self.assertTrue(any(item.get("reason") == "native_sufficient" for item in graph["skipped"]))
+        self.assertTrue(any(
+            item.get("skip_reason_code") == "native_text_sufficient"
+            for item in graph["skipped"]
+        ))
+
+    def test_financial_label_amount_gap_on_candidate_page_is_p0_not_prose_skip(self):
+        text = (
+            "合并资产负债表\n"
+            "项目 2025年 2024年\n"
+            "货币资金\n定期存款\n其他应收款\n投资性房地产\n"
+        )
+        words = [
+            {"text": "项目", "bbox": [30, 80, 100, 90]},
+            {"text": "2025年", "bbox": [300, 80, 360, 90]},
+            {"text": "2024年", "bbox": [430, 80, 490, 90]},
+            {"text": "货币资金", "bbox": [30, 110, 110, 120]},
+            {"text": "定期存款", "bbox": [30, 140, 110, 150]},
+            {"text": "其他应收款", "bbox": [30, 170, 120, 180]},
+            {"text": "投资性房地产", "bbox": [30, 200, 130, 210]},
+        ]
+        value = page(18, text, words=words, visual=True)
+        coverage = analyze_document_coverage([value], regions=[{"pages": [18]}])
+        self.assertEqual("labels_without_amounts", coverage[0].status)
+        navigation = {"targets": [{
+            "name": "资产负债表", "pages": [18], "status": "verified",
+        }]}
+        graph = plan_ocr_graph(
+            [value], coverage, navigation=navigation,
+            candidate_regions=[{"pages": [18]}],
+        )
+        self.assertEqual(1, graph["target_count"])
+        self.assertEqual(0, graph["targets"][0]["priority"])
+        self.assertEqual("P0", graph["targets"][0]["evidence"]["priority_band"])
+        self.assertNotEqual("prose_no_amount", graph["targets"][0]["evidence"]["classification"])
 
     def test_amount_columns_require_complete_header_and_provenance(self):
         text = "项目 2025年 2024年\n货币资金\n应收账款"

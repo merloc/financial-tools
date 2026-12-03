@@ -318,6 +318,8 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
     classifications: list[dict[str, Any]] = []
     process_starts = 0
     duration = 0.0
+    executed_ids = set()
+    failed_ids = set()
     for graph in rounds:
         requests.extend(graph.get("targets") or [])
         executed.extend(graph.get("executed") or [])
@@ -328,6 +330,18 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
         execution = graph.get("execution") or {}
         process_starts += int(execution.get("process_starts") or 0)
         duration += float(execution.get("duration_seconds") or 0)
+        executed_ids.update(str(item.get("target_id") or "") for item in graph.get("executed") or [])
+        failed_ids.update(str(item.get("target_id") or "") for item in graph.get("failed") or [])
+    required_requests = [item for item in requests if bool(item.get("required", True))]
+    required_ids = {str(item.get("target_id") or "") for item in required_requests}
+    executed_required = required_ids & executed_ids
+    failed_required = required_ids & failed_ids
+    priority_counts = Counter(str((item.get("evidence") or {}).get("priority_band") or "P2")
+                              for item in required_requests)
+    skip_reason_counts = Counter(
+        str(item.get("skip_reason_code") or item.get("reason") or "unknown")
+        for item in skipped
+    )
     return {
         "schema_version": 2,
         "requests": requests,
@@ -342,6 +356,16 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
         "failed_count": len(failed),
         "deferred_count": sum(item.get("status") == "deferred" for item in requests),
         "deduplicated_count": sum(int(graph.get("deduplicated") or 0) for graph in rounds),
+        "decisions": {
+            "required_target_count": len(required_requests),
+            "required_executed_count": len(executed_required),
+            "required_failed_count": len(failed_required),
+            "required_execution_rate": round(
+                len(executed_required) / len(required_requests), 3
+            ) if required_requests else 1.0,
+            "priority_counts": dict(sorted(priority_counts.items())),
+            "skip_reason_counts": dict(skip_reason_counts.most_common()),
+        },
         "execution": {
             "process_starts": process_starts,
             "duration_seconds": round(duration, 3),

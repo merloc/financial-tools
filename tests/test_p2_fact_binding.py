@@ -1,6 +1,8 @@
 import unittest
 
 from audit_core.contracts.document import TableGrid, TableGridCell, TableGridColumn, TableGridRow
+from audit_core.extraction.ocr_tasks import PageGeometryBuilder
+from audit_core.extraction.preparation import _combined_ocr_plan
 from audit_core.extractor.facts import amount_cells_from_table, binding_diagnostics
 
 
@@ -127,6 +129,37 @@ class P2FactBindingTests(unittest.TestCase):
         self.assertGreater(diagnostics["field_status_counts"]["concept:pending"], 0)
         self.assertTrue(all(item["table_title"] == "未知表格"
                             for item in diagnostics["candidate_worklist"]))
+
+    def test_combined_ocr_plan_reports_required_execution_and_skip_reasons(self):
+        graph = {
+            "targets": [
+                {"target_id": "p0", "page": 1, "required": True,
+                 "evidence": {"priority_band": "P0"}},
+                {"target_id": "p1", "page": 2, "required": True,
+                 "evidence": {"priority_band": "P1"}},
+            ],
+            "executed": [{"target_id": "p0", "page": 1}],
+            "failed": [{"target_id": "p1", "page": 2, "reason": "ocr_empty"}],
+            "skipped": [{"page": 3, "reason": "native_sufficient",
+                         "skip_reason_code": "native_text_sufficient"}],
+            "batches": [],
+            "classifications": [],
+            "execution": {"process_starts": 1, "duration_seconds": 0.5},
+        }
+        plan = _combined_ocr_plan(
+            [graph],
+            PageGeometryBuilder(policy=None),
+        )
+
+        self.assertEqual(2, plan["decisions"]["required_target_count"])
+        self.assertEqual(1, plan["decisions"]["required_executed_count"])
+        self.assertEqual(1, plan["decisions"]["required_failed_count"])
+        self.assertEqual(0.5, plan["decisions"]["required_execution_rate"])
+        self.assertEqual({"P0": 1, "P1": 1}, plan["decisions"]["priority_counts"])
+        self.assertEqual(
+            1,
+            plan["decisions"]["skip_reason_counts"]["native_text_sufficient"],
+        )
 
 
 if __name__ == "__main__":
