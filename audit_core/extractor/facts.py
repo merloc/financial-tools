@@ -457,7 +457,27 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "parent_label": cell.parent_label,
             },
         ))
-    return facts
+    grouped = {}
+    for fact in facts:
+        evidence = fact.evidence
+        key = (
+            fact.document_sha256,
+            fact.page,
+            fact.scope,
+            fact.concept_id,
+            fact.period,
+            fact.currency,
+            fact.unit,
+            str(evidence.get("raw_label") or ""),
+            str(evidence.get("row_index") or ""),
+            fact.raw_amount,
+            str(fact.value),
+        )
+        grouped.setdefault(key, []).append(fact)
+    unique = []
+    for group in grouped.values():
+        unique.append(group[0])
+    return unique
 
 
 def extract_table_facts(tables, terminology, document_sha256, entity="", industry="",
