@@ -17,10 +17,13 @@ from audit_core.facts import AmountFact, CandidateDecision, FactCollection
 from .catalog import build_catalog
 from .coverage import build_coverage
 from .fact_book import FactBook
-from .movement import evaluate_movements
-from .notes import evaluate_note_internal, evaluate_notes
-from .relations import evaluate_relations, load_relation_rules
-from .rules import build_rule_ledger, load_reconciliation_items, summarize_rule_ledger
+from .relations import load_relation_rules
+from .rules import (
+    RuleExecutor,
+    build_rule_ledger,
+    load_reconciliation_items,
+    summarize_rule_ledger,
+)
 from observability.contracts import LogEmitter, emit_safely
 
 ORGANIZER_VERSION = "data-organizer-phase1"
@@ -101,27 +104,30 @@ class DataOrganizer:
         source_id = str(source.get("id") or "")
         source_name = str(source.get("name") or "")
         checks: list[CheckResult] = []
-        candidate_decisions: list[CandidateDecision] = []
+        candidate_decisions: list[Any] = []
         rule_ledger: list[dict[str, Any]] = []
         rule_ledger_summary: dict[str, Any] = {}
         if stage != "extraction":
-            relation_checks, relation_decisions, relation_gaps = evaluate_relations(
-                book, self.rules, source_id=source_id, source_name=source_name)
-            movement_checks, movement_decisions = evaluate_movements(
-                book, source_id=source_id, source_name=source_name,
-                threshold=self.movement_threshold)
-            note_checks, note_decisions, note_gaps = evaluate_notes(
-                book, source_id=source_id, source_name=source_name)
-            note_internal_checks, note_internal_decisions = evaluate_note_internal(
-                book, source_id=source_id, source_name=source_name)
-            checks = [*relation_checks, *note_checks, *note_internal_checks, *movement_checks]
-            candidate_decisions = [
-                *relation_decisions, *note_decisions, *note_internal_decisions, *movement_decisions,
+            execution = RuleExecutor(
+                self.rules, movement_threshold=self.movement_threshold,
+            ).execute(book, source_id=source_id, source_name=source_name)
+            checks = execution.checks
+            candidate_decisions = execution.candidate_decisions
+            relation_gaps = [
+                dict(outcome.gap) for outcome in execution.outcomes
+                if outcome.family == "main_statement" and outcome.gap is not None
+            ]
+            note_gaps = [
+                dict(outcome.gap) for outcome in execution.outcomes
+                if outcome.family == "note_crosscheck" and outcome.gap is not None
             ]
             rule_ledger = build_rule_ledger(
-                self.rule_items, relation_checks, relation_gaps,
+                self.rule_items, execution.outcomes,
             )
             rule_ledger_summary = summarize_rule_ledger(rule_ledger)
+        else:
+            relation_gaps = []
+            note_gaps = []
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
         coverage["reconciliation_items"] = rule_ledger
@@ -148,8 +154,13 @@ class DataOrganizer:
             "check_count": len(checks),
             "numeric_check_count": sum(check.kind == "numeric_reconciliation" for check in checks),
             "note_check_count": sum(check.kind == "note_reconciliation" for check in checks),
-            "note_link_check_count": len(note_checks) if stage != "extraction" else 0,
-            "note_internal_check_count": len(note_internal_checks) if stage != "extraction" else 0,
+            "note_link_check_count": sum(
+                check.kind == "note_reconciliation" and check.category == "附注主表核对"
+                for check in checks
+            ),
+            "note_internal_check_count": sum(
+                check.category == "附注内部勾稽" for check in checks
+            ),
             "movement_check_count": sum(check.kind == "reasonableness" for check in checks),
             "candidate_decision_count": len(candidate_decisions),
             "relation_gap_count": len(relation_gaps) if stage != "extraction" else 0,

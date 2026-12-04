@@ -7,6 +7,7 @@ from audit_core.organizer import DataOrganizerProducer
 from audit_core.organizer.notes import evaluate_notes
 from audit_core.organizer.fact_book import FactBook
 from audit_core.organizer.rules import (
+    RuleExecutor,
     build_rule_ledger,
     load_reconciliation_items,
     summarize_rule_ledger,
@@ -106,6 +107,39 @@ class P3RuleRegistryTests(unittest.TestCase):
         coverage_view = CoverageView.from_envelope(envelope)
         self.assertEqual(161, coverage_view.reconciliationSummary["item_count"])
         self.assertEqual(161, len(coverage_view.ruleLedger))
+
+    def test_rule_executor_is_the_single_family_gateway(self):
+        source = (
+            ROOT / "audit_core" / "organizer" / "pipeline.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("RuleExecutor", source)
+        for direct in (
+            "evaluate_relations(", "evaluate_notes(", "evaluate_note_internal(",
+            "evaluate_movements(",
+        ):
+            self.assertNotIn(direct, source)
+
+        facts = [
+            fact("bs-assets-total", 100),
+            fact("bs-liabilities-total", 60),
+            fact("bs-equity-total", 40),
+        ]
+        from audit_core.organizer.fact_book import FactBook
+        from audit_core.organizer.relations import load_relation_rules
+        rules, _ = load_relation_rules()
+        _, catalog = load_reconciliation_items()
+        owners = catalog["legacy_rule_owners"]
+        for rule in rules:
+            rule["reference_id"] = owners[rule["id"]]
+        result = RuleExecutor(rules).execute(
+            FactBook(FactCollection(facts)),
+            source_id="source",
+            source_name="sample.pdf",
+        )
+        self.assertTrue(result.outcomes)
+        self.assertTrue(all(hasattr(item, "execution_status") for item in result.outcomes))
+        self.assertTrue(any(item.tracked and item.reference_id == "A11"
+                            for item in result.outcomes))
 
     def test_planned_items_and_missing_evidence_are_not_passed(self):
         definitions, _ = load_reconciliation_items()

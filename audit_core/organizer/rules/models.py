@@ -86,3 +86,37 @@ class RuleLedgerEntry:
             "check_keys": list(self.check_keys),
             "legacy_rule_ids": list(self.legacy_rule_ids),
         }
+
+
+@dataclass
+class RuleOutcome:
+    """Internal outcome for one rule-family execution result."""
+
+    reference_id: str
+    rule_id: str
+    family: str
+    applicability_status: str
+    execution_status: str
+    evidence_status: str
+    roles: list[dict[str, Any]] = field(default_factory=list)
+    check: Any | None = None
+    gap: dict[str, Any] | None = None
+    missing_reasons: list[str] = field(default_factory=list)
+    candidate_decisions: list[dict[str, Any]] = field(default_factory=list)
+    tracked: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reference_id": self.reference_id,
+            "rule_id": self.rule_id,
+            "family": self.family,
+            "applicability_status": self.applicability_status,
+            "execution_status": self.execution_status,
+            "evidence_status": self.evidence_status,
+            "roles": list(self.roles),
+            "check_key": getattr(self.check, "key", "") if self.check is not None else "",
+            "gap": dict(self.gap) if self.gap else None,
+            "missing_reasons": list(self.missing_reasons),
+            "candidate_decisions": list(self.candidate_decisions),
+            "tracked": self.tracked,
+        }

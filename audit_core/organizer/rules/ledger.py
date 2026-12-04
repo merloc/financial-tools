@@ -4,27 +4,65 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
-from .models import RuleDefinition, RuleLedgerEntry
+from .models import RuleDefinition, RuleLedgerEntry, RuleOutcome
 
 
 def build_rule_ledger(definitions: Iterable[RuleDefinition],
-                      checks: Iterable[Any],
-                      gaps: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    checks_by_reference: dict[str, list[Any]] = {}
-    for check in checks:
-        reference_id = str((getattr(check, "metadata", {}) or {}).get("reference_id") or "")
-        if reference_id:
-            checks_by_reference.setdefault(reference_id, []).append(check)
-    gaps_by_reference: dict[str, list[dict[str, Any]]] = {}
-    for gap in gaps:
-        reference_id = str(gap.get("reference_id") or "")
-        if reference_id:
-            gaps_by_reference.setdefault(reference_id, []).append(dict(gap))
+                      outcomes: Iterable[RuleOutcome],
+                      gaps: Iterable[dict[str, Any]] | None = None
+                      ) -> list[dict[str, Any]]:
+    outcomes = list(outcomes)
+    if gaps is not None:
+        # Compatibility adapter for callers that still provide checks/gaps.
+        # Production DataOrganizer passes RuleOutcome only.
+        converted = []
+        for outcome in outcomes:
+            if isinstance(outcome, RuleOutcome):
+                converted.append(outcome)
+            else:
+                reference_id = str(
+                    (getattr(outcome, "metadata", {}) or {}).get("reference_id") or ""
+                )
+                converted.append(RuleOutcome(
+                    reference_id=reference_id,
+                    rule_id=str(getattr(outcome, "display_id", "") or getattr(outcome, "key", "")),
+                    family="legacy",
+                    applicability_status="applicable",
+                    execution_status="executed",
+                    evidence_status="complete",
+                    check=outcome,
+                    tracked=bool(reference_id),
+                ))
+        for gap in gaps:
+            reference_id = str(gap.get("reference_id") or "")
+            converted.append(RuleOutcome(
+                reference_id=reference_id,
+                rule_id=str(gap.get("rule_id") or ""),
+                family="legacy",
+                applicability_status="applicable",
+                execution_status="data_missing",
+                evidence_status="missing",
+                gap=dict(gap),
+                missing_reasons=list(gap.get("reasons") or (gap.get("reason"),)),
+                tracked=bool(reference_id),
+            ))
+        outcomes = converted
+    outcomes_by_reference: dict[str, list[RuleOutcome]] = {}
+    for outcome in outcomes:
+        if outcome.tracked and outcome.reference_id:
+            outcomes_by_reference.setdefault(outcome.reference_id, []).append(outcome)
 
     ledger = []
     for definition in definitions:
-        matching_checks = checks_by_reference.get(definition.reference_id, [])
-        matching_gaps = gaps_by_reference.get(definition.reference_id, [])
+        matching_outcomes = outcomes_by_reference.get(definition.reference_id, [])
+        matching_checks = [
+            outcome.check for outcome in matching_outcomes
+            if outcome.check is not None
+        ]
+        missing_outcomes = [
+            outcome for outcome in matching_outcomes
+            if outcome.execution_status in {"data_missing", "review_required", "implementation_error"}
+        ]
         roles = [
             {
                 "role": role.role,
@@ -70,11 +108,11 @@ def build_rule_ledger(definitions: Iterable[RuleDefinition],
                 "status": "bound",
                 "fact_ids": sorted(set(evidence_ids)),
             })
-        elif matching_gaps:
+        elif missing_outcomes:
             reasons = sorted({
                 str(reason)
-                for gap in matching_gaps
-                for reason in gap.get("reasons") or (gap.get("reason"),)
+                for outcome in missing_outcomes
+                for reason in outcome.missing_reasons
                 if reason
             })
             entry = RuleLedgerEntry(
@@ -87,6 +125,20 @@ def build_rule_ledger(definitions: Iterable[RuleDefinition],
                 roles=roles,
                 missing_reasons=reasons or ["evidence_incomplete"],
                 check_keys=[],
+                legacy_rule_ids=list(definition.legacy_rule_ids),
+            )
+            for outcome in missing_outcomes:
+                entry.roles.extend(outcome.roles)
+        elif any(outcome.execution_status == "not_applicable" for outcome in matching_outcomes):
+            entry = RuleLedgerEntry(
+                reference_id=definition.reference_id,
+                category=definition.category,
+                implementation_status="implemented",
+                applicability_status="not_applicable",
+                execution_status="not_applicable",
+                evidence_status="missing",
+                roles=roles,
+                missing_reasons=["target_or_scope_not_observed"],
                 legacy_rule_ids=list(definition.legacy_rule_ids),
             )
         else:
