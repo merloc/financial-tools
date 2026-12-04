@@ -469,14 +469,17 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
             fact.currency,
             fact.unit,
             str(evidence.get("raw_label") or ""),
-            str(evidence.get("row_index") or ""),
             fact.raw_amount,
             str(fact.value),
         )
         grouped.setdefault(key, []).append(fact)
     unique = []
     for group in grouped.values():
-        unique.append(group[0])
+        first_table_id = str(group[0].evidence.get("table_id") or "")
+        unique.extend(
+            fact for fact in group
+            if str(fact.evidence.get("table_id") or "") == first_table_id
+        )
     return unique
 
 
