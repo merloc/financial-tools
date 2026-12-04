@@ -477,6 +477,18 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         table_ids = {
             str(fact.evidence.get("table_id") or "") for fact in group
         }
+        if len(table_ids) <= 1:
+            unique.extend(group)
+            continue
+        titled_table_ids = {
+            table_id for table_id in table_ids
+            if str(getattr(table_by_id.get(table_id), "title", "") or "").strip()
+        }
+        pages = {fact.page for fact in group}
+        should_deduplicate = len(pages) == 1 or len(titled_table_ids) == 1
+        if not should_deduplicate:
+            unique.extend(group)
+            continue
         selected_table_id = max(table_ids, key=lambda table_id: (
             bool(getattr(table_by_id.get(table_id), "title", "")),
             getattr(table_by_id.get(table_id), "statement_type", "未知表格") != "未知表格",
