@@ -187,7 +187,13 @@ def _add_note_nodes(
         first_page = canonical.page if canonical is not None else None
         if canonical is None:
             node_id = _stable_id(
-                "NODE-NOTE", head.page, sequence_reference, head.title, head.scope,
+                "NODE-NOTE",
+                head.page,
+                head.start,
+                head.physical_reference,
+                sequence_reference,
+                head.title,
+                head.scope,
             )
             node = structure.add_node(StructureNode(
                 node_id=node_id,
@@ -211,7 +217,13 @@ def _add_note_nodes(
         if not head.continuation and head.page == canonical.page:
             continue
         node_id = _stable_id(
-            "NODE-NOTE-CONT", head.page, sequence_reference, head.title, head.scope,
+            "NODE-NOTE-CONT",
+            head.page,
+            head.start,
+            head.physical_reference,
+            sequence_reference,
+            head.title,
+            head.scope,
         )
         for field in ("scope", "period", "currency", "unit"):
             if context.get(field) in {"", "unknown"}:

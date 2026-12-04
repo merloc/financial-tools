@@ -230,6 +230,38 @@ class R1TableContextTests(unittest.TestCase):
         self.assertIn("其他应收款", path)
         self.assertNotIn("第十二节", path)
 
+    def test_repeated_continuation_heading_on_one_page_gets_unique_node_ids(self):
+        page = DocumentPage(
+            page_number=30,
+            raw="54 公司财务报表项目附注（续）\n(1) 项目一\n54 公司财务报表项目附注（续）\n(2) 项目二",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("54", 60, 35, 20, 18),
+                _word("公司财务报表项目附注（续）", 85, 35, 275, 18),
+                _word("(1) 项目一", 90, 70, 140, 18),
+                _word("54", 60, 150, 20, 18),
+                _word("公司财务报表项目附注（续）", 85, 150, 275, 18),
+                _word("(2) 项目二", 90, 185, 140, 18),
+            ],
+        )
+        navigation = {"targets": [{"name": "附注", "pages": [30]}]}
+
+        structure = build_document_structure(
+            [page],
+            navigation=navigation,
+            document_sha256="sha",
+        )
+
+        node_ids = [node.node_id for node in structure.nodes]
+        self.assertEqual(len(node_ids), len(set(node_ids)))
+        self.assertEqual(
+            1,
+            sum(node.kind == "note_continuation" for node in structure.nodes),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
