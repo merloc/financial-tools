@@ -5,6 +5,7 @@ from decimal import Decimal
 from collections import Counter
 from typing import Any, Iterable
 
+from audit_core.config import load_config
 from audit_core.contracts.results import (
     CheckResult,
     ProcessingContext,
@@ -80,6 +81,14 @@ class DataOrganizer:
     def __init__(self, terminology: Any = None, *, rules_path: str | None = None,
                  movement_threshold: Decimal = Decimal("1")):
         self.terminology = terminology
+        context_config = load_config("context_rules").payload
+        self.enforce_context_gate = bool(
+            (context_config.get("fact_context_gate") or {}).get("enabled", True)
+        )
+        extraction_config = load_config("extraction_policy").payload
+        self.note_link_enabled = bool(
+            (extraction_config.get("r1") or {}).get("note_link_enabled", True)
+        )
         self.rule_items, self.reconciliation_catalog_meta = load_reconciliation_items()
         if rules_path:
             self.rules, self.rules_meta = load_relation_rules(rules_path)
@@ -109,10 +118,14 @@ class DataOrganizer:
             emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
         if not isinstance(collection, FactCollection):
             collection = FactCollection.from_dict(dict(collection or {}))
-        book = FactBook(collection)
-        note_link_ledger, _ = build_note_link_ledger(
-            collection.facts, collection.facts, apply_links=False,
+        book = FactBook(
+            collection, enforce_context_gate=self.enforce_context_gate,
         )
+        note_link_ledger = []
+        if self.note_link_enabled:
+            note_link_ledger, _ = build_note_link_ledger(
+                collection.facts, collection.facts, apply_links=False,
+            )
         source_id = str(source.get("id") or "")
         source_name = str(source.get("name") or "")
         checks: list[CheckResult] = []
@@ -168,6 +181,7 @@ class DataOrganizer:
             "blocked_context_reasons": dict(Counter(
                 reason for _, reason in book.blocked_facts
             )),
+            "context_gate_enabled": self.enforce_context_gate,
             "pending_count": len(collection.pending),
             "check_count": len(checks),
             "numeric_check_count": sum(check.kind == "numeric_reconciliation" for check in checks),
@@ -189,6 +203,7 @@ class DataOrganizer:
                 item["status"] for item in note_link_ledger
             )),
             "note_link_ledger": note_link_ledger,
+            "note_link_enabled": self.note_link_enabled,
             "rules": self.rules_meta,
             "reconciliation_catalog": self.reconciliation_catalog_meta,
             "rule_ledger_summary": rule_ledger_summary,

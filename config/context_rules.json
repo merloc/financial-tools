@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "rules_version": "2026.12.04",
+  "fact_context_gate": {
+    "enabled": true,
+    "require_context_path": true,
+    "require_statement_type": true,
+    "require_period": true,
+    "require_scope": true,
+    "require_currency_and_unit": true
+  },
   "statement_inference": {
     "min_matched_rows": 2,
     "min_exact_score": 0.98,

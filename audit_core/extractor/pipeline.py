@@ -12,6 +12,7 @@ from .reader import coerce_pages
 from .sections import build_sections
 from .table_context import apply_table_contexts
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
+from audit_core.extraction.coverage import load_extraction_policy
 from observability.contracts import LogEmitter, emit_safely
 
 
@@ -27,6 +28,7 @@ class GenericExtractionPipeline:
     def __init__(self, terminology=None, grammar_path=None, profile_hints=None):
         self.terminology = terminology
         self.profile_hints = dict(profile_hints or {})
+        self.r1_policy = dict(load_extraction_policy().get("r1") or {})
         self.grammar, self.grammar_meta = load_grammar(grammar_path)
 
     def run(self, path=None, source=None, meta=None, pages=None, prepared=None,
@@ -75,7 +77,7 @@ class GenericExtractionPipeline:
         stage_started = perf_counter()
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
         grid_seconds = round(perf_counter() - stage_started, 3)
-        if structure:
+        if structure and bool(self.r1_policy.get("table_context_inheritance_enabled", True)):
             structure = apply_table_contexts(tables, structure)
         document_sha256 = str(
             source.get("sha256")

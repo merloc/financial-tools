@@ -498,6 +498,46 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
             }
             _inherit_continuation_headers(table, previous)
         by_signature[signature] = table
+    for index, table in enumerate(tables):
+        if table.continuation_of or index == 0:
+            continue
+        previous = tables[index - 1]
+        if (
+            previous.page is None or table.page != previous.page + 1
+            or str(table.evidence[0].get("note_reference") or "")
+            or not str(previous.evidence[0].get("note_reference") or "")
+        ):
+            continue
+        previous_labels = {normalize_text(row.label) for row in previous.rows if row.label}
+        labels = {normalize_text(row.label) for row in table.rows if row.label}
+        overlap = previous_labels & labels
+        if len(overlap) < 2:
+            continue
+        parent_page = page_by_number.get(previous.page)
+        parent_text = str(
+            parent_page.raw or parent_page.text or ""
+        ) if parent_page is not None else ""
+        inherited_title = str(previous.evidence[0].get("note_title") or previous.title)
+        if "分部信息" in parent_text:
+            inherited_title = "分部信息"
+        if normalize_text(table.title) in {"第十二节", "财务报表附注"}:
+            table.title = inherited_title
+        table.continuation_of = previous.id
+        table.evidence[0].update({
+            "note_reference": previous.evidence[0].get("note_reference", ""),
+            "note_title": inherited_title,
+            "note_physical_reference": previous.evidence[0].get("note_physical_reference", ""),
+            "continuation": True,
+            "continuation_link": {
+                "parent_table_id": previous.id,
+                "basis": "adjacent_page_and_row_label_overlap",
+                "overlap_labels": sorted(overlap),
+            },
+        })
+        table.scope = previous.scope if table.scope == "unknown" else table.scope
+        table.currency = table.currency or previous.currency
+        table.unit = table.unit or previous.unit
+        _inherit_continuation_headers(table, previous)
     diagnostics = {
         "producer": "generic_note_extractor",
         "note_head_count": len(heads),
@@ -795,7 +835,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 },
             )
             note_facts.append(fact)
-    linked = _link_main_facts(note_facts, main_facts)
+    r1_policy = dict(load_extraction_policy().get("r1") or {})
+    linked = (
+        _link_main_facts(note_facts, main_facts)
+        if bool(r1_policy.get("note_link_enabled", True)) else 0
+    )
     internal_groups = _attach_internal_components(note_facts, tables)
     diagnostics = {
         "producer": "generic_note_extractor",
@@ -875,7 +919,12 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
         default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
         default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
     )
-    final_structure = apply_table_contexts(tables, structure) if structure else {}
+    r1_policy = dict(load_extraction_policy().get("r1") or {})
+    final_structure = (
+        apply_table_contexts(tables, structure)
+        if structure and bool(r1_policy.get("table_context_inheritance_enabled", True))
+        else dict(structure or {})
+    )
     entity = str(meta.get("company") or source.get("company") or "unknown")
     document_sha256 = str(
         source.get("sha256")

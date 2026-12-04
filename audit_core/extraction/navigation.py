@@ -165,8 +165,11 @@ def _numeric_word(value):
 
 def _page_code(value):
     raw = str(value or "").replace(" ", "").replace(",", "")
-    if PAGE_NUMBER.fullmatch(raw) and not raw.startswith("0"):
-        return int(raw) if raw.isdigit() else raw.upper()
+    if raw.isdigit() and PAGE_NUMBER.fullmatch(raw):
+        number = int(raw)
+        return number if number > 0 else None
+    if ROMAN.fullmatch(raw):
+        return raw.upper()
     return None
 
 
@@ -203,7 +206,19 @@ def _ocr_attached(page):
     return alternative.get("words") or [], float(alternative.get("confidence") or 0), alternative.get("method", PDF_OCR)
 
 
-def _page_has_toc_clue(page):
+def _right_column_page_count(page, policy=DEFAULT_NAVIGATION_POLICY):
+    width = float(page.get("width") or 0)
+    count = 0
+    for word in page.get("words") or []:
+        bbox = word.get("bbox")
+        if not bbox or _page_code(word.get("text")) is None:
+            continue
+        if not width or float(bbox[0]) >= width * policy.page_number_column_ratio:
+            count += 1
+    return count
+
+
+def _page_has_toc_clue(page, policy=DEFAULT_NAVIGATION_POLICY):
     lines = _page_lines(page)
     compacted = [compact(line) for line in lines]
     if any(line.lower() in TOC_HEADINGS for line in compacted[:20]):
@@ -220,7 +235,11 @@ def _page_has_toc_clue(page):
         bool(classify_title(line)) and 2 <= len(compact(line)) <= 45
         for line in compacted[:100]
     )
-    return standalone_targets >= 2 and numbered >= 2 and not any(amount_tokens(line) for line in compacted[12:80])
+    if standalone_targets >= 2 and numbered >= 2 and not any(amount_tokens(line) for line in compacted[12:80]):
+        return True
+    # Some PDFs use custom font mappings that turn the text layer into
+    # unreadable glyphs while preserving the right-hand page-number column.
+    return _right_column_page_count(page, policy) >= 5
 
 
 def parse_toc_page(page, policy=DEFAULT_NAVIGATION_POLICY):
@@ -314,6 +333,42 @@ def _footer_page_number(page, policy=DEFAULT_NAVIGATION_POLICY):
     return max(candidates)[-1] if candidates else None
 
 
+def _header_page_number(page, policy=DEFAULT_NAVIGATION_POLICY):
+    width = float(page.get("width") or 0)
+    height = float(page.get("height") or 0)
+    candidates = []
+    for source in (page.get("words") or [], (page.get("ocr_alternative") or {}).get("words") or []):
+        for word in source:
+            box = word.get("bbox")
+            code = _page_code(word.get("text"))
+            if not box or not isinstance(code, int) or code > 500:
+                continue
+            if not height or float(box[3]) > height * 0.16:
+                continue
+            if width and float(box[0]) < width * 0.42:
+                continue
+            candidates.append((float(box[1]), -float(box[0]), code))
+    return max(candidates)[-1] if candidates else None
+
+
+def _printed_page_number(page, policy=DEFAULT_NAVIGATION_POLICY):
+    page_number = page.get("page")
+    candidates = []
+    footer = _footer_page_number(page, policy)
+    header = _header_page_number(page, policy)
+    if footer is not None:
+        candidates.append(("footer", footer))
+    if header is not None:
+        candidates.append(("header", header))
+    if not candidates:
+        return None, ""
+    source, code = min(
+        candidates,
+        key=lambda item: abs(int(item[1]) - int(page_number or item[1])),
+    )
+    return code, source
+
+
 def _with_ocr(page, path=None, document=None, ocr_page=None):
     if page.get("ocr_alternative") or page.get("toc_ocr"):
         return True
@@ -356,10 +411,13 @@ def _rank_toc_pages(pages, entries_by_page):
 
 
 def _find_financial_entry(entries):
-    for entry in entries:
-        if entry.get("category") == "财务报告":
-            return entry
-    return None
+    candidates = [
+        entry for entry in entries if entry.get("category") == "财务报告"
+    ]
+    return next(
+        (entry for entry in candidates if isinstance(entry.get("printed_page"), int)),
+        candidates[0] if candidates else None,
+    )
 
 
 def _title_on_page(page, target):
@@ -379,6 +437,53 @@ def _title_on_page(page, target):
             if cleaned in wanted or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted)):
                 return True
     return False
+
+
+def _title_line_on_page(page, target):
+    if not page:
+        return ""
+    wanted = TARGET_ALIASES.get(target, (target,))
+    for line in _page_lines(page)[:55]:
+        title = compact(line)
+        if len(title) > 48:
+            continue
+        if target in TARGET_ORDER[:4] and statement_title(title) == target:
+            return line
+        if target == "附注" and statement_title(title) == "附注":
+            return line
+        if target == "补充资料":
+            cleaned = title.removeprefix("附录:").removeprefix("附錄:")
+            if cleaned in wanted or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted)):
+                return line
+    return ""
+
+
+def _discover_body_target_entries(pages, *, lower_page=None, excluded_pages=()):
+    excluded = set(excluded_pages or ())
+    entries = []
+    for target in TARGET_ORDER:
+        for page in pages:
+            number = page.get("page")
+            if number is None or number in excluded:
+                continue
+            if lower_page is not None and number <= lower_page:
+                continue
+            title = _title_line_on_page(page, target)
+            if not title:
+                continue
+            entries.append({
+                "title": target,
+                "raw_title": title,
+                "category": target,
+                "printed_page": None,
+                "source_pdf_page": number,
+                "bbox": [],
+                "method": page.get("method", "unknown"),
+                "confidence": round(float(page.get("confidence") or 0), 3),
+                "number_method": "body_title_discovery",
+            })
+            break
+    return entries
 
 
 def _search_target_page(pages, target, expected=None, radius=20, lower=None, upper=None):
@@ -412,14 +517,27 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
         category = entry.get("category")
         if category in TARGET_ORDER and category not in target_entries:
             target_entries[category] = entry
-    foot = _footer_page_number(next((page for page in pages if page.get("page") == detailed_page), {}), policy)
-    base_offset = detailed_page - foot if detailed_page and isinstance(foot, int) else None
+    printed_page, printed_page_source = _printed_page_number(
+        next((page for page in pages if page.get("page") == detailed_page), {}), policy,
+    )
+    base_offset = detailed_page - printed_page if detailed_page and isinstance(printed_page, int) else None
     expected_mapping = {}
     if base_offset is not None:
         for target, entry in target_entries.items():
             printed = entry.get("printed_page")
             if isinstance(printed, int):
                 expected_mapping[target] = printed + base_offset
+
+    search_lower = (detailed_page or 1) + 1
+    if (
+        financial_entry
+        and isinstance(financial_entry.get("printed_page"), int)
+        and base_offset is not None
+    ):
+        search_lower = max(
+            search_lower,
+            int(financial_entry["printed_page"]) + int(base_offset) - 1,
+        )
 
     starts, methods = {}, {}
     for target, entry in target_entries.items():
@@ -429,7 +547,7 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
             expected = printed + base_offset
         start, method = _search_target_page(
             pages, target, expected=expected, radius=policy.target_search_radius,
-            lower=(detailed_page or 1) + 1,
+            lower=search_lower,
         )
         if start is not None:
             starts[target] = start
@@ -521,7 +639,8 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
     ranges.sort(key=lambda item: (item.get("pdf_start_page") is None,
                                   item.get("pdf_start_page") or 0,
                                   TARGET_ORDER.index(item["name"]) if item["name"] in TARGET_ORDER else 99))
-    return ranges, {"base_offset": base_offset, "footer_printed_page": foot,
+    return ranges, {"base_offset": base_offset, "footer_printed_page": printed_page,
+                    "printed_page_source": printed_page_source,
                     "detailed_toc_pdf_page": detailed_page,
                     "financial_entry": financial_entry,
                     "anchor_probes": anchor_probes,
@@ -642,7 +761,7 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
     entries_by_page = {}
     toc_candidates = []
     for index, page in enumerate(pages):
-        if not _page_has_toc_clue(page):
+        if not _page_has_toc_clue(page, policy):
             continue
         # Front pages are preferred, but a financial-report sub-TOC may occur
         # much later in the document.
@@ -659,8 +778,19 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
     pending_toc_ocr = []
     for page in toc_candidates:
         entries = entries_by_page.get(page.get("page"), [])
-        if _entry_has_number(entries) < 1 or sum(bool(entry.get("category")) for entry in entries) < 1:
+        financial_without_page = any(
+            entry.get("category") == "财务报告"
+            and not isinstance(entry.get("printed_page"), int)
+            for entry in entries
+        )
+        if (
+            _entry_has_number(entries) < 1
+            or sum(bool(entry.get("category")) for entry in entries) < 1
+            or financial_without_page
+        ):
             if defer_ocr:
+                if len(pending_toc_ocr) >= toc_ocr_budget:
+                    break
                 pending_toc_ocr.append(page.get("page"))
                 continue
             if len(used_toc_ocr) >= toc_ocr_budget:
@@ -684,8 +814,91 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
     if detailed_page and detailed_page == main_toc_page and not any(entry.get("category") in TARGET_ORDER[:4] for entry in detailed_entries):
         detailed_page = financial_pages[0] if financial_pages else detailed_page
         detailed_entries = entries_by_page.get(detailed_page, [])
+    discovery_lower = detailed_page
+    if financial_entry and isinstance(financial_entry.get("printed_page"), int):
+        source_page = financial_entry.get("source_pdf_page")
+        source_page_data = next(
+            (page for page in pages if page.get("page") == source_page), {},
+        )
+        source_printed, _ = _printed_page_number(source_page_data, policy)
+        if source_page and isinstance(source_printed, int):
+            discovery_lower = (
+                int(financial_entry["printed_page"]) + int(source_page) - int(source_printed)
+            )
+    discovered_entries = _discover_body_target_entries(
+        pages, lower_page=discovery_lower,
+        excluded_pages=set(main_pages + financial_pages + detailed_pages),
+    )
+    discovered_categories = {entry.get("category") for entry in discovered_entries}
+    detailed_entries = [
+        *[
+            entry for entry in detailed_entries
+            if entry.get("category") not in discovered_categories
+            or isinstance(entry.get("printed_page"), int)
+        ],
+        *discovered_entries,
+    ]
+    if discovery_lower is not None:
+        detailed_entries = [
+            entry for entry in detailed_entries
+            if not (
+                entry.get("category") in TARGET_ORDER[:4]
+                and not isinstance(entry.get("printed_page"), int)
+                and entry.get("category") not in discovered_categories
+            )
+        ]
+    all_entries.extend(
+        entry for entry in discovered_entries
+        if entry not in all_entries
+    )
 
     targets, mapping = _target_ranges(pages, detailed_entries, detailed_page, financial_entry, all_entries, policy)
+    anchor_probes = list(mapping.get("anchor_probes") or [])
+    anchor_candidates = list(mapping.get("anchor_candidates") or [])
+    if financial_entry and not any(
+        entry.get("category") in TARGET_ORDER[:4] for entry in detailed_entries
+    ):
+        source_page = financial_entry.get("source_pdf_page")
+        printed = financial_entry.get("printed_page")
+        source_page_data = next(
+            (page for page in pages if page.get("page") == source_page), {},
+        )
+        source_printed, _ = _printed_page_number(source_page_data, policy)
+        expected = (
+            int(printed) + int(source_page) - int(source_printed)
+            if isinstance(printed, int) and source_page and isinstance(source_printed, int)
+            else None
+        )
+        if expected is not None and expected in {
+            page.get("page") for page in pages
+        } and expected not in pending_toc_ocr:
+            pending_toc_ocr.append(expected)
+        if expected is not None:
+            probe_pages = [
+                number for offset in (0, 1, 2, 3, 5, 8)
+                for number in [int(expected) + offset]
+                if number in {page.get("page") for page in pages}
+            ]
+            probe = {
+                "target": "财务报告",
+                "entry_title": financial_entry.get("raw_title") or "财务报告",
+                "printed_page": printed,
+                "estimated_pdf_page": expected,
+                "page_offset": mapping.get("base_offset"),
+                "candidate_pages": probe_pages,
+                "status": "planned",
+                "confidence": 0.6,
+                "evidence": {
+                    "mapping_method": "financial_report_range_probe",
+                    "base_offset": mapping.get("base_offset"),
+                },
+            }
+            mapping.setdefault("anchor_probes", []).append(probe)
+            mapping["anchor_candidates"] = sorted({
+                number
+                for item in mapping.get("anchor_probes") or []
+                for number in item.get("candidate_pages") or []
+            })
     anchor_probes = list(mapping.get("anchor_probes") or [])
     anchor_candidates = list(mapping.get("anchor_candidates") or [])
     return {

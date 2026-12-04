@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pymupdf as fitz
 
 from audit_core.extraction.coverage import analyze_document_coverage
-from audit_core.extraction.navigation import NavigationPolicy, locate_report
+from audit_core.extraction.navigation import NavigationPolicy, _find_financial_entry, locate_report
 from audit_core.extraction.ocr_tasks import plan_ocr_graph
 from audit_core.extraction.preparation import prepare_document
 
@@ -56,6 +56,127 @@ def navigation_document():
 
 
 class AnchorCalibrationTests(unittest.TestCase):
+    def test_printed_financial_entry_is_preferred(self):
+        entry = _find_financial_entry([
+            {"category": "财务报告", "printed_page": None},
+            {"category": "财务报告", "printed_page": 109},
+        ])
+        self.assertEqual(109, entry["printed_page"])
+
+    def test_deferred_toc_ocr_respects_budget(self):
+        pages = []
+        for number in range(1, 10):
+            page = blank_page(number)
+            page["words"] = [
+                {"text": f"x{index}", "bbox": [40, 60 + index * 14, 100, 72 + index * 14]}
+                for index in range(6)
+            ] + [
+                {"text": str(10 + index), "bbox": [530, 60 + index * 14, 550, 72 + index * 14]}
+                for index in range(6)
+            ]
+            pages.append(page)
+        navigation = locate_report(
+            pages, policy=NavigationPolicy(toc_ocr_budget=2), defer_ocr=True,
+        )
+        self.assertEqual(2, len(navigation["ocr"]["toc_candidates"]))
+
+    def test_printed_page_prefers_plausible_header_over_toc_footer_entry(self):
+        pages = navigation_document()
+        page = pages[11]
+        page["words"] = [
+            item for item in page["words"]
+            if item["text"] != "3" or item["bbox"][1] < 200
+        ]
+        page["words"].extend([
+            {"text": "03", "bbox": [540, 25, 550, 37]},
+            {"text": "109", "bbox": [530, 760, 555, 772]},
+        ])
+        navigation = locate_report(
+            pages, policy=NavigationPolicy(), defer_ocr=True,
+        )
+        self.assertEqual(9, navigation["mapping"]["base_offset"])
+        self.assertEqual("header", navigation["mapping"]["printed_page_source"])
+
+    def test_financial_subtoc_page_is_queued_after_main_toc(self):
+        pages = [blank_page(number) for number in range(1, 151)]
+        page = pages[11]
+        page.update({
+            "text": "目录\n财务报告 109",
+            "raw": "目录\n财务报告 109",
+            "words": [
+                {"text": "目录", "bbox": [260, 80, 320, 96]},
+                {"text": "3", "bbox": [540, 25, 550, 37]},
+                {"text": "财务报告", "bbox": [40, 120, 120, 132]},
+                {"text": "109", "bbox": [530, 120, 555, 132]},
+            ],
+        })
+        navigation = locate_report(
+            pages, policy=NavigationPolicy(), defer_ocr=True,
+        )
+        self.assertIn(118, navigation["ocr"]["toc_candidates"])
+        self.assertIn(119, navigation["ocr"]["anchor_candidates"])
+        self.assertIn(123, navigation["ocr"]["anchor_candidates"])
+        self.assertIn(126, navigation["ocr"]["anchor_candidates"])
+
+    def test_body_title_discovery_creates_target_without_subtoc(self):
+        pages = [blank_page(number) for number in range(1, 151)]
+        pages[11].update({
+            "text": "目录\n财务报告 109",
+            "raw": "目录\n财务报告 109",
+            "words": [
+                {"text": "目录", "bbox": [260, 80, 320, 96]},
+                {"text": "03", "bbox": [540, 25, 550, 37]},
+                {"text": "财务报告", "bbox": [40, 120, 120, 132]},
+                {"text": "109", "bbox": [530, 120, 555, 132]},
+            ],
+        })
+        pages[38]["text"] = pages[38]["raw"] = "管理层讨论提及现金流量表但并非报表页"
+        pages[118]["text"] = pages[118]["raw"] = "合并及公司资产负债表\n项目 2024年"
+        navigation = locate_report(
+            pages, policy=NavigationPolicy(), defer_ocr=True,
+        )
+        target = next(item for item in navigation["targets"] if item["name"] == "资产负债表")
+        self.assertEqual(119, target["pdf_start_page"])
+        self.assertEqual("global_fallback", target["mapping_method"])
+        cash_flow = next(
+            (item for item in navigation["targets"] if item["name"] == "现金流量表"),
+            None,
+        )
+        self.assertFalse(cash_flow and cash_flow.get("pdf_start_page") == 39)
+
+    def test_financial_entry_without_page_triggers_toc_ocr(self):
+        pages = [blank_page(number) for number in range(1, 20)]
+        page = pages[4]
+        page.update({
+            "text": "目录\n财务报告",
+            "raw": "目录\n财务报告",
+            "words": [
+                {"text": "目录", "bbox": [260, 80, 320, 96]},
+                {"text": "03", "bbox": [540, 25, 550, 37]},
+                {"text": "财务报告", "bbox": [40, 120, 120, 132]},
+            ],
+        })
+        navigation = locate_report(
+            pages, policy=NavigationPolicy(toc_ocr_budget=2), defer_ocr=True,
+        )
+        self.assertIn(5, navigation["ocr"]["toc_candidates"])
+
+    def test_layout_only_toc_page_becomes_deferred_ocr_candidate(self):
+        page = blank_page(5)
+        page["raw"] = page["text"] = "garbled custom font text"
+        page["words"] = [
+            {"text": f"label-{index}", "bbox": [40, 80 + index * 20, 220, 90 + index * 20]}
+            for index in range(8)
+        ] + [
+            {"text": str(10 + index), "bbox": [530, 80 + index * 20, 550, 90 + index * 20]}
+            for index in range(8)
+        ]
+        navigation = locate_report(
+            [blank_page(number) if number != 5 else page for number in range(1, 8)],
+            policy=NavigationPolicy(toc_ocr_budget=2), defer_ocr=True,
+        )
+        self.assertEqual([5], navigation["ocr"]["toc_candidates"])
+
     def test_toc_offset_emits_five_page_anchor_candidates(self):
         pages = navigation_document()
         navigation = locate_report(

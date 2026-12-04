@@ -443,6 +443,13 @@ def prepare_document(
             page["page"] = index + 1
 
     extraction_policy = load_extraction_policy()
+    r1_policy = dict(extraction_policy.get("r1") or {})
+    structure_tree_enabled = bool(r1_policy.get("structure_tree_enabled", True))
+    anchor_calibration_enabled = bool(
+        r1_policy.get("toc_anchor_calibration_enabled", True)
+    )
+    scan_detection_enabled = bool(r1_policy.get("scan_run_detection_enabled", True))
+    wave_planner_enabled = bool(r1_policy.get("ocr_wave_planner_enabled", True))
     stage = perf_counter()
     if path.suffix.lower() == ".pdf":
         navigation = _prepare_pdf_navigation(
@@ -479,11 +486,13 @@ def prepare_document(
         )))
 
         def execute_wave(graph: dict[str, Any], wave: str, timing_key: str) -> bool:
-            annotate_graph(graph, wave)
+            if wave_planner_enabled:
+                annotate_graph(graph, wave)
             round_graphs.append(graph)
             if not graph.get("targets"):
                 return False
-            wave_budget.record(wave)
+            if wave_planner_enabled:
+                wave_budget.record(wave)
             stage_started = perf_counter()
             execute_ocr_graph(
                 path, pages, graph, ocr_page=ocr_page, policy=extraction_policy,
@@ -495,7 +504,8 @@ def prepare_document(
         graph = plan_ocr_graph(
             pages, page_coverage, navigation=navigation,
             candidate_regions=candidate_regions, policy=extraction_policy,
-            round_number=0, sources={"navigation_toc"}, wave="toc",
+            round_number=0, sources={"navigation_toc"},
+            wave="toc" if wave_planner_enabled else None,
         )
         timings["ocr_planning_seconds"] = round(perf_counter() - stage, 3)
         execute_wave(graph, "toc", "ocr_execution_seconds")
@@ -515,18 +525,62 @@ def prepare_document(
         page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
         timings["ocr_reanalysis_seconds"] = round(perf_counter() - stage, 3)
 
+        for toc_round in range(2):
+            toc_candidates = (navigation.get("ocr") or {}).get("toc_candidates") or []
+            if not toc_candidates:
+                break
+            previous_targets = [
+                item for round_graph in round_graphs
+                for item in round_graph.get("targets") or []
+            ]
+            toc_graph = plan_ocr_graph(
+                pages, page_coverage, navigation=navigation,
+                candidate_regions=candidate_regions, policy=extraction_policy,
+                round_number=len(round_graphs), previous_targets=previous_targets,
+                sources={"navigation_toc"},
+                wave="toc" if wave_planner_enabled else None,
+            )
+            if not toc_graph.get("targets"):
+                break
+            execute_wave(
+                toc_graph, "toc", f"ocr_toc_follow_up_{toc_round + 1}_seconds",
+            )
+            stage = perf_counter()
+            navigation = _prepare_pdf_navigation(
+                path, pages, ocr_page=ocr_page, policy=policy,
+                toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
+                max_front_pages=max_front_pages, defer_ocr=True,
+            )
+            candidate_regions = _candidate_regions(pages, navigation)
+            page_coverage = analyze_document_coverage(
+                pages, regions=candidate_regions, policy=extraction_policy,
+            )
+            page_geometry = [
+                geometry_builder.build(page, coverage)
+                for page, coverage in zip(pages, page_coverage)
+            ]
+            timings[f"ocr_toc_reanalysis_{toc_round + 1}_seconds"] = round(
+                perf_counter() - stage, 3,
+            )
+
         previous_targets = [
             item for round_graph in round_graphs
             for item in round_graph.get("targets") or []
         ]
-        probe_plan = plan_sparse_probes(
-            pages, page_coverage, navigation=navigation,
-            previous_pages={
-                int(item["page"]) for item in previous_targets
-                if item.get("page") is not None
-            },
-            policy=extraction_policy,
-        )
+        if scan_detection_enabled:
+            probe_plan = plan_sparse_probes(
+                pages, page_coverage, navigation=navigation,
+                previous_pages={
+                    int(item["page"]) for item in previous_targets
+                    if item.get("page") is not None
+                },
+                policy=extraction_policy,
+            )
+        else:
+            probe_plan = {
+                "schema_version": 1, "offsets": [], "max_gap": 0,
+                "probes": [], "candidate_pages": [], "skipped": [],
+            }
         navigation["scan_probe"] = probe_plan
         navigation.setdefault("ocr", {}).update({
             "sparse_probe_candidates": list(probe_plan.get("candidate_pages") or []),
@@ -536,7 +590,11 @@ def prepare_document(
             pages, page_coverage, navigation=navigation,
             candidate_regions=candidate_regions, policy=extraction_policy,
             round_number=len(round_graphs), previous_targets=previous_targets,
-            sources={"anchor_probe", "sparse_probe"}, wave="bootstrap",
+            sources=(
+                {"anchor_probe", "sparse_probe"}
+                if anchor_calibration_enabled else {"sparse_probe"}
+            ),
+            wave="bootstrap" if wave_planner_enabled else None,
         )
         bootstrap_executed = execute_wave(
             bootstrap_graph, "bootstrap", "ocr_bootstrap_execution_seconds",
@@ -559,7 +617,10 @@ def prepare_document(
             ]
             timings["ocr_bootstrap_reanalysis_seconds"] = round(perf_counter() - stage, 3)
 
-        scan_runs = detect_scan_runs(pages, page_coverage, navigation=navigation)
+        scan_runs = (
+            detect_scan_runs(pages, page_coverage, navigation=navigation)
+            if scan_detection_enabled else []
+        )
         navigation["scan_runs"] = [run.to_dict() for run in scan_runs]
         previous_targets = [
             item for round_graph in round_graphs
@@ -569,7 +630,11 @@ def prepare_document(
             pages, page_coverage, navigation=navigation,
             candidate_regions=candidate_regions, policy=extraction_policy,
             round_number=len(round_graphs), previous_targets=previous_targets,
-            sources={"scan_run_fill", "coverage", "image_table"}, wave="scan_run",
+            sources=(
+                {"scan_run_fill", "coverage", "image_table"}
+                if scan_detection_enabled else {"coverage", "image_table"}
+            ),
+            wave="scan_run" if wave_planner_enabled else None,
         )
         fill_executed = execute_wave(
             fill_graph, "scan_run", "ocr_scan_run_execution_seconds",
@@ -632,6 +697,7 @@ def prepare_document(
 
         ocr_plan = _combined_ocr_plan(round_graphs, geometry_builder)
         ocr_plan["waves"] = {
+            "enabled": wave_planner_enabled,
             "budget": wave_budget.summary(),
             "graph_counts": wave_counts(round_graphs),
             "process_start_by_wave": dict((ocr_plan.get("execution") or {}).get(
@@ -646,15 +712,19 @@ def prepare_document(
             "deferred_count": int(ocr_plan.get("deferred_count") or 0),
             "execution": dict(ocr_plan.get("execution") or {}),
         })
-        scan_runs = detect_scan_runs(pages, page_coverage, navigation=navigation)
-        navigation["scan_runs"] = [run.to_dict() for run in scan_runs]
-        document_id = "DOC-" + hashlib.sha256(
-            f"{path.name}:{len(pages)}".encode("utf-8")
-        ).hexdigest()[:16]
-        provisional = build_provisional_structure(
-            document_id, navigation=navigation, scan_runs=scan_runs,
+        scan_runs = (
+            detect_scan_runs(pages, page_coverage, navigation=navigation)
+            if scan_detection_enabled else []
         )
-        structure = provisional.to_dict()
+        navigation["scan_runs"] = [run.to_dict() for run in scan_runs]
+        if structure_tree_enabled:
+            document_id = "DOC-" + hashlib.sha256(
+                f"{path.name}:{len(pages)}".encode("utf-8")
+            ).hexdigest()[:16]
+            provisional = build_provisional_structure(
+                document_id, navigation=navigation, scan_runs=scan_runs,
+            )
+            structure = provisional.to_dict()
     else:
         page_geometry = []
     timings["total_seconds"] = round(perf_counter() - started, 3)

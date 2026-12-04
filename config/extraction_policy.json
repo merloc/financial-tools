@@ -1,5 +1,13 @@
 {
   "schema_version": 1,
+  "r1": {
+    "structure_tree_enabled": true,
+    "toc_anchor_calibration_enabled": true,
+    "scan_run_detection_enabled": true,
+    "ocr_wave_planner_enabled": true,
+    "table_context_inheritance_enabled": true,
+    "note_link_enabled": true
+  },
   "numeric_coverage": {
     "min_cjk_characters": 20,
     "min_amount_tokens_for_native": 4,

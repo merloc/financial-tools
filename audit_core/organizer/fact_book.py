@@ -93,12 +93,12 @@ class FactBook:
     values and never chooses the value closest to a target or disclosed amount.
     """
 
-    def __init__(self, collection: FactCollection):
+    def __init__(self, collection: FactCollection, *, enforce_context_gate: bool = True):
         self.collection = collection
         eligible: list[AmountFact] = []
         blocked: list[tuple[AmountFact, str]] = []
         for fact in collection.facts:
-            reason = fact_context_gate(fact)
+            reason = fact_context_gate(fact) if enforce_context_gate else ""
             if reason:
                 blocked.append((fact, reason))
             else:
