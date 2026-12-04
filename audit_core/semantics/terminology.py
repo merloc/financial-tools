@@ -40,6 +40,7 @@ class TerminologyStore:
         self.path = str(path) if path else ""
         self.base_path = str(base_path) if base_path else ""
         self.overlay_path = str(overlay_path) if overlay_path else ""
+        self._match_cache: dict[tuple[str, str, str], tuple[dict, ...]] = {}
 
     @classmethod
     def load(cls, default_path: Path, overlay_path: Path):
@@ -239,6 +240,10 @@ class TerminologyStore:
 
     def match(self, label, statement=None, industry=None):
         """Return exact, normalized and conservative fuzzy candidates."""
+        cache_key = (str(label or ""), str(statement or ""), str(industry or ""))
+        cached = self._match_cache.get(cache_key)
+        if cached is not None:
+            return [dict(item) for item in cached]
         normalized = self.normalize_label(label)
         candidates = []
         for term in self.entries:
@@ -291,4 +296,5 @@ class TerminologyStore:
                 item["match_basis"] == "fuzzy"
                 and (item["match_score"] < AUTO_BIND_MIN_SCORE or margin < 0.08)
             )
+        self._match_cache[cache_key] = tuple(dict(item) for item in candidates)
         return candidates
