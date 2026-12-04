@@ -1,7 +1,7 @@
 # Overview
 
-这是当前生产代码的功能分区和架构边界说明。本文按 2026-12-04 工作区更新，
-覆盖 R0、R1.1-R1.6、OCR 波次、文档结构树、TableContext、规则台账和运行诊断。
+这是当前生产代码的功能分区和架构边界说明。本文按 2026-12-05 工作区更新，
+覆盖 R0、R1.1-R1.8、OCR 波次、文档结构树、页面角色、TableContext、规则台账和运行诊断。
 `tests/`、构建产物、验收输出和运行日志不纳入功能类清单。
 
 名词约定：
@@ -180,7 +180,8 @@ document path / prepared pages
 | `audit_core/extractor/context_rules.py` | `ContextRuleEngine` | 从 `context_rules.json` 解释报表推断、局部角色和非概念标签；抽取代码不再维护标签专用上下文分支。 |
 | `audit_core/config.py` | 无类配置网关 | 通过 `config_manifest.json` 校验配置路径、schema 和 digest；生产 loader 拒绝未登记或 candidate 配置。 |
 | `audit_core/extraction/coverage.py` | `PageCoverage` | 保存页面字符、金额、数字行、表格区域、图片占比、状态和证据，用于判断是否需要 OCR。 |
-| `audit_core/extraction/navigation.py` | `NavigationPolicy` | 定义目录页识别和 OCR 导航策略。 |
+| `audit_core/extraction/navigation.py` | `NavigationPolicy` | 定义目录页识别和 OCR 导航策略；正文发现只从合格页面角色生成目标，重复起点或反序范围进入 `range_issues` 并安全降级。 |
+| `audit_core/extraction/page_roles.py` | `classify_page_role()` | 使用结构化标题、数字行和章节标记区分财务报表索引、管理层讨论、主表、附注、补充资料和叙述页。 |
 | `audit_core/extraction/evidence.py` | 无类融合器 | 融合原生文字和 OCR 证据，按 OCR 新增数字、头部证据和置信度接受区域结果；由 OCR 执行和准备阶段调用。 |
 | `audit_core/extraction/regions.py` | `RegionProvider` | 定义候选区域提供接口。 |
 | `audit_core/extraction/regions.py` | `DeterministicRegionProvider` | 根据文本行、坐标和表格结构生成确定性的候选区域，供抽取准备和诊断使用。 |
@@ -203,7 +204,7 @@ document path / prepared pages
 | `audit_core/extraction/ocr_waves.py` | `OcrWaveBudget` | 约束 `toc / bootstrap / scan_run / numeric` 四个常规逻辑波次，并给任务图和批次打波次标记。 |
 | `audit_core/extraction/ocr_planner.py` | `OcrRequest` | 保留旧 OCR 请求契约，作为统一任务图的兼容入口。 |
 | `audit_core/extraction/ocr_executor.py` | 无类执行器 | 把多个 OCR 目标渲染成 TIFF 批次，调用 Tesseract TSV，解析结果并隔离批次失败；按文件指纹和目标参数缓存成功结果，跨波次整页覆盖后跳过重复区域 OCR。 |
-| `audit_core/extraction/r1_acceptance.py` | `compare_r1_runs()` | 对比旧链和 R1 链的事实数、检查数、附注事实数、OCR 启动数、结构状态和高置信错误门。 |
+| `audit_core/extraction/r1_acceptance.py` | `compare_r1_runs()` | 对比旧链和 R1 链的事实数、检查数、附注事实数、OCR 启动数、结构状态、非法范围、索引误命中、附注截断、伪表、期间绑定率和高置信错误门。 |
 
 ### 通用表格与事实抽取
 
@@ -212,14 +213,14 @@ document path / prepared pages
 | `audit_core/extractor/pipeline.py` | `GenericExtractionPipeline` | 串联表格网格、金额事实和报表章节，输出 `GenericExtractionResult` 和诊断；不生成勾稽结论。 |
 | `audit_core/extractor/structure_tree.py` | `build_provisional_structure()` | 将目录目标和扫描段投影为 provisional 文档树，不生成事实。 |
 | `audit_core/extractor/table_context.py` | `apply_table_contexts()` | 将主表、附注、续表和未知表绑定到 final 结构节点；续表继承父表 scope/currency/unit/period 和 context_path。 |
-| `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息，由表格恢复过程和提取诊断使用。 |
+| `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息；附注模式按连续短标签行块拆表，拒绝叙述正文、法规编号和弱数字行伪表。 |
 | `audit_core/extractor/notes.py` | `NoteHead` | 保存附注标题、编号、范围、页和候选表格信息，由附注事实生产调用。 |
 | `audit_core/extractor/grammar.py` | `GrammarError` | 表示通用表头语法无效；由 `load_grammar()`、表头识别和测试使用。 |
 | `audit_core/extractor/facts.py` | 无类实现 | 从表格金额单元格生成绑定事实和 pending 项；按标签、金额、概念、期间、口径、币种和单位分别记录绑定状态；上下文缺失时只从重复精确行推断报表类型，附注行使用稳定的文档内局部概念和显式原始标签回退。 |
 | `audit_core/extractor/headers.py` | 无类实现 | 识别表题、报表类型、期间、口径、币种和单位，并绑定到列。 |
 | `audit_core/extractor/sections.py` | 无类实现 | 根据表头、期间和页面延续关系构建报表章节。 |
 | `audit_core/extractor/reader.py` | 无类实现 | 把原始页面、准备结果或文档输入统一转换为页面对象。 |
-| `audit_core/extractor/notes.py` | 无类实现 | 发现附注标题、附注表格和附注事实；相邻页行标签重合时建立保守续表，输出未解决证据和链接诊断。 |
+| `audit_core/extractor/notes.py` | 无类实现 | 发现附注标题、同页多个表格块和附注事实；继承页内期间与同注号表头，相邻页行标签重合时建立保守续表，输出未解决证据和链接诊断。 |
 
 ### 抽取 Provider
 
@@ -409,11 +410,11 @@ RuntimeFeaturePolicy 快照
 | canonical 结果 | `application/processing_service.py`、`audit_core/organizer/producer.py`、`audit_core/contracts/results.py` | `ProcessingService` 只保存 `UnifiedResultEnvelope`；查询、复核、导出和验收都从 envelope 读取。 |
 | 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/pipeline.py` | 读取层生成页面和准备结果，通用抽取器生成表格、金额单元格和事实。 |
 | OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
-| R1 目录到结构树 | `navigation.py`、`ocr_probe_planner.py`、`scan_runs.py`、`structure_tree.py`、`table_context.py` | 目录/页码/锚点先恢复主表范围，稀疏探测与覆盖率识别扫描段，随后建立 provisional/final 结构树并绑定 TableContext。 |
+| R1 目录到结构树 | `navigation.py`、`page_roles.py`、`ocr_probe_planner.py`、`scan_runs.py`、`structure_tree.py`、`table_context.py` | 页面角色先排除索引页和管理层标题，目录/页码/锚点恢复合法主表范围；稀疏探测与覆盖率识别扫描段，随后建立 provisional/final 结构树并绑定 TableContext。 |
 | OCR 波次与开关 | `ocr_probe_planner.py`、`ocr_waves.py`、`ocr_tasks.py`、`ocr_executor.py`、`preparation.py` | 目录、bootstrap、扫描段补全和数字复核最多四个常规逻辑波次；同波先规划、去重和拆批，跨波复用缓存，不逐页即时启动。 |
 | 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py`、`organizer/rules/*` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论；范表注册表与台账解释规则是否实现、适用、执行或缺证据。P2 的附注局部概念不绕过组织器证据门槛。 |
 | 上下文事实门 | `table_context.py`、`facts.py`、`FactBook`、`context_rules.json` | 携带 R1 上下文的未知/不完整事实不得进入正式规则；没有 R1 字段的旧事实继续走兼容路径；门禁可在回滚时关闭。 |
-| 附注链接 | `extractor/notes.py`、`organizer/note_links.py`、`organizer/notes.py` | 抽取阶段保留注号、标题和续表证据；组织器生成可重放链接台账并区分 linked/conflict/data_missing。 |
+| 附注链接 | `extractor/grid.py`、`extractor/headers.py`、`extractor/notes.py`、`organizer/note_links.py`、`organizer/notes.py` | 抽取阶段将叙述与表格行块分离，按同页/同注号/续表继承期间和表头；组织器生成可重放链接台账并区分 linked/conflict/data_missing。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
 | 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
@@ -448,8 +449,8 @@ RuntimeFeaturePolicy 快照
 7. `observability/` 为 Web 和批次提供独立会话、结构化事件和故障隔离。
 8. R1 已拆分为目录/锚点、扫描段、probe、OCR 波次、结构树、TableContext 和
    注号链接模块，抽取层不依赖 organizer。
-9. R1 主链具备功能开关、双跑比较、上下文事实门和回滚入口；
-   新华 2024 真实烟测已恢复到 located、final 和附注续表。
+9. R1 主链具备功能开关、页面角色、合法范围降级、双跑比较、上下文事实门和回滚入口；
+   太保 2025、人寿 2024、人保 2025 三份重点年报已完成闭环验证。
 10. 功能分区评级 8.5/10，工厂化评级 7/10；主要剩余问题是配置快照和显式组件工厂。
 
 ## 演进边界
