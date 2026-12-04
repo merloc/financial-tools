@@ -410,8 +410,89 @@ def _infer_row_hierarchy(rows):
             )
 
 
+def _tabular_row_label(label):
+    compact = re.sub(r"\s+", "", str(label or ""))
+    if not compact:
+        return False
+    if len(compact) > 40:
+        return False
+    if any(compact.endswith(marker) for marker in ("。", "；", ";", "！", "？")):
+        return False
+    if any(marker in compact for marker in (
+        "根据《", "以下简称", "本集团按照", "本公司按照",
+    )):
+        return False
+    return not (
+        "年报" in compact
+        and any(marker in compact for marker in ("财务报告", "財務報告"))
+    )
+
+
+def _tabular_row_blocks(amount_rows, *, allow_single_amount):
+    """Return contiguous financial row blocks from a note head."""
+    strong = []
+    for position, (line, label) in enumerate(amount_rows):
+        token_count = len(_line_amount_tokens(line))
+        required = 1 if allow_single_amount else 2
+        if token_count >= required and _tabular_row_label(label):
+            strong.append((position, token_count, (line, label)))
+    if len(strong) < 2:
+        return []
+
+    runs = []
+    current = [strong[0]]
+    for item in strong[1:]:
+        previous_line = current[-1][2][0]
+        line = item[2][0]
+        if line.index - previous_line.index <= 2:
+            current.append(item)
+        else:
+            runs.append(current)
+            current = [item]
+    runs.append(current)
+
+    blocks = []
+    for run in runs:
+        if len(run) < 2:
+            continue
+        multi_amount_rows = sum(item[1] >= 2 for item in run)
+        numeric_tokens = sum(item[1] for item in run)
+        selected_positions = [item[0] for item in run]
+        blocks.append((
+            [(line, label) for _, _, (line, label) in run],
+            {
+                "selected_positions": selected_positions,
+                "selected_rows": len(run),
+                "source_rows": len(amount_rows),
+                "multi_amount_rows": multi_amount_rows,
+                "numeric_tokens": numeric_tokens,
+            },
+        ))
+    return blocks
+
+
+def _tabular_row_block(amount_rows, *, allow_single_amount):
+    """Keep the strongest contiguous financial row block from a note head."""
+    blocks = _tabular_row_blocks(
+        amount_rows, allow_single_amount=allow_single_amount,
+    )
+    if not blocks:
+        return [], {"reason": "too_few_tabular_rows"}
+    selected, evidence = max(
+        blocks,
+        key=lambda item: (
+            item[1]["multi_amount_rows"],
+            item[1]["selected_rows"],
+            item[1]["numeric_tokens"],
+        ),
+    )
+    return selected, evidence
+
+
 def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
-              supplied_statement=None, context_text="", width=0):
+              supplied_statement=None, context_text="", width=0,
+              require_table_geometry=False, explicit_table_evidence=False,
+              inherited_header_lines=None, selected_data_rows=None):
     if not lines:
         return None, "no_lines"
     title_index, statement_type, title, _ = _title_for_lines(lines, grammar)
@@ -421,23 +502,75 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
         title = supplied_title
     start = title_index
     data_groups = _data_groups(lines[start:])
-    amount_rows = [(line, label) for line, label in data_groups]
+    preselected_rows = list(selected_data_rows or [])
+    amount_rows = (
+        preselected_rows
+        if preselected_rows
+        else [(line, label) for line, label in data_groups]
+    )
     if not amount_rows:
         return None, "no_numeric_rows"
-    first_data_index = next((i for i, line in enumerate(lines[start:]) if line.index == amount_rows[0][0].index), 0)
+    signals = grammar["table_signals"]
+    geometry_evidence = {}
+    source_row_count = len(amount_rows)
+    if require_table_geometry and not preselected_rows:
+        selected_rows, selection = _tabular_row_block(
+            amount_rows, allow_single_amount=explicit_table_evidence,
+        )
+        if not selected_rows:
+            return None, "not_tabular_evidence"
+        selected_ratio = len(selected_rows) / max(1, source_row_count)
+        if selected_ratio < 0.25 or (
+            selected_ratio < 0.35 and len(selected_rows) < 3
+        ):
+            return None, "prose_not_table"
+        amount_rows = selected_rows
+        geometry_evidence = {
+            **selection,
+            "selected_ratio": round(selected_ratio, 3),
+            "explicit_table_evidence": bool(explicit_table_evidence),
+        }
+    elif preselected_rows:
+        geometry_evidence = {
+            "selected_positions": [
+                position for position, row in enumerate(data_groups)
+                if row[0].index in {line.index for line, _ in preselected_rows}
+            ],
+            "selected_rows": len(preselected_rows),
+            "source_rows": len(data_groups),
+            "preselected": True,
+            "explicit_table_evidence": bool(explicit_table_evidence),
+        }
+    first_data_index = next(
+        (i for i, line in enumerate(lines[start:]) if line.index == amount_rows[0][0].index),
+        0,
+    )
     header_lines = lines[start:start + first_data_index]
+    if preselected_rows:
+        filtered_headers = []
+        for line in header_lines:
+            amounts = _line_amount_tokens(line)
+            if (
+                not amounts
+                or _is_date_header_line(line, amounts)
+                or _is_split_date_header(line, amounts)
+                or _is_note_header_line(line, amounts)
+            ):
+                filtered_headers.append(line)
+        header_lines = filtered_headers
     tokens_by_line = [(line.index, _line_amount_tokens(line)) for line, _ in amount_rows]
     columns, tolerance = _cluster_columns(tokens_by_line, width, grammar)
-    signals = grammar["table_signals"]
     if not columns:
         return None, "no_aligned_columns"
-    if len(columns) < int(signals["min_data_columns"]):
+    if len(columns) < int(signals["min_data_columns"]) and not explicit_table_evidence:
         return None, "too_few_data_columns"
     if len(amount_rows) < int(signals["min_rows"]):
         return None, "too_few_numeric_rows"
     numeric_ratio = len(amount_rows) / max(1, len(lines[start:]))
-    if numeric_ratio < float(signals["min_numeric_ratio"]):
+    if not preselected_rows and numeric_ratio < float(signals["min_numeric_ratio"]):
         return None, "low_numeric_ratio"
+    if geometry_evidence:
+        geometry_evidence["geometry_columns"] = len(columns)
 
     identity = f"{page_number}:{page_method}:{title}:{lines[start].bbox if start < len(lines) else ''}"
     table_id = "GT-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:14]
@@ -454,6 +587,7 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
                 token.get("estimated") for line in lines for token in line.tokens
             ),
             "method": page_method,
+            "table_geometry": geometry_evidence,
         }],
     )
     fallback_region_id = "NRG-" + hashlib.sha256(
@@ -504,7 +638,14 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
     )
     if not title:
         table.reasons.append("statement_title_unbound")
-    bind_header(table, header_lines, grammar, title=title, context_text=context_text)
+    inherited_header_lines = list(inherited_header_lines or [])
+    binding_headers = [*header_lines, *inherited_header_lines]
+    bind_header(table, binding_headers, grammar, title=title, context_text=context_text)
+    if inherited_header_lines:
+        table.evidence[0]["inherited_header_context_count"] = len(inherited_header_lines)
+        table.evidence[0]["inherited_header_context"] = [
+            line.text for line in inherited_header_lines
+        ]
     if table.statement_type == "未知表格":
         table.reasons.append("statement_title_unbound")
         table.status = "field_pending"

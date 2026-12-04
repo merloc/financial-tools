@@ -18,6 +18,7 @@ import pymupdf as fitz
 from .amounts import amount_tokens
 from .document import _ocr_page, _data_amounts
 from .methods import PDF_OCR, TARGET_OCR
+from .page_roles import classify_page_role, statement_title_matches, structured_statement_target
 from .structure import STATEMENT_ALIASES, compact, statement_title
 
 
@@ -424,17 +425,32 @@ def _title_on_page(page, target):
     if not page:
         return False
     wanted = TARGET_ALIASES.get(target, (target,))
+    role = classify_page_role(page, aliases_by_target=TARGET_ALIASES)["role"]
+    if role == "financial_statement_index":
+        return False
+    if target in TARGET_ORDER[:4] and role in {
+        "management_discussion", "notes", "supplement",
+    }:
+        return False
+    if target == "附注" and role != "notes":
+        return False
+    if target == "补充资料" and role != "supplement":
+        return False
     for line in _page_lines(page)[:55]:
         title = compact(line)
         if len(title) > 48:
             continue
-        if target in TARGET_ORDER[:4] and statement_title(title) == target:
+        if target in TARGET_ORDER[:4] and structured_statement_target(title, TARGET_ALIASES) == target:
             return True
         if target == "附注" and statement_title(title) == "附注":
             return True
         if target == "补充资料":
             cleaned = title.removeprefix("附录:").removeprefix("附錄:")
-            if cleaned in wanted or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted)):
+            if (
+                cleaned in wanted
+                or any(cleaned.endswith(compact(alias)) for alias in wanted)
+                or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted))
+            ):
                 return True
     return False
 
@@ -443,6 +459,8 @@ def _title_line_on_page(page, target):
     if not page:
         return ""
     wanted = TARGET_ALIASES.get(target, (target,))
+    if target in TARGET_ORDER[:4]:
+        return statement_title_matches(page, target, TARGET_ALIASES)
     for line in _page_lines(page)[:55]:
         title = compact(line)
         if len(title) > 48:
@@ -453,7 +471,11 @@ def _title_line_on_page(page, target):
             return line
         if target == "补充资料":
             cleaned = title.removeprefix("附录:").removeprefix("附錄:")
-            if cleaned in wanted or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted)):
+            if (
+                cleaned in wanted
+                or any(cleaned.endswith(compact(alias)) for alias in wanted)
+                or (title.startswith(("附录", "附錄")) and any(alias in title for alias in wanted))
+            ):
                 return line
     return ""
 
@@ -462,6 +484,7 @@ def _discover_body_target_entries(pages, *, lower_page=None, excluded_pages=()):
     excluded = set(excluded_pages or ())
     entries = []
     for target in TARGET_ORDER:
+        candidates = []
         for page in pages:
             number = page.get("page")
             if number is None or number in excluded:
@@ -471,7 +494,21 @@ def _discover_body_target_entries(pages, *, lower_page=None, excluded_pages=()):
             title = _title_line_on_page(page, target)
             if not title:
                 continue
-            entries.append({
+            role = classify_page_role(page, aliases_by_target=TARGET_ALIASES)
+            role_name = role["role"]
+            if target in TARGET_ORDER[:4] and role_name != "main_statement":
+                continue
+            if target == "附注" and role_name != "notes":
+                continue
+            if target == "补充资料" and role_name != "supplement":
+                continue
+            evidence = role.get("evidence") or {}
+            numeric_rows = int(evidence.get("numeric_rows") or 0)
+            score = float(role.get("confidence") or 0)
+            score += min(0.15, numeric_rows / 200)
+            if evidence.get("visual_regions"):
+                score += 0.05
+            candidates.append({
                 "title": target,
                 "raw_title": title,
                 "category": target,
@@ -481,8 +518,20 @@ def _discover_body_target_entries(pages, *, lower_page=None, excluded_pages=()):
                 "method": page.get("method", "unknown"),
                 "confidence": round(float(page.get("confidence") or 0), 3),
                 "number_method": "body_title_discovery",
+                "page_role": role_name,
+                "page_role_confidence": round(float(role.get("confidence") or 0), 3),
+                "evidence_signals": {
+                    **dict(evidence),
+                    "title_evidence": "structured_title",
+                },
+                "candidate_score": round(score, 4),
             })
-            break
+        if candidates:
+            chosen = min(candidates, key=lambda item: (
+                int(item["source_pdf_page"]),
+                -item["candidate_score"],
+            ))
+            entries.append(chosen)
     return entries
 
 
@@ -545,10 +594,16 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
         expected = expected_mapping.get(target)
         if expected is None and isinstance(printed, int) and base_offset is not None:
             expected = printed + base_offset
-        start, method = _search_target_page(
-            pages, target, expected=expected, radius=policy.target_search_radius,
-            lower=search_lower,
-        )
+        if (
+            entry.get("number_method") == "body_title_discovery"
+            and entry.get("source_pdf_page") in page_by_number
+        ):
+            start, method = int(entry["source_pdf_page"]), "body_title_discovery"
+        else:
+            start, method = _search_target_page(
+                pages, target, expected=expected, radius=policy.target_search_radius,
+                lower=search_lower,
+            )
         if start is not None:
             starts[target] = start
             methods[target] = method
@@ -565,6 +620,24 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
             base_offset = offsets.most_common(1)[0][0]
 
     ordered = sorted(starts.items(), key=lambda item: item[1])
+    start_counts = Counter(start for _, start in ordered)
+    range_issues: list[dict[str, object]] = []
+    accepted = [
+        (target, start) for target, start in ordered
+        if start_counts[start] == 1
+    ]
+    for target, start in ordered:
+        if start_counts[start] > 1:
+            range_issues.append({
+                "target": target,
+                "reason": "duplicate_start_page",
+                "start_page": start,
+                "shared_targets": [
+                    name for name, value in ordered if value == start
+                ],
+                "source_page": target_entries[target].get("source_pdf_page"),
+                "page_role": target_entries[target].get("page_role", ""),
+            })
     ranges = []
     anchor_probes = []
 
@@ -611,20 +684,59 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
             })
         return fields
 
-    for index, (target, start) in enumerate(ordered):
-        end = ordered[index + 1][1] - 1 if index + 1 < len(ordered) else (max(page_by_number) if page_by_number else start)
+    for index, (target, start) in enumerate(accepted):
+        end = accepted[index + 1][1] - 1 if index + 1 < len(accepted) else (
+            max(page_by_number) if page_by_number else start
+        )
         if target == "附注" and "补充资料" in starts:
             end = starts["补充资料"] - 1
+        if end < start:
+            range_issues.append({
+                "target": target,
+                "reason": "end_before_start",
+                "start_page": start,
+                "end_page": end,
+            })
+            ranges.append({
+                "name": target, **mapping_fields(target, start),
+                "pdf_start_page": start, "pdf_end_page": None, "pages": [start],
+                "status": "invalid", "range_status": "invalid",
+                "invalid_reason": "end_before_start",
+                "mapping_method": methods.get(target),
+                "entry_title": target_entries[target].get("raw_title"),
+                "entry_pdf_page": target_entries[target].get("source_pdf_page"),
+                "verified_title_pages": [],
+            })
+            continue
         ranges.append({
             "name": target, **mapping_fields(target, start),
             "pdf_start_page": start, "pdf_end_page": end,
             "pages": [number for number in range(start, end + 1) if number in page_by_number],
             "status": "verified" if methods.get(target) == "near_toc_mapping" else "fallback",
+            "range_status": "valid",
             "mapping_method": methods.get(target),
             "entry_title": target_entries[target].get("raw_title"),
             "entry_pdf_page": target_entries[target].get("source_pdf_page"),
             "verified_title_pages": [number for number in range(start, end + 1)
                                      if number in page_by_number and _title_on_page(page_by_number[number], target)],
+        })
+    duplicate_targets = {
+        str(issue["target"]) for issue in range_issues
+        if issue.get("reason") == "duplicate_start_page"
+    }
+    for target, entry in target_entries.items():
+        if target not in duplicate_targets:
+            continue
+        start = starts[target]
+        ranges.append({
+            "name": target, **mapping_fields(target, start),
+            "pdf_start_page": start, "pdf_end_page": None, "pages": [start],
+            "status": "invalid", "range_status": "invalid",
+            "invalid_reason": "duplicate_start_page",
+            "mapping_method": methods.get(target),
+            "entry_title": entry.get("raw_title"),
+            "entry_pdf_page": entry.get("source_pdf_page"),
+            "verified_title_pages": [],
         })
     for target, entry in target_entries.items():
         if target in starts:
@@ -632,7 +744,8 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
         ranges.append({
             "name": target, **mapping_fields(target),
             "pdf_start_page": None, "pdf_end_page": None, "pages": [],
-            "status": "not_found", "mapping_method": "not_found",
+            "status": "not_found", "range_status": "not_found",
+            "mapping_method": "not_found",
             "entry_title": entry.get("raw_title"), "entry_pdf_page": entry.get("source_pdf_page"),
             "verified_title_pages": [],
         })
@@ -643,6 +756,7 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
                     "printed_page_source": printed_page_source,
                     "detailed_toc_pdf_page": detailed_page,
                     "financial_entry": financial_entry,
+                    "range_issues": range_issues,
                     "anchor_probes": anchor_probes,
                     "anchor_candidates": sorted({
                         number for probe in anchor_probes

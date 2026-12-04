@@ -127,6 +127,30 @@ class R1SwitchTests(unittest.TestCase):
         self.assertIn("high_confidence_errors", decision["reasons"])
         self.assertIn("structure_not_final", decision["reasons"])
 
+    def test_dual_run_rejects_invalid_ranges_index_targets_and_pseudo_tables(self):
+        decision = compare_r1_runs(
+            {
+                "fact_count": 100, "check_count": 20, "note_fact_count": 50,
+                "note_period_binding_rate": 0.5,
+            },
+            {
+                "fact_count": 110, "check_count": 22, "note_fact_count": 60,
+                "invalid_range_count": 1,
+                "financial_statement_index_false_target_count": 1,
+                "note_range_truncation_count": 1,
+                "pseudo_table_count": 2,
+                "note_period_binding_rate": 0.4,
+                "structure_status": "final",
+            },
+            min_checks=20,
+        )
+        self.assertFalse(decision["approved"])
+        self.assertIn("invalid_ranges", decision["reasons"])
+        self.assertIn("financial_statement_index_false_targets", decision["reasons"])
+        self.assertIn("note_range_truncations", decision["reasons"])
+        self.assertIn("pseudo_tables", decision["reasons"])
+        self.assertIn("note_period_binding_regressed", decision["reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

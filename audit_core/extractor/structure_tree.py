@@ -27,6 +27,8 @@ def _target_kind(name: str) -> str:
 
 
 def _target_span(target: dict[str, Any]) -> list[int]:
+    if str(target.get("range_status") or "valid") in {"invalid", "not_found"}:
+        return []
     start = target.get("verified_pdf_page") or target.get("pdf_start_page")
     end = target.get("pdf_end_page")
     if start is None:
@@ -36,6 +38,8 @@ def _target_span(target: dict[str, Any]) -> list[int]:
         return []
     if end is None:
         end = start
+    if int(start) > int(end):
+        return []
     return [int(start), int(end)]
 
 
@@ -68,10 +72,19 @@ def build_provisional_structure(
         report,
     ]
     target_nodes = []
+    invalid_targets = []
     for target in (navigation or {}).get("targets") or []:
         name = str(target.get("name") or "")
         span = _target_span(target)
         if not name or not span:
+            if name:
+                invalid_targets.append({
+                    "name": name,
+                    "range_status": target.get("range_status"),
+                    "invalid_reason": target.get("invalid_reason"),
+                    "pdf_start_page": target.get("pdf_start_page"),
+                    "pdf_end_page": target.get("pdf_end_page"),
+                })
             continue
         node_id = _node_id(_target_kind(name), f"{document_id}:{name}:{span[0]}")
         node = StructureNode(
@@ -114,6 +127,7 @@ def build_provisional_structure(
             "basis": "toc_navigation_and_scan_runs",
             "target_count": len(target_nodes),
             "scan_run_count": len(runs),
+            "invalid_targets": invalid_targets,
             "navigation_key": hashlib.sha256(
                 json.dumps(navigation or {}, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
             ).hexdigest()[:16],

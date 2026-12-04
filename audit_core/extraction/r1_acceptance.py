@@ -35,6 +35,13 @@ def compare_r1_runs(
     r1_note_facts = _metric(r1, "note_fact_count")
     legacy_starts = _metric(legacy, "ocr_process_starts")
     r1_starts = _metric(r1, "ocr_process_starts")
+    invalid_ranges = _metric(r1, "invalid_range_count")
+    index_false_targets = _metric(r1, "financial_statement_index_false_target_count")
+    note_truncations = _metric(r1, "note_range_truncation_count")
+    pseudo_tables = _metric(r1, "pseudo_table_count")
+    legacy_period_rate = _metric(legacy, "note_period_binding_rate")
+    r1_period_rate = _metric(r1, "note_period_binding_rate")
+    note_concept_rate = _metric(r1, "note_concept_binding_rate")
     high_confidence_errors = _metric(r1, "high_confidence_error_count")
     reasons: list[str] = []
     if r1_facts < legacy_facts:
@@ -47,6 +54,16 @@ def compare_r1_runs(
         reasons.append("minimum_checks_not_met")
     if high_confidence_errors > 0:
         reasons.append("high_confidence_errors")
+    if invalid_ranges > 0:
+        reasons.append("invalid_ranges")
+    if index_false_targets > 0:
+        reasons.append("financial_statement_index_false_targets")
+    if note_truncations > 0:
+        reasons.append("note_range_truncations")
+    if pseudo_tables > 0:
+        reasons.append("pseudo_tables")
+    if legacy_period_rate > 0 and r1_period_rate < legacy_period_rate:
+        reasons.append("note_period_binding_regressed")
     if r1_starts > legacy_starts and legacy_starts > 0:
         reasons.append("ocr_process_starts_regressed")
     if r1.get("structure_status") not in (None, "", "final"):
@@ -66,6 +83,12 @@ def compare_r1_runs(
                 "check_count": int(r1_checks),
                 "note_fact_count": int(r1_note_facts),
                 "ocr_process_starts": int(r1_starts),
+                "invalid_range_count": int(invalid_ranges),
+                "financial_statement_index_false_target_count": int(index_false_targets),
+                "note_range_truncation_count": int(note_truncations),
+                "pseudo_table_count": int(pseudo_tables),
+                "note_period_binding_rate": r1_period_rate,
+                "note_concept_binding_rate": note_concept_rate,
                 "high_confidence_error_count": int(high_confidence_errors),
                 "structure_status": str(r1.get("structure_status") or ""),
             },

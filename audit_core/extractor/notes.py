@@ -23,7 +23,13 @@ from audit_core.extraction.evidence import summarize_evidence, summarize_pending
 from audit_core.extraction.regions import region_for_bbox, regions_for_page
 
 from .facts import _match_concept, _period_object, row_note_reference
-from .grid import _inherit_continuation_headers, _make_grid, visual_lines
+from .grid import (
+    _data_groups,
+    _inherit_continuation_headers,
+    _make_grid,
+    _tabular_row_blocks,
+    visual_lines,
+)
 from .grammar import load_grammar
 from .headers import normalize_text
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
@@ -396,19 +402,64 @@ def _relaxed_note_grammar(grammar):
     return relaxed
 
 
-def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", default_unit=""):
+def _note_tables_from_head(head: NoteHead, page, grammar, default_currency="", default_unit=""):
     relaxed = _relaxed_note_grammar(grammar)
     page_text = page.raw or page.text or ""
     context = "\n".join([page_text[:220], head.title])
-    table, reason = _make_grid(
-        head.lines, head.page, head.source_method or page.method, relaxed,
-        supplied_title=head.title, supplied_statement=NOTE_STATEMENT,
-        context_text=context, width=page.width,
+    visual = visual_lines(page, grammar)
+    inherited_header_lines = []
+    for line in visual[:head.start]:
+        compact = normalize_text(line.text)
+        if "20" not in compact or len(compact) > 40:
+            continue
+        residual = re.sub(
+            r"20\d{2}|年|度|月|日|12|31|\(|\)|（|）|已重述|\s",
+            "",
+            compact,
+        )
+        if not residual:
+            inherited_header_lines.append(line)
+    inherited_header_lines = inherited_header_lines[-6:]
+    groups = _data_groups(head.lines)
+    explicit_table_evidence = bool(
+        page.visual_table_evidence or getattr(page, "visual_tables", None)
     )
-    if table is None:
-        return None, reason
-    identity = f"{head.scope}:{head.physical_reference}:{head.page}:{head.start}:{head.title}"
-    table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    blocks = _tabular_row_blocks(
+        groups, allow_single_amount=explicit_table_evidence,
+    )
+    if not blocks:
+        return [], "not_tabular_evidence"
+    tables = []
+    rejection_reason = ""
+    for block_index, (selected_rows, block_evidence) in enumerate(blocks):
+        table, reason = _make_grid(
+            head.lines, head.page, head.source_method or page.method, relaxed,
+            supplied_title=head.title, supplied_statement=NOTE_STATEMENT,
+            context_text=context, width=page.width, require_table_geometry=True,
+            explicit_table_evidence=explicit_table_evidence,
+            inherited_header_lines=inherited_header_lines,
+            selected_data_rows=selected_rows,
+        )
+        if table is None:
+            rejection_reason = rejection_reason or reason
+            continue
+        first_line = selected_rows[0][0]
+        identity = (
+            f"{head.scope}:{head.physical_reference}:{head.page}:"
+            f"{head.start}:{first_line.index}:{head.title}"
+        )
+        table.id = "GNOTE-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+        table.evidence[0]["note_table_block_index"] = block_index
+        table.evidence[0]["note_table_block"] = block_evidence
+        _decorate_note_table(
+            table, head, page, context, default_currency=default_currency,
+            default_unit=default_unit,
+        )
+        tables.append(table)
+    return tables, rejection_reason if not tables else ""
+
+
+def _decorate_note_table(table, head, page, context, *, default_currency="", default_unit=""):
     region = region_for_bbox(regions_for_page(page), table.bbox)
     region_id = region.id if region is not None else (
         "NRG-" + hashlib.sha256(f"{table.id}:{table.bbox}".encode("utf-8")).hexdigest()[:12]
@@ -457,7 +508,7 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
         ),
         "page_method": head.source_method,
     })
-    return table, ""
+    return table
 
 
 def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scope="unknown",
@@ -474,13 +525,13 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
         if page is None:
             rejected.append({"page": head.page, "reference": head.reference, "reason": "page_missing"})
             continue
-        table, reason = _note_table_from_head(
+        head_tables, reason = _note_tables_from_head(
             head, page, grammar, default_currency=default_currency, default_unit=default_unit
         )
-        if table is None:
+        if not head_tables:
             rejected.append({"page": head.page, "reference": head.reference, "reason": reason})
             continue
-        tables.append(table)
+        tables.extend(head_tables)
     by_signature: dict[tuple[str, str, str], Any] = {}
     for table in tables:
         signature = (

@@ -131,13 +131,15 @@ class AnchorCalibrationTests(unittest.TestCase):
             ],
         })
         pages[38]["text"] = pages[38]["raw"] = "管理层讨论提及现金流量表但并非报表页"
-        pages[118]["text"] = pages[118]["raw"] = "合并及公司资产负债表\n项目 2024年"
+        pages[118]["text"] = pages[118]["raw"] = (
+            "合并及公司资产负债表\n项目 2024年\n货币资金 100 90\n应收账款 80 70"
+        )
         navigation = locate_report(
             pages, policy=NavigationPolicy(), defer_ocr=True,
         )
         target = next(item for item in navigation["targets"] if item["name"] == "资产负债表")
         self.assertEqual(119, target["pdf_start_page"])
-        self.assertEqual("global_fallback", target["mapping_method"])
+        self.assertEqual("body_title_discovery", target["mapping_method"])
         cash_flow = next(
             (item for item in navigation["targets"] if item["name"] == "现金流量表"),
             None,

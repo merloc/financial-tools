@@ -126,6 +126,26 @@ def _assign_periods(table, header_lines, statement_type, tolerance):
         column = _nearest_column(table, x, tolerance)
         if column is not None:
             assigned.setdefault(column, (year, text))
+    if not assigned and year_locations and len(unique_years) > 1:
+        # A merged period header spans several component columns.  Equal-sized
+        # period blocks are the common note layout; otherwise partition by the
+        # nearest period anchor rather than discarding the header.
+        if len(table.columns) % len(unique_years) == 0:
+            block_size = len(table.columns) // len(unique_years)
+            for index in range(len(table.columns)):
+                year = unique_years[index // block_size]
+                assigned[index] = (year, "")
+        else:
+            anchors = sorted(
+                (x, year, text) for x, year, text in year_locations
+            )
+            for index, column in enumerate(table.columns):
+                if column.x_center is None:
+                    continue
+                x, year, text = min(
+                    anchors, key=lambda item: abs(item[0] - column.x_center),
+                )
+                assigned[index] = (year, text)
     if len(unique_years) == 1:
         # A one-period table can still have several component columns (for
         # example share capital, reserves, retained earnings).  The single
