@@ -123,6 +123,58 @@ class R1TableContextTests(unittest.TestCase):
         self.assertEqual("利润表", tables[0].statement_type)
         self.assertEqual(["年度报告", "财务报告", "合并利润表"], tables[0].context_path)
 
+    def test_untrusted_generic_note_target_does_not_capture_main_statement(self):
+        words = [
+            _word("合并利润表", 250, 40, 240, 22),
+            _word("单位：人民币百万元", 380, 75, 220, 14),
+            _word("2024年度", 480, 110, 80, 14),
+            _word("2023年度", 630, 110, 80, 14),
+            _word("营业收入", 70, 160), _word("100", 480, 160, 70), _word("90", 630, 160, 70),
+            _word("营业支出", 70, 200), _word("60", 480, 200, 70), _word("50", 630, 200, 70),
+            _word("资产总计", 70, 240), _word("40", 480, 240, 70), _word("40", 630, 240, 70),
+        ]
+        main = DocumentPage(
+            page_number=119,
+            raw="合并利润表\n单位：人民币百万元\n后附财务报表附注为本财务报表的组成部分",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+            visual_table_evidence=[{"horizontal": 5, "vertical": 3}],
+        )
+        notes = DocumentPage(
+            page_number=127,
+            raw="财务报表附注\n1.公司基本情况",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("财务报表附注", 230, 20, 180, 18),
+                _word("1.公司基本情况", 60, 60, 180, 18),
+            ],
+        )
+        navigation = {
+            "targets": [{
+                "name": "附注",
+                "pages": [119, 127],
+                "status": "field_pending",
+                "mapping_method": "generic_table_section",
+            }],
+        }
+        structure = build_document_structure(
+            [main, notes],
+            navigation=navigation,
+            document_sha256="sha",
+        )
+        tables, _ = build_table_grids([main, notes], structure=structure)
+
+        self.assertEqual("main_statement", tables[0].context_kind)
+        self.assertEqual("利润表", tables[0].statement_type)
+        note_section = next(node for node in structure.nodes if node.kind == "note_section")
+        self.assertEqual(127, note_section.page)
+
 
 if __name__ == "__main__":
     unittest.main()

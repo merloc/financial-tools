@@ -49,6 +49,11 @@ def _navigation_note_pages(navigation: dict[str, Any] | None) -> list[int]:
     for target in (navigation or {}).get("targets") or []:
         name = str(target.get("name") or "")
         title = str(target.get("entry_title") or target.get("raw_title") or "")
+        if (
+            str(target.get("mapping_method") or "") == "generic_table_section"
+            or str(target.get("status") or "") not in {"verified", "fallback"}
+        ):
+            continue
         if name != "附注" and classify_statement(title) != "附注":
             continue
         pages.update(int(page) for page in target.get("pages") or [] if page is not None)
@@ -58,10 +63,18 @@ def _navigation_note_pages(navigation: dict[str, Any] | None) -> list[int]:
 def _detected_note_pages(pages: list[Any]) -> list[int]:
     """Use an explicit note chapter marker only when navigation is unavailable."""
     start = None
+    marker = re.compile(
+        r"^(?:(?:合并|合併|公司|母公司|本公司))?"
+        r"(?:财务报表附注|財務報表附註)"
+        r"(?:及重大会计政策|及重大會計政策資料)?"
+        r"(?:[（(]续[）)]|[（(]續[）)])?$"
+    )
     for page in pages:
-        compact = normalize_text(_page_text(page))
-        if "财务报表附注" in compact or "財務報表附註" in compact:
-            start = _page_number(page)
+        for line in _page_lines(page)[:30]:
+            if marker.fullmatch(normalize_text(line)):
+                start = _page_number(page)
+                break
+        if start is not None:
             break
     if start is None:
         return []
