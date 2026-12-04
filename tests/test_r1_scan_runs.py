@@ -161,6 +161,9 @@ class ScanRunTests(unittest.TestCase):
             item.get("source") == "sparse_probe"
             for item in prepared.ocr_plan.get("requests") or []
         ))
+        self.assertLessEqual(
+            prepared.ocr_plan["waves"]["budget"]["regular_wave_count"], 4,
+        )
         restored = PreparedDocument.from_dict(prepared.to_dict())
         self.assertEqual(prepared.structure["document_id"], restored.structure["document_id"])
 

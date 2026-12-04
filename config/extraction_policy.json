@@ -47,6 +47,7 @@
     "plan_before_execute": true,
     "deduplicate_targets": true,
     "allow_follow_up": true,
+    "max_regular_ocr_waves": 4,
     "max_follow_up_rounds": 2,
     "deferred_must_resume": true
   },
@@ -72,7 +73,27 @@
     "max_pixels_per_batch": 8000000,
     "max_workers": 2,
     "max_inflight_batches": 2,
-    "single_page_fallback": true
+    "single_page_fallback": true,
+    "result_cache_enabled": true,
+    "result_cache_max_entries": 2048,
+    "profiles": {
+      "toc": {
+        "max_tasks_per_batch": 4,
+        "max_pixels_per_batch": 8000000
+      },
+      "bootstrap": {
+        "max_tasks_per_batch": 6,
+        "max_pixels_per_batch": 10000000
+      },
+      "scan_run": {
+        "max_tasks_per_batch": 8,
+        "max_pixels_per_batch": 12000000
+      },
+      "numeric": {
+        "max_tasks_per_batch": 8,
+        "max_pixels_per_batch": 10000000
+      }
+    }
   },
   "geometry_cache": {
     "enabled": true,

@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
@@ -19,6 +20,42 @@ from audit_core.extraction.evidence import fuse_page_evidence
 from audit_core.extraction.ocr_tasks import OcrResult, OcrTarget
 
 _RENDER_LOCK = threading.Lock()
+_RESULT_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+
+def _cache_key(path: Path, target: dict[str, Any]) -> str | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (
+        f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|"
+        f"{target.get('target_id')}|{target.get('language')}|{target.get('psm')}|"
+        f"{target.get('resolution_scale')}"
+    )
+
+
+def _cached_result(key: str | None) -> OcrResult | None:
+    if not key:
+        return None
+    value = _RESULT_CACHE.pop(key, None)
+    if value is None:
+        return None
+    _RESULT_CACHE[key] = value
+    return OcrResult.from_dict(value)
+
+
+def _store_result(key: str | None, result: OcrResult, max_entries: int) -> None:
+    if not key or result.error or not result.text:
+        return
+    _RESULT_CACHE.pop(key, None)
+    _RESULT_CACHE[key] = result.to_dict()
+    while len(_RESULT_CACHE) > max(1, int(max_entries)):
+        _RESULT_CACHE.popitem(last=False)
+
+
+def clear_ocr_result_cache() -> None:
+    _RESULT_CACHE.clear()
 
 
 def _sanitize_languages(requested: str, available: set[str]) -> str:
@@ -179,6 +216,9 @@ def execute_ocr_graph(
     """Execute one planned graph and fuse all task results back by target id."""
     policy = policy or load_extraction_policy()
     batch_policy = policy.get("ocr_batch") or {}
+    cache_enabled = bool(batch_policy.get("result_cache_enabled", True))
+    cache_max_entries = int(batch_policy.get("result_cache_max_entries", 2048))
+    path = Path(path)
     page_by_number = {
         page.get("page", page.get("page_number")): page
         for page in pages if page.get("page", page.get("page_number")) is not None
@@ -188,6 +228,9 @@ def execute_ocr_graph(
     executed: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     process_starts = 0
+    cache_hits = 0
+    batch_cache: dict[int, list[OcrResult]] = {}
+    batch_uncached_ids: dict[int, set[str]] = {}
     started = time.perf_counter()
     document = None
     try:
@@ -209,8 +252,21 @@ def execute_ocr_graph(
                 for batch in batches:
                     targets = [target_by_id[target_id] for target_id in batch.get("target_ids") or []
                                if target_id in target_by_id]
-                    if targets:
-                        prepared_runs.append((batch, targets))
+                    cached = []
+                    uncached = []
+                    for target in targets:
+                        key = _cache_key(path, target) if cache_enabled else None
+                        result = _cached_result(key)
+                        if result is not None:
+                            cached.append(result)
+                        else:
+                            uncached.append(target)
+                    batch_cache[id(batch)] = cached
+                    batch_uncached_ids[id(batch)] = {
+                        str(target.get("target_id") or "") for target in uncached
+                    }
+                    if uncached:
+                        prepared_runs.append((batch, uncached))
                 futures = []
                 with ThreadPoolExecutor(max_workers=max_workers) as executor:
                     for batch, targets in prepared_runs:
@@ -225,11 +281,30 @@ def execute_ocr_graph(
         for batch in batches:
             targets = [target_by_id[target_id] for target_id in batch.get("target_ids") or []
                        if target_id in target_by_id]
-            if not targets:
+            cached_results = batch_cache.get(id(batch), [])
+            if not targets and not cached_results:
                 continue
+            if id(batch) in batch_cache:
+                uncached_ids = batch_uncached_ids.get(id(batch), set())
+                targets = [
+                    target for target in targets
+                    if str(target.get("target_id") or "") in uncached_ids
+                ]
+            else:
+                uncached_targets = []
+                for target in targets:
+                    key = _cache_key(path, target) if cache_enabled else None
+                    result = _cached_result(key)
+                    if result is not None:
+                        cached_results.append(result)
+                    else:
+                        uncached_targets.append(target)
+                targets = uncached_targets
             parallel_run = next((item for item in batch_runs if item[0] is batch), None)
             if parallel_run is not None:
                 _, _, batch_results = parallel_run
+            elif not targets:
+                batch_results = []
             elif ocr_page is not None:
                 batch_results = []
                 for target in targets:
@@ -275,6 +350,9 @@ def execute_ocr_graph(
                     )
                     for target in targets
                 ]
+            if cached_results:
+                cache_hits += len(cached_results)
+                batch_results = [*cached_results, *batch_results]
             if parallel_run is not None and document is not None:
                 failed_indices = {index for index, result in enumerate(batch_results) if result.error}
                 if failed_indices and bool(batch_policy.get("single_page_fallback", True)):
@@ -303,6 +381,7 @@ def execute_ocr_graph(
                     results.append(result)
                     continue
                 request = dict(target_by_id[result.target_id])
+                _store_result(_cache_key(path, request), result, cache_max_entries)
                 diagnostic = fuse_page_evidence(
                     page, ocr_text=result.text, confidence=result.confidence,
                     method=result.method, ocr_words=result.words,
@@ -334,6 +413,7 @@ def execute_ocr_graph(
         "target_count": len(target_by_id),
         "executed_count": len(executed),
         "failed_count": len(failed),
+        "cache_hit_count": cache_hits,
         "deferred_count": sum(item.get("status") == "deferred" for item in target_by_id.values()),
         "single_page_fallback": bool(batch_policy.get("single_page_fallback", True)),
     }
@@ -341,4 +421,4 @@ def execute_ocr_graph(
     return graph
 
 
-__all__ = ["execute_ocr_graph"]
+__all__ = ["clear_ocr_result_cache", "execute_ocr_graph"]

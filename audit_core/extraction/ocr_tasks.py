@@ -707,7 +707,7 @@ class OcrTargetPlanner:
                 coverage_by_page[int(value.page)] = value
         allowed_sources = set(sources or {
             "navigation_toc", "anchor_probe", "sparse_probe",
-            "coverage", "table_candidate", "image_table",
+            "scan_run_fill", "coverage", "table_candidate", "image_table",
         })
         previous = []
         for item in previous_targets or []:
@@ -718,6 +718,9 @@ class OcrTargetPlanner:
                 float(page_by_number.get(target.page, {}).get("height") or 0),
             )
             for target in previous
+        }
+        previous_full_page_numbers = {
+            target.page for target in previous if target.region_kind == "full_page"
         }
         candidates: list[OcrTarget] = []
         skipped: list[dict[str, Any]] = []
@@ -761,6 +764,15 @@ class OcrTargetPlanner:
             if number is not None
         }
         candidate_pages.update(sparse_candidates)
+        scan_runs = list((navigation or {}).get("scan_runs") or [])
+        scan_run_pages = {
+            int(number)
+            for run in scan_runs
+            if run.get("status") in {"candidate", "confirmed", "filling"}
+            for number in range(int(run.get("start_page") or 0), int(run.get("end_page") or 0) + 1)
+            if number > 0
+        }
+        candidate_pages.update(scan_run_pages)
 
         toc_pages = sorted({
             int(number) for number in ((navigation or {}).get("ocr") or {}).get("toc_candidates") or []
@@ -840,11 +852,44 @@ class OcrTargetPlanner:
                     round_number,
                 ))
 
+        if "scan_run_fill" in allowed_sources:
+            for number in sorted(scan_run_pages):
+                if number not in page_by_number:
+                    skipped.append({
+                        "page": number, "source": "scan_run_fill", "reason": "page_missing",
+                    })
+                    continue
+                run = next(
+                    (
+                        item for item in scan_runs
+                        if int(item.get("start_page") or 0) <= number <= int(item.get("end_page") or 0)
+                    ),
+                    {},
+                )
+                candidates.append(self._target(
+                    page_by_number[number], None, "full_page", "scan_run_fill", 1,
+                    "confirmed_scan_run_page_fill",
+                    {
+                        "run_id": run.get("run_id") or "",
+                        "run_status": run.get("status") or "",
+                        "section": run.get("section") or "",
+                        "run_confidence": run.get("confidence") or 0,
+                    },
+                    round_number,
+                ))
+
         image_sources = "image_table" in allowed_sources
         coverage_source = "coverage" in allowed_sources
         for number, page in sorted(page_by_number.items(), key=lambda item: item[0] or 0):
             page_coverage = coverage_by_page.get(int(number))
             if page_coverage is None:
+                continue
+            if coverage_source and number in previous_full_page_numbers:
+                skipped.append({
+                    "page": number,
+                    "source": "coverage",
+                    "reason": "page_already_fully_ocr_attempted",
+                })
                 continue
             if coverage_source and page_coverage.status == "native_sufficient":
                 skipped.append({"page": number, "source": "coverage",
@@ -1092,10 +1137,13 @@ class OcrBatchScheduler:
     def __init__(self, policy: dict[str, Any] | None = None):
         self.policy = (policy or load_extraction_policy()).get("ocr_batch") or {}
 
-    def schedule(self, targets: Iterable[OcrTarget | dict[str, Any]]) -> list[OcrBatch]:
+    def schedule(self, targets: Iterable[OcrTarget | dict[str, Any]],
+                 *, profile: str | None = None) -> list[OcrBatch]:
         targets = [item if isinstance(item, OcrTarget) else OcrTarget.from_dict(item) for item in targets]
-        max_tasks = max(1, int(self.policy.get("max_tasks_per_batch", 8)))
-        max_pixels = max(1.0, float(self.policy.get("max_pixels_per_batch", 12_000_000)))
+        profile_policy = dict((self.policy.get("profiles") or {}).get(profile) or {})
+        effective = {**self.policy, **profile_policy}
+        max_tasks = max(1, int(effective.get("max_tasks_per_batch", 8)))
+        max_pixels = max(1.0, float(effective.get("max_pixels_per_batch", 12_000_000)))
         groups: dict[tuple[str, int, float], list[OcrTarget]] = {}
         for target in sorted(targets, key=lambda item: (item.priority, item.page, item.region_kind, item.target_id)):
             groups.setdefault((target.language, target.psm, round(target.resolution_scale, 2)), []).append(target)
@@ -1130,16 +1178,20 @@ def plan_ocr_graph(pages: list[dict[str, Any]], coverage: Iterable[PageCoverage 
                    policy: dict[str, Any] | None = None,
                    round_number: int = 0,
                    previous_targets: Iterable[OcrTarget | dict[str, Any]] | None = None,
-                   sources: Iterable[str] | None = None) -> dict[str, Any]:
+                   sources: Iterable[str] | None = None,
+                   wave: str | None = None) -> dict[str, Any]:
     policy = policy or load_extraction_policy()
     planner = OcrTargetPlanner(policy)
     plan = planner.plan(
         pages, coverage, navigation=navigation, candidate_regions=candidate_regions,
         round_number=round_number, sources=sources, previous_targets=previous_targets,
     )
-    batches = OcrBatchScheduler(policy).schedule(plan["targets"])
+    batches = OcrBatchScheduler(policy).schedule(plan["targets"], profile=wave)
     plan["targets"] = [target.to_dict() for target in plan["targets"]]
     plan["batches"] = [batch.to_dict() for batch in batches]
+    if wave:
+        from audit_core.extraction.ocr_waves import annotate_graph
+        plan = annotate_graph(plan, wave)
     plan["target_count"] = len(plan["targets"])
     plan["batch_count"] = len(batches)
     plan["estimated_pixels"] = round(sum(batch.estimated_pixels for batch in batches), 2)

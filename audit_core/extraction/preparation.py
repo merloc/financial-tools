@@ -29,6 +29,11 @@ from audit_core.extraction.navigation import (
 from audit_core.extraction.coverage import analyze_document_coverage, load_extraction_policy
 from audit_core.extraction.ocr_executor import execute_ocr_graph
 from audit_core.extraction.ocr_probe_planner import plan_sparse_probes
+from audit_core.extraction.ocr_waves import (
+    OcrWaveBudget,
+    annotate_graph,
+    wave_counts,
+)
 from audit_core.extraction.ocr_tasks import (
     OcrTargetPlanner,
     PageGeometryBuilder,
@@ -327,6 +332,7 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
     batches: list[dict[str, Any]] = []
     classifications: list[dict[str, Any]] = []
     process_starts = 0
+    process_starts_by_wave: Counter[str] = Counter()
     duration = 0.0
     executed_ids = set()
     failed_ids = set()
@@ -338,7 +344,9 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
         batches.extend(graph.get("batches") or [])
         classifications.extend(graph.get("classifications") or [])
         execution = graph.get("execution") or {}
-        process_starts += int(execution.get("process_starts") or 0)
+        graph_process_starts = int(execution.get("process_starts") or 0)
+        process_starts += graph_process_starts
+        process_starts_by_wave[str(graph.get("wave") or "unknown")] += graph_process_starts
         duration += float(execution.get("duration_seconds") or 0)
         executed_ids.update(str(item.get("target_id") or "") for item in graph.get("executed") or [])
         failed_ids.update(str(item.get("target_id") or "") for item in graph.get("failed") or [])
@@ -392,6 +400,7 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
         },
         "execution": {
             "process_starts": process_starts,
+            "process_start_by_wave": dict(sorted(process_starts_by_wave.items())),
             "duration_seconds": round(duration, 3),
             "batch_count": len(batches),
             "target_count": len(requests),
@@ -465,18 +474,31 @@ def prepare_document(
     scan_runs = []
     structure: dict[str, Any] = {}
     if path.suffix.lower() == ".pdf":
+        wave_budget = OcrWaveBudget(int((extraction_policy.get("ocr_planning") or {}).get(
+            "max_regular_ocr_waves", 4,
+        )))
+
+        def execute_wave(graph: dict[str, Any], wave: str, timing_key: str) -> bool:
+            annotate_graph(graph, wave)
+            round_graphs.append(graph)
+            if not graph.get("targets"):
+                return False
+            wave_budget.record(wave)
+            stage_started = perf_counter()
+            execute_ocr_graph(
+                path, pages, graph, ocr_page=ocr_page, policy=extraction_policy,
+            )
+            timings[timing_key] = round(perf_counter() - stage_started, 3)
+            return True
+
         stage = perf_counter()
         graph = plan_ocr_graph(
             pages, page_coverage, navigation=navigation,
             candidate_regions=candidate_regions, policy=extraction_policy,
-            round_number=0,
+            round_number=0, sources={"navigation_toc"}, wave="toc",
         )
         timings["ocr_planning_seconds"] = round(perf_counter() - stage, 3)
-        round_graphs.append(graph)
-        if graph.get("targets"):
-            stage = perf_counter()
-            execute_ocr_graph(path, pages, graph, ocr_page=ocr_page, policy=extraction_policy)
-            timings["ocr_execution_seconds"] = round(perf_counter() - stage, 3)
+        execute_wave(graph, "toc", "ocr_execution_seconds")
 
         stage = perf_counter()
         # Navigation can improve after TOC OCR. Re-run only deterministic
@@ -497,39 +519,6 @@ def prepare_document(
             item for round_graph in round_graphs
             for item in round_graph.get("targets") or []
         ]
-        anchor_graph = plan_ocr_graph(
-            pages, page_coverage, navigation=navigation,
-            candidate_regions=candidate_regions, policy=extraction_policy,
-            round_number=len(round_graphs), previous_targets=previous_targets,
-            sources={"anchor_probe"},
-        )
-        if anchor_graph.get("targets"):
-            stage = perf_counter()
-            execute_ocr_graph(
-                path, pages, anchor_graph, ocr_page=ocr_page, policy=extraction_policy,
-            )
-            timings["ocr_anchor_execution_seconds"] = round(perf_counter() - stage, 3)
-            round_graphs.append(anchor_graph)
-            stage = perf_counter()
-            navigation = _prepare_pdf_navigation(
-                path, pages, ocr_page=ocr_page, policy=policy,
-                toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
-                max_front_pages=max_front_pages, defer_ocr=True,
-            )
-            candidate_regions = _candidate_regions(pages, navigation)
-            page_coverage = analyze_document_coverage(
-                pages, regions=candidate_regions, policy=extraction_policy,
-            )
-            page_geometry = [
-                geometry_builder.build(page, coverage)
-                for page, coverage in zip(pages, page_coverage)
-            ]
-            timings["ocr_anchor_reanalysis_seconds"] = round(perf_counter() - stage, 3)
-
-        previous_targets = [
-            item for round_graph in round_graphs
-            for item in round_graph.get("targets") or []
-        ]
         probe_plan = plan_sparse_probes(
             pages, page_coverage, navigation=navigation,
             previous_pages={
@@ -543,39 +532,66 @@ def prepare_document(
             "sparse_probe_candidates": list(probe_plan.get("candidate_pages") or []),
             "sparse_probes": list(probe_plan.get("probes") or []),
         })
-        if probe_plan.get("candidate_pages"):
+        bootstrap_graph = plan_ocr_graph(
+            pages, page_coverage, navigation=navigation,
+            candidate_regions=candidate_regions, policy=extraction_policy,
+            round_number=len(round_graphs), previous_targets=previous_targets,
+            sources={"anchor_probe", "sparse_probe"}, wave="bootstrap",
+        )
+        bootstrap_executed = execute_wave(
+            bootstrap_graph, "bootstrap", "ocr_bootstrap_execution_seconds",
+        )
+        if bootstrap_executed:
             stage = perf_counter()
-            sparse_graph = plan_ocr_graph(
-                pages, page_coverage, navigation=navigation,
-                candidate_regions=candidate_regions, policy=extraction_policy,
-                round_number=len(round_graphs), previous_targets=previous_targets,
-                sources={"sparse_probe"},
+            navigation = _prepare_pdf_navigation(
+                path, pages, ocr_page=ocr_page, policy=policy,
+                toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
+                max_front_pages=max_front_pages, defer_ocr=True,
             )
-            if sparse_graph.get("targets"):
-                execute_ocr_graph(
-                    path, pages, sparse_graph, ocr_page=ocr_page,
-                    policy=extraction_policy,
-                )
-                round_graphs.append(sparse_graph)
-                navigation = _prepare_pdf_navigation(
-                    path, pages, ocr_page=ocr_page, policy=policy,
-                    toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
-                    max_front_pages=max_front_pages, defer_ocr=True,
-                )
-                navigation["scan_probe"] = probe_plan
-                candidate_regions = _candidate_regions(pages, navigation)
-                page_coverage = analyze_document_coverage(
-                    pages, regions=candidate_regions, policy=extraction_policy,
-                )
-                page_geometry = [
-                    geometry_builder.build(page, coverage)
-                    for page, coverage in zip(pages, page_coverage)
-                ]
-            timings["ocr_sparse_probe_seconds"] = round(perf_counter() - stage, 3)
+            navigation["scan_probe"] = probe_plan
+            candidate_regions = _candidate_regions(pages, navigation)
+            page_coverage = analyze_document_coverage(
+                pages, regions=candidate_regions, policy=extraction_policy,
+            )
+            page_geometry = [
+                geometry_builder.build(page, coverage)
+                for page, coverage in zip(pages, page_coverage)
+            ]
+            timings["ocr_bootstrap_reanalysis_seconds"] = round(perf_counter() - stage, 3)
+
+        scan_runs = detect_scan_runs(pages, page_coverage, navigation=navigation)
+        navigation["scan_runs"] = [run.to_dict() for run in scan_runs]
+        previous_targets = [
+            item for round_graph in round_graphs
+            for item in round_graph.get("targets") or []
+        ]
+        fill_graph = plan_ocr_graph(
+            pages, page_coverage, navigation=navigation,
+            candidate_regions=candidate_regions, policy=extraction_policy,
+            round_number=len(round_graphs), previous_targets=previous_targets,
+            sources={"scan_run_fill", "coverage", "image_table"}, wave="scan_run",
+        )
+        fill_executed = execute_wave(
+            fill_graph, "scan_run", "ocr_scan_run_execution_seconds",
+        )
+        if fill_executed:
+            stage = perf_counter()
+            candidate_regions = _candidate_regions(pages, navigation)
+            page_coverage = analyze_document_coverage(
+                pages, regions=candidate_regions, policy=extraction_policy,
+            )
+            page_geometry = [
+                geometry_builder.build(page, coverage)
+                for page, coverage in zip(pages, page_coverage)
+            ]
+            timings["ocr_scan_run_reanalysis_seconds"] = round(perf_counter() - stage, 3)
 
         planner = OcrTargetPlanner(extraction_policy, geometry_builder=geometry_builder)
         max_follow_up = int((extraction_policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
-        previous_graph = round_graphs[-1]
+        previous_graph = next(
+            (graph for graph in reversed(round_graphs) if graph.get("failed")),
+            round_graphs[-1],
+        )
         for round_number in range(1, max_follow_up + 1):
             failed_items = [item for item in previous_graph.get("failed") or []
                             if item.get("target_id")]
@@ -598,14 +614,16 @@ def prepare_document(
             }
             from audit_core.extraction.ocr_tasks import OcrBatchScheduler
             follow_graph["batches"] = [
-                batch.to_dict() for batch in OcrBatchScheduler(extraction_policy).schedule(follow_graph["targets"])
+                batch.to_dict() for batch in OcrBatchScheduler(extraction_policy).schedule(
+                    follow_graph["targets"], profile="numeric",
+                )
             ]
             follow_graph["target_count"] = len(follow_graph["targets"])
             follow_graph["batch_count"] = len(follow_graph["batches"])
-            stage = perf_counter()
-            execute_ocr_graph(path, pages, follow_graph, ocr_page=ocr_page, policy=extraction_policy)
-            timings[f"ocr_follow_up_round_{round_number}_seconds"] = round(perf_counter() - stage, 3)
-            round_graphs.append(follow_graph)
+            execute_wave(
+                follow_graph, "numeric",
+                f"ocr_follow_up_round_{round_number}_seconds",
+            )
             previous_graph = follow_graph
             page_coverage = analyze_document_coverage(
                 pages, regions=candidate_regions, policy=extraction_policy,
@@ -613,6 +631,13 @@ def prepare_document(
             page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
 
         ocr_plan = _combined_ocr_plan(round_graphs, geometry_builder)
+        ocr_plan["waves"] = {
+            "budget": wave_budget.summary(),
+            "graph_counts": wave_counts(round_graphs),
+            "process_start_by_wave": dict((ocr_plan.get("execution") or {}).get(
+                "process_start_by_wave", {},
+            )),
+        }
         navigation.setdefault("ocr", {}).update({
             "attempted_pages": sorted({int(item.get("page")) for item in ocr_plan.get("executed") or []
                                        if item.get("page") is not None}),
