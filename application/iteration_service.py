@@ -18,6 +18,7 @@ EXTRACTION_METRICS = (
     "page_count", "ocr_pages", "ocr_attempted_pages", "ocr_accepted_pages",
     "table_count", "amount_cell_count", "bound_cell_count", "bound_rate",
     "fact_count", "total_fact_count", "bound_fact_count", "canonical_binding_rate",
+    "contextual_role_fact_count", "contextual_role_rate", "unresolved_fact_count",
     "concept_unknown_cell_count", "concept_unknown_rate",
     "period_unbound_rate", "scope_unbound_rate", "currency_unbound_rate",
     "unit_unbound_rate", "binding_candidate_worklist_count",
