@@ -705,10 +705,19 @@ class OcrTargetPlanner:
             value = item if isinstance(item, PageCoverage) else PageCoverage.from_dict(item)
             if value.page is not None:
                 coverage_by_page[int(value.page)] = value
-        allowed_sources = set(sources or {"navigation_toc", "coverage", "table_candidate", "image_table"})
+        allowed_sources = set(sources or {
+            "navigation_toc", "anchor_probe", "coverage", "table_candidate", "image_table",
+        })
         previous = []
         for item in previous_targets or []:
             previous.append(item if isinstance(item, OcrTarget) else OcrTarget.from_dict(item))
+        previous_keys = {
+            target.dedupe_key(
+                float(page_by_number.get(target.page, {}).get("width") or 0),
+                float(page_by_number.get(target.page, {}).get("height") or 0),
+            )
+            for target in previous
+        }
         candidates: list[OcrTarget] = []
         skipped: list[dict[str, Any]] = []
         classifications: list[dict[str, Any]] = []
@@ -738,6 +747,12 @@ class OcrTargetPlanner:
             if number is not None
         }
         candidate_pages.update(main_statement_nav_pages)
+        anchor_probes = list(((navigation or {}).get("ocr") or {}).get("anchor_probes") or [])
+        anchor_candidates = {
+            int(number) for number in ((navigation or {}).get("ocr") or {}).get("anchor_candidates") or []
+            if number is not None
+        }
+        candidate_pages.update(anchor_candidates)
 
         toc_pages = sorted({
             int(number) for number in ((navigation or {}).get("ocr") or {}).get("toc_candidates") or []
@@ -754,12 +769,47 @@ class OcrTargetPlanner:
                     {"navigation_candidate": True}, round_number,
                 ))
 
+        if "anchor_probe" in allowed_sources:
+            if not anchor_probes:
+                anchor_probes = [{
+                    "target": "unknown",
+                    "candidate_pages": sorted(anchor_candidates),
+                    "status": "planned",
+                    "confidence": 0.5,
+                    "evidence": {"mapping_method": "toc_offset_estimate"},
+                }]
+            for probe in anchor_probes:
+                for number in probe.get("candidate_pages") or []:
+                    number = int(number)
+                    if number not in page_by_number:
+                        skipped.append({
+                            "page": number,
+                            "source": "anchor_probe",
+                            "reason": "page_missing",
+                            "target": probe.get("target") or "",
+                        })
+                        continue
+                    candidates.append(self._target(
+                        page_by_number[number], None, "full_page", "anchor_probe", 1,
+                        "unverified_toc_anchor_probe",
+                        {
+                            "target": probe.get("target") or "",
+                            "printed_page": probe.get("printed_page"),
+                            "estimated_pdf_page": probe.get("estimated_pdf_page"),
+                            "page_offset": probe.get("page_offset"),
+                            "anchor_confidence": probe.get("confidence") or 0,
+                            **(probe.get("evidence") or {}),
+                        },
+                        round_number,
+                    ))
+
         image_sources = "image_table" in allowed_sources
+        coverage_source = "coverage" in allowed_sources
         for number, page in sorted(page_by_number.items(), key=lambda item: item[0] or 0):
             page_coverage = coverage_by_page.get(int(number))
             if page_coverage is None:
                 continue
-            if page_coverage.status == "native_sufficient":
+            if coverage_source and page_coverage.status == "native_sufficient":
                 skipped.append({"page": number, "source": "coverage",
                                 "reason": "native_sufficient",
                                 "skip_reason_code": "native_text_sufficient",
@@ -770,10 +820,11 @@ class OcrTargetPlanner:
             classification = self.classifier.classify(page, page_coverage, geometry)
             classifications.append({"page": number, **classification})
             if not classification["requires_ocr"]:
-                skipped.append({"page": number, "source": "coverage",
-                                "reason": classification["status"],
-                                "confidence": classification["confidence"],
-                                "reasons": classification["reasons"]})
+                if coverage_source:
+                    skipped.append({"page": number, "source": "coverage",
+                                    "reason": classification["status"],
+                                    "confidence": classification["confidence"],
+                                    "reasons": classification["reasons"]})
                 continue
             strategies = select_region_strategy(page, geometry, classification, self.policy)
             financial = any(
@@ -795,19 +846,20 @@ class OcrTargetPlanner:
                 and number in financial_nav_pages
             ):
                 priority, priority_band = 1, "P1"
-            for strategy in strategies[:1]:
-                candidates.append(self._target(
-                    page, strategy.get("bbox"), strategy["region_kind"], "coverage", priority,
-                    ";".join(classification["reasons"]) or classification["status"],
-                    {
-                        "classification": classification["status"],
-                        "classification_confidence": classification["confidence"],
-                        "coverage_status": page_coverage.status,
-                        "priority_band": priority_band,
-                        "region_id": strategy.get("region_id", ""),
-                        "region_reason": strategy["reason"],
-                    }, round_number,
-                ))
+            if coverage_source:
+                for strategy in strategies[:1]:
+                    candidates.append(self._target(
+                        page, strategy.get("bbox"), strategy["region_kind"], "coverage", priority,
+                        ";".join(classification["reasons"]) or classification["status"],
+                        {
+                            "classification": classification["status"],
+                            "classification_confidence": classification["confidence"],
+                            "coverage_status": page_coverage.status,
+                            "priority_band": priority_band,
+                            "region_id": strategy.get("region_id", ""),
+                            "region_reason": strategy["reason"],
+                        }, round_number,
+                    ))
             if image_sources:
                 for image in page.get("image_regions") or []:
                     bbox = image.get("bbox") if isinstance(image, dict) else image
@@ -834,6 +886,14 @@ class OcrTargetPlanner:
         for target in candidates:
             page = page_by_number.get(target.page, {})
             key = target.dedupe_key(float(page.get("width") or 0), float(page.get("height") or 0))
+            if key in previous_keys:
+                skipped.append({
+                    "page": target.page,
+                    "source": target.source,
+                    "reason": "already_attempted",
+                    "target_id": target.target_id,
+                })
+                continue
             existing = task_keys.get(key)
             if existing is not None:
                 existing.evidence.setdefault("merged_sources", [])

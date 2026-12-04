@@ -481,9 +481,42 @@ def prepare_document(
         page_geometry = [geometry_builder.build(page, coverage) for page, coverage in zip(pages, page_coverage)]
         timings["ocr_reanalysis_seconds"] = round(perf_counter() - stage, 3)
 
+        previous_targets = [
+            item for round_graph in round_graphs
+            for item in round_graph.get("targets") or []
+        ]
+        anchor_graph = plan_ocr_graph(
+            pages, page_coverage, navigation=navigation,
+            candidate_regions=candidate_regions, policy=extraction_policy,
+            round_number=len(round_graphs), previous_targets=previous_targets,
+            sources={"anchor_probe"},
+        )
+        if anchor_graph.get("targets"):
+            stage = perf_counter()
+            execute_ocr_graph(
+                path, pages, anchor_graph, ocr_page=ocr_page, policy=extraction_policy,
+            )
+            timings["ocr_anchor_execution_seconds"] = round(perf_counter() - stage, 3)
+            round_graphs.append(anchor_graph)
+            stage = perf_counter()
+            navigation = _prepare_pdf_navigation(
+                path, pages, ocr_page=ocr_page, policy=policy,
+                toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
+                max_front_pages=max_front_pages, defer_ocr=True,
+            )
+            candidate_regions = _candidate_regions(pages, navigation)
+            page_coverage = analyze_document_coverage(
+                pages, regions=candidate_regions, policy=extraction_policy,
+            )
+            page_geometry = [
+                geometry_builder.build(page, coverage)
+                for page, coverage in zip(pages, page_coverage)
+            ]
+            timings["ocr_anchor_reanalysis_seconds"] = round(perf_counter() - stage, 3)
+
         planner = OcrTargetPlanner(extraction_policy, geometry_builder=geometry_builder)
         max_follow_up = int((extraction_policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
-        previous_graph = graph
+        previous_graph = round_graphs[-1]
         for round_number in range(1, max_follow_up + 1):
             failed_items = [item for item in previous_graph.get("failed") or []
                             if item.get("target_id")]

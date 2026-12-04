@@ -67,6 +67,8 @@ class NavigationPolicy:
     footer_page_x_ratio: float = 0.45
     row_y_tolerance: float = 7.0
     target_search_radius: int = 24
+    anchor_search_radius: int = 2
+    max_anchor_probes_per_target: int = 5
     min_target_amounts: int = 4
     target_lines_per_amount: int = 8
     min_merge_confidence: float = 0.45
@@ -435,7 +437,7 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
 
     # If the footer could not establish a global offset, derive it from at least
     # two title/printed-page pairs found independently in the body.
-    if not base_offset and target_entries and starts:
+    if base_offset is None and target_entries and starts:
         offsets = Counter()
         for target, start in starts.items():
             printed = target_entries[target].get("printed_page")
@@ -446,12 +448,57 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
 
     ordered = sorted(starts.items(), key=lambda item: item[1])
     ranges = []
+    anchor_probes = []
+
+    def mapping_fields(target, start=None):
+        printed = target_entries[target].get("printed_page")
+        estimated = printed + base_offset if isinstance(printed, int) and base_offset is not None else None
+        candidates = []
+        if start is None and estimated is not None:
+            candidates = [
+                number for number in range(
+                    max(1, int(estimated) - max(0, int(policy.anchor_search_radius))),
+                    min(max(page_by_number, default=1), int(estimated) + max(0, int(policy.anchor_search_radius))) + 1,
+                )
+                if number in page_by_number
+                and (detailed_page is None or number > detailed_page)
+            ][:max(1, int(policy.max_anchor_probes_per_target))]
+        fields = {
+            "printed_start_page": printed,
+            "estimated_pdf_page": estimated,
+            "verified_pdf_page": start,
+            "page_offset": start - printed if start is not None and isinstance(printed, int) else base_offset,
+            "anchor_candidates": candidates,
+            "anchor_confidence": (
+                0.95 if start is not None and methods.get(target) == "near_toc_mapping"
+                else 0.75 if start is not None
+                else 0.55 if candidates else 0.0
+            ),
+        }
+        if candidates:
+            anchor_probes.append({
+                "target": target,
+                "entry_title": target_entries[target].get("raw_title"),
+                "printed_page": printed,
+                "estimated_pdf_page": estimated,
+                "page_offset": base_offset,
+                "candidate_pages": candidates,
+                "status": "planned",
+                "confidence": fields["anchor_confidence"],
+                "evidence": {
+                    "mapping_method": "toc_offset_estimate",
+                    "base_offset": base_offset,
+                    "search_radius": max(0, int(policy.anchor_search_radius)),
+                },
+            })
+        return fields
+
     for index, (target, start) in enumerate(ordered):
         end = ordered[index + 1][1] - 1 if index + 1 < len(ordered) else (max(page_by_number) if page_by_number else start)
         if target == "附注" and "补充资料" in starts:
             end = starts["补充资料"] - 1
         ranges.append({
-            "name": target, "printed_start_page": target_entries[target].get("printed_page"),
+            "name": target, **mapping_fields(target, start),
             "pdf_start_page": start, "pdf_end_page": end,
             "pages": [number for number in range(start, end + 1) if number in page_by_number],
             "status": "verified" if methods.get(target) == "near_toc_mapping" else "fallback",
@@ -465,7 +512,7 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
         if target in starts:
             continue
         ranges.append({
-            "name": target, "printed_start_page": entry.get("printed_page"),
+            "name": target, **mapping_fields(target),
             "pdf_start_page": None, "pdf_end_page": None, "pages": [],
             "status": "not_found", "mapping_method": "not_found",
             "entry_title": entry.get("raw_title"), "entry_pdf_page": entry.get("source_pdf_page"),
@@ -476,7 +523,12 @@ def _target_ranges(pages, entries, detailed_page, financial_entry, toc_entries, 
                                   TARGET_ORDER.index(item["name"]) if item["name"] in TARGET_ORDER else 99))
     return ranges, {"base_offset": base_offset, "footer_printed_page": foot,
                     "detailed_toc_pdf_page": detailed_page,
-                    "financial_entry": financial_entry}
+                    "financial_entry": financial_entry,
+                    "anchor_probes": anchor_probes,
+                    "anchor_candidates": sorted({
+                        number for probe in anchor_probes
+                        for number in probe.get("candidate_pages") or []
+                    })}
 
 
 def _target_needs_ocr(page, target, policy=DEFAULT_NAVIGATION_POLICY):
@@ -634,6 +686,8 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
         detailed_entries = entries_by_page.get(detailed_page, [])
 
     targets, mapping = _target_ranges(pages, detailed_entries, detailed_page, financial_entry, all_entries, policy)
+    anchor_probes = list(mapping.get("anchor_probes") or [])
+    anchor_candidates = list(mapping.get("anchor_candidates") or [])
     return {
         "toc_pages": sorted(set(main_pages + financial_pages + detailed_pages)),
         "main_toc_page": main_toc_page,
@@ -648,6 +702,9 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
             "toc_candidates": pending_toc_ocr,
             "toc_budget": toc_ocr_budget,
             "deferred": bool(defer_ocr),
+            "anchor_candidates": anchor_candidates,
+            "anchor_probes": anchor_probes,
+            "anchor_search_radius": policy.anchor_search_radius,
         },
     }
 
