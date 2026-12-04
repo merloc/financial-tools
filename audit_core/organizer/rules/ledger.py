@@ -174,3 +174,15 @@ def summarize_rule_ledger(ledger: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "evidence_status_counts": dict(sorted(evidence.items())),
         "missing_reason_counts": dict(missing.most_common()),
     }
+
+
+def compact_rule_ledger(ledger: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    keys = (
+        "reference_id", "category", "implementation_status", "applicability_status",
+        "execution_status", "evidence_status", "missing_reasons", "check_keys",
+        "legacy_rule_ids",
+    )
+    return [
+        {key: item.get(key) for key in keys}
+        for item in ledger
+    ]

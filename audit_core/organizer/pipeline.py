@@ -21,6 +21,7 @@ from .relations import load_relation_rules
 from .rules import (
     RuleExecutor,
     build_rule_ledger,
+    compact_rule_ledger,
     load_reconciliation_items,
     summarize_rule_ledger,
     validate_executable_rules,
@@ -132,7 +133,8 @@ class DataOrganizer:
             note_gaps = []
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
-        coverage["reconciliation_items"] = rule_ledger
+        compact_ledger = compact_rule_ledger(rule_ledger)
+        coverage["reconciliation_items"] = compact_ledger
         coverage["reconciliation_summary"] = rule_ledger_summary
         for group, count in Counter(check.kind or "unknown" for check in checks).items():
             emit_safely(emitter, "analysis.check_group_completed",
@@ -172,7 +174,10 @@ class DataOrganizer:
             "rules": self.rules_meta,
             "reconciliation_catalog": self.reconciliation_catalog_meta,
             "rule_ledger_summary": rule_ledger_summary,
-            "rule_ledger": rule_ledger,
+            "rule_ledger": [
+                item for item in compact_ledger
+                if item.get("execution_status") != "executed"
+            ],
             "boundary": "FACT_ONLY; no PDF, OCR or extraction record was read",
         }
         final_diagnostics = dict(diagnostics if diagnostics is not None else collection.diagnostics)
@@ -187,7 +192,7 @@ class DataOrganizer:
             ),
             **dict(metadata or {}),
         }
-        return UnifiedResultEnvelope(
+        envelope = UnifiedResultEnvelope(
             source=_source_ref(source),
             catalog=catalog,
             facts=[fact.to_dict() for fact in collection.facts],
@@ -198,6 +203,8 @@ class DataOrganizer:
             candidate_decisions=_dedupe_decisions(candidate_decisions),
             metadata=final_metadata,
         )
+        envelope._full_rule_ledger = rule_ledger
+        return envelope
 
     def produce(self, context: ProcessingContext, emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
         collection = context.fact_collection

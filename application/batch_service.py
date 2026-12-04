@@ -290,6 +290,18 @@ def _write_file_artifacts(
     diagnostics_path = artifact_root / "diagnostics.json"
     _atomic_json(diagnostics_path, file_result.diagnostics)
     artifacts["diagnostics"] = f"{relative_root}/diagnostics.json" if relative_root else str(diagnostics_path)
+    source = next(
+        (item for item in task.get("files") or []
+         if str(item.get("id") or "") == str(file_result.source_id)),
+        {},
+    )
+    ledger_source = Path(str((source.get("artifacts") or {}).get("rule_ledger") or ""))
+    if ledger_source.is_file():
+        ledger_target = artifact_root / "rule_ledger.json"
+        shutil.copyfile(ledger_source, ledger_target)
+        artifacts["rule_ledger"] = (
+            f"{relative_root}/rule_ledger.json" if relative_root else str(ledger_target)
+        )
     checks_path = artifact_root / "checks.csv"
     checks = list(file_result.envelope.checks) if file_result.envelope else []
     _write_csv(

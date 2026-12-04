@@ -1,6 +1,8 @@
+import json
 import unittest
 from decimal import Decimal
 from pathlib import Path
+import tempfile
 
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer
@@ -15,6 +17,8 @@ from audit_core.organizer.rules import (
 )
 from audit_core.contracts.results import ProcessingContext
 from application.evaluation_metrics import MetricEvaluator
+from application.processing.persistence import ResultPersistenceStage
+from application.task_service import TaskService
 from presentation.view_models import CoverageView
 
 
@@ -109,6 +113,8 @@ class P3RuleRegistryTests(unittest.TestCase):
         self.assertEqual("implemented", a11["implementation_status"])
         self.assertEqual("executed", a11["execution_status"])
         self.assertTrue(a11["check_keys"])
+        self.assertNotIn("roles", a11)
+        self.assertTrue(hasattr(envelope, "_full_rule_ledger"))
         metrics = MetricEvaluator().file_metrics({
             "diagnostics": {"input": {"sha256": "hash"}, "organizer": {
                 "note_link_gap_count": 0, "relation_gap_count": 0,
@@ -120,6 +126,32 @@ class P3RuleRegistryTests(unittest.TestCase):
         coverage_view = CoverageView.from_envelope(envelope)
         self.assertEqual(161, coverage_view.reconciliationSummary["item_count"])
         self.assertEqual(161, len(coverage_view.ruleLedger))
+
+    def test_full_rule_ledger_is_persisted_as_artifact(self):
+        facts = [
+            fact("bs-assets-total", 100),
+            fact("bs-liabilities-total", 60),
+            fact("bs-equity-total", 40),
+        ]
+        envelope = DataOrganizerProducer().produce(ProcessingContext(
+            task_id="a" * 32,
+            source={"id": "source", "name": "sample.pdf"},
+            fact_collection=FactCollection(facts),
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            service = TaskService(Path(directory))
+            source = {"id": "source", "name": "sample.pdf", "task_id": "a" * 32}
+            ResultPersistenceStage(service, "test").envelope(source, envelope)
+            ledger_path = Path(source["artifacts"]["rule_ledger"])
+            self.assertTrue(ledger_path.is_file())
+            payload = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(161, len(payload))
+            self.assertIn("roles", payload[0])
+            self.assertEqual(str(ledger_path),
+                             envelope.coverage["reconciliation_ledger_ref"])
+            self.assertFalse(hasattr(envelope, "_full_rule_ledger"))
+            self.assertNotIn("roles", source["result_envelope"]["coverage"]
+                             ["reconciliation_items"][0])
 
     def test_rule_executor_is_the_single_family_gateway(self):
         source = (

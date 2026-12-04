@@ -1,7 +1,10 @@
 """Canonical envelope and compact diagnostics persistence."""
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
+from pathlib import Path
 
 from audit_core.contracts.results import UnifiedResultEnvelope
 
@@ -20,6 +23,25 @@ class ResultPersistenceStage:
         self.application_version = application_version
 
     def envelope(self, source: dict[str, Any], envelope: UnifiedResultEnvelope) -> None:
+        full_ledger = getattr(envelope, "_full_rule_ledger", None)
+        if full_ledger:
+            task_id = str(source.get("task_id") or "task")
+            source_id = str(source.get("id") or "source")
+            path = self.task_service.tasks_dir / "rule_ledgers" / f"{task_id}-{source_id}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(full_ledger, ensure_ascii=False, indent=2) + "\n"
+            temp = path.with_suffix(path.suffix + ".tmp")
+            temp.write_text(payload, encoding="utf-8")
+            temp.replace(path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            source.setdefault("artifacts", {})["rule_ledger"] = str(path)
+            envelope.coverage["reconciliation_ledger_ref"] = str(path)
+            envelope.coverage["reconciliation_ledger_sha256"] = digest
+            organizer = dict(envelope.diagnostics.get("organizer") or {})
+            organizer["rule_ledger_ref"] = str(path)
+            organizer["rule_ledger_sha256"] = digest
+            envelope.diagnostics["organizer"] = organizer
+            delattr(envelope, "_full_rule_ledger")
         persist_envelope(source, envelope, generated_version=self.application_version)
 
     def save(self, task: dict[str, Any]) -> None:
