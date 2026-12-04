@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "iteration_id": "I001",
-  "status": "blocked",
-  "blocked_by": "R1-文档结构树与表格上下文重构方案",
-  "next_iteration": "R1",
+  "status": "ready",
+  "blocked_by": "",
+  "next_iteration": "I001",
   "candidates": [],
   "notes": [
     "R0已于2026-12-04验收通过",
+    "R1已于2026-12-04验收通过",
     "I001安全别名和噪声过滤保留为实验配置",
     "新华2024第252页附注续表被误推断为利润表",
-    "R1完成前不得将I001标记为accepted"
+    "R1完成后重新验收I001"
   ]
 }

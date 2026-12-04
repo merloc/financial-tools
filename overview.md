@@ -25,7 +25,8 @@ Web 工作台
          -> ProcessingService.process() -> ProcessingCoordinator
               -> extract_document()
               -> GenericExtractionPipeline
-                   -> build_table_grids()
+                   -> build_document_structure()
+                   -> build_table_grids(structure)
                    -> extract_table_facts()
                    -> build_sections()
               -> extract_note_facts()
@@ -127,6 +128,7 @@ LocalHTTPServer(app.Handler)
 | `audit_core/contracts/audit_api.py` | `ExportRequest`、`ExportArtifact`、`AuditCapabilities`、`AuditApiError` | 定义导出、能力查询和稳定错误边界。 |
 | `audit_core/contracts/document.py` | `DocumentPage`、`GridLine`、`TableGridCell`、`TableGridRow`、`TableGridColumn`、`TableRegion`、`TableGrid` | 定义页面、视觉网格和表格区域，是读取层向抽取层传递的正式文档契约。 |
 | `audit_core/contracts/document.py` | `StatementSection`、`AmountCell`、`PendingAmount`、`GenericExtractionResult` | 定义报表章节、金额单元格、未解决金额和通用提取结果。 |
+| `audit_core/contracts/structure.py` | `DocumentStructure`、`StructureNode` | 定义文档、报表章节、主表、附注标题、附注续表和表格节点，以及父子和 `context_path` 契约。 |
 | `audit_core/contracts/results.py` | `UnifiedResultEnvelope` | 保存来源、报表目录、事实、检查、覆盖、诊断、复核和候选决定，是 canonical 结果唯一入口。 |
 | `audit_core/contracts/results.py` | `CheckResult`、`ReviewDecision` | 定义不可覆盖的检查结论和独立人工复核决定。 |
 | `audit_core/contracts/results.py` | `ProcessingContext`、`ResultProducer` | 定义结果生产者输入和 `produce()` 输出边界；`DataOrganizerProducer` 实现该协议。 |
@@ -143,7 +145,8 @@ document path / prepared pages
        -> pages / navigation / candidate regions / coverage
        -> OCR graph / geometry / quality report
   -> GenericExtractionPipeline
-       -> build_table_grids()
+       -> build_document_structure()
+       -> build_table_grids(structure)
        -> extract_table_facts()
        -> build_sections()
   -> tables / amount cells / facts / pending
@@ -184,6 +187,8 @@ document path / prepared pages
 | 文件 | 类 | 功能与调用关系 |
 |---|---|---|
 | `audit_core/extractor/pipeline.py` | `GenericExtractionPipeline` | 串联表格网格、金额事实和报表章节，输出 `GenericExtractionResult` 和诊断；不生成勾稽结论。 |
+| `audit_core/extractor/structure_tree.py` | `build_document_structure` | 从页面、导航和附注标题建立文档树；排除目录页、运行页眉和句子式主表误命中，输出主表/附注/父子注/续表节点。 |
+| `audit_core/extractor/table_context.py` | `bind_table_context` | 在事实生成前把表格绑定到主表或附注节点，继承注号、标题、scope、币种、单位、`context_path` 和父表。 |
 | `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息，由表格恢复过程和提取诊断使用。 |
 | `audit_core/extractor/notes.py` | `NoteHead` | 保存附注标题、编号、范围、页和候选表格信息，由附注事实生产调用。 |
 | `audit_core/extractor/grammar.py` | `GrammarError` | 表示通用表头语法无效；由 `load_grammar()`、表头识别和测试使用。 |
@@ -319,7 +324,7 @@ FactCollection
 | 稳定公共门面 | `application/audit_api.py`、`tools/batch_eval.py` | 批量工具只依赖五个稳定入口；内部服务不作为公共契约。 |
 | 批次编排与生产链 | `application/batch_service.py`、`application/runtime_factory.py`、`application/processing_service.py` | `BatchService` 通过运行时工厂复用与 Web 相同的处理服务，不复制抽取逻辑。 |
 | canonical 结果 | `application/processing_service.py`、`audit_core/organizer/producer.py`、`audit_core/contracts/results.py` | `ProcessingService` 只保存 `UnifiedResultEnvelope`；查询、复核、导出和验收都从 envelope 读取。 |
-| 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/pipeline.py` | 读取层生成页面和准备结果，通用抽取器生成表格、金额单元格和事实。 |
+| 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/structure_tree.py`、`table_context.py`、`pipeline.py` | 读取层生成页面和准备结果；结构层先建立章节/附注/表格父子关系，再由通用抽取器生成带 `context_path` 的金额单元格和事实。 |
 | OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
 | 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py`、`organizer/rules/*` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论；范表注册表与台账解释规则是否实现、适用、执行或缺证据。P2 的附注局部概念不绕过组织器证据门槛。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
@@ -390,7 +395,8 @@ I3 的整轮输出固定包含黄金集事实召回、绑定事实率、已实�
 R0 已于 2026-12-04 验收通过。完整规则角色和证据台账写入独立
 `rule_ledger.json` artifact；envelope 只保留紧凑状态、引用和哈希。I001 已解除阻塞。
 
-I001 实施中确认当前扁平页面/表格链仍缺少事实前文档结构层。下一阶段由
-`R1-文档结构树与表格上下文重构方案.md` 替换 sections 后置聚合和独立附注发现：
-先建立主表、附注标题、表格、续表的父子树，再把带 `context_path` 的事实送入 FactBook。
-R1 完成前 I001 保持 deferred。
+R1 已于 2026-12-04 完成。事实前文档结构层已经接入：主表、附注标题、子注、附注续表和
+表格通过 `DocumentStructure` 建树，表格与事实携带 `context_kind`、`note_reference`、
+`note_title` 和 `context_path`。新华 2024 第 252 页正确归为 `53 分部信息` 续表；
+19 文件检查由 1,450 增至 1,580，无逐文件检查丢失。I001 状态恢复为 `ready`，下一轮
+重新验收安全别名和噪声过滤。
