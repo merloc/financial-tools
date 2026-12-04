@@ -3,10 +3,12 @@
   "iteration_id": "I001",
   "status": "blocked",
   "blocked_by": "R1-文档结构树与表格上下文重构方案",
-  "next_iteration": "R1",
+  "next_iteration": "R1.1",
   "candidates": [],
   "notes": [
     "R0已于2026-12-04验收通过",
+    "R1已拆分为总路线和R1.1-R1.6六个分方案",
+    "R1.4要求常规OCR最多四个逻辑波次且先规划后批量执行",
     "I001安全别名和噪声过滤保留为实验配置",
     "新华2024第252页附注续表被误推断为利润表",
     "R1完成前不得将I001标记为accepted"
