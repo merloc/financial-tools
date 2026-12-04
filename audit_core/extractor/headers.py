@@ -166,6 +166,19 @@ def _assign_scopes(table, title, header_lines, tolerance):
         for column in table.columns:
             column.scope = title_scopes[0]
         return
+    period_columns = [
+        column for column in table.columns
+        if column.period.get("year")
+    ]
+    if (
+        len(title_scopes) == 2
+        and period_columns
+        and len(period_columns) % 2 == 0
+    ):
+        half = len(period_columns) // 2
+        for index, column in enumerate(period_columns):
+            column.scope = title_scopes[0] if index < half else title_scopes[1]
+        return
     header_scopes = []
     if len(title_scopes) == 2 and len(table.columns) == 2:
         header_scopes = title_scopes
@@ -208,7 +221,6 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
     period_kind = infer_period_kind(table.statement_type, header_text)
     restatement = _restatement_from_text(header_text)
     periods = _assign_periods(table, header_lines, table.statement_type, tolerance)
-    _assign_scopes(table, title, header_lines, tolerance)
 
     for index, year, source_text in periods:
         if index < len(table.columns):
@@ -216,6 +228,7 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                 "year": year, "kind": period_kind, "restatement": "unknown",
             }
             table.columns[index].header_texts.append(source_text)
+    _assign_scopes(table, title, header_lines, tolerance)
 
     for line in header_lines:
         table.header_rows.append([line.text])

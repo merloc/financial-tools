@@ -327,6 +327,44 @@ class R1TableContextTests(unittest.TestCase):
         self.assertEqual(20, note_section.page)
         self.assertEqual("main_statement", main_table.context_kind)
 
+    def test_combined_and_company_columns_split_into_scope_blocks(self):
+        words = [
+            _word("合并及公司资产负债表", 220, 35, 300, 22),
+            _word("单位：人民币百万元", 380, 70, 220, 14),
+            _word("附注", 150, 100, 50, 14),
+            _word("2025年", 420, 100, 70), _word("2024年", 520, 100, 70),
+            _word("2025年", 650, 100, 70), _word("2024年", 750, 100, 70),
+            _word("合并", 430, 130, 70), _word("公司", 660, 130, 70),
+            _word("货币资金", 70, 170), _word("1", 160, 170, 20),
+            _word("100", 420, 170, 70), _word("90", 520, 170, 70),
+            _word("80", 650, 170, 70), _word("70", 750, 170, 70),
+            _word("资产总计", 70, 210), _word("17", 160, 210, 20),
+            _word("300", 420, 210, 70), _word("280", 520, 210, 70),
+            _word("260", 650, 210, 70), _word("240", 750, 210, 70),
+            _word("负债合计", 70, 250), _word("24", 160, 250, 20),
+            _word("200", 420, 250, 70), _word("180", 520, 250, 70),
+            _word("160", 650, 250, 70), _word("140", 750, 250, 70),
+        ]
+        page = DocumentPage(
+            page_number=10,
+            raw="合并及公司资产负债表",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+            visual_table_evidence=[{"horizontal": 5, "vertical": 5}],
+        )
+        structure = build_document_structure([page], document_sha256="sha")
+        tables, _ = build_table_grids([page], structure=structure)
+
+        self.assertEqual(1, len(tables))
+        scopes = [
+            column.scope for column in tables[0].columns
+            if column.period.get("year")
+        ]
+        self.assertEqual(["合并", "合并", "母公司", "母公司"], scopes)
+
 
 if __name__ == "__main__":
     unittest.main()
