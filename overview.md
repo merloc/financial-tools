@@ -89,6 +89,7 @@ Web 工作台
 | `application/evaluation_rules.py` | `AcceptanceConfig` | 保存验收 profile、规则集合、来源路径和配置哈希。 |
 | `application/evaluation_rules.py` | `AcceptanceEvaluator` | 按 run、file、file group 和 baseline delta 作用域执行规则，并返回批次验收与逐文件验收结果。 |
 | `application/diagnostic_service.py` | 无类适配器 | `diagnostic_log()` 从任务、canonical envelope、日志索引和质量快照组装隐私受限的文本诊断摘要，由 `app.Handler` 的诊断接口调用。 |
+| `application/iteration_api.py` | 稳定迭代门面 | 冻结事实重放和迭代结果读取的唯一 application 入口；工具不得直接导入内部 evaluator、MetricEvaluator 或 organizer producer。 |
 | `application/task_runner.py` | 无类应用服务 | 后台任务处理、资源采样、异常落盘和会话关闭；由 `app._run_processing()` 触发。 |
 | `application/task_actions.py` | 无类应用服务 | 处理确认、复核、来源查找和导出区域显示名，Handler 只转交请求数据。 |
 | `application/extraction_export_service.py` | 无类应用服务 | 准备提取视图和记录，再调用 presentation 的 JSON/Excel 序列化函数。 |
@@ -154,6 +155,8 @@ document path / prepared pages
 |---|---|---|
 | `audit_core/extraction/document.py` | 无类读取实现 | 解析 PDF、DOCX 和 DOC，提取文本、词坐标、图片区域、视觉表格线索和页面方法，并处理基础 OCR 调用；由 `extract_document()` 和运行时准备调用。 |
 | `audit_core/extraction/preparation.py` | `PreparedDocument` | 保存页面、导航、候选区域、覆盖率、OCR 计划、页面几何、质量报告和准备阶段耗时；由 `prepare_document()` 返回给 `GenericExtractionPipeline`。 |
+| `audit_core/extractor/context_rules.py` | `ContextRuleEngine` | 从 `context_rules.json` 解释报表推断、局部角色和非概念标签；抽取代码不再维护标签专用上下文分支。 |
+| `audit_core/config.py` | 无类配置网关 | 通过 `config_manifest.json` 校验配置路径、schema 和 digest；生产 loader 拒绝未登记或 candidate 配置。 |
 | `audit_core/extraction/coverage.py` | `PageCoverage` | 保存页面字符、金额、数字行、表格区域、图片占比、状态和证据，用于判断是否需要 OCR。 |
 | `audit_core/extraction/navigation.py` | `NavigationPolicy` | 定义目录页识别和 OCR 导航策略。 |
 | `audit_core/extraction/evidence.py` | 无类融合器 | 融合原生文字和 OCR 证据，按 OCR 新增数字、头部证据和置信度接受区域结果；由 OCR 执行和准备阶段调用。 |
@@ -235,6 +238,7 @@ FactCollection
 | `audit_core/organizer/coverage.py` | 无类汇总器 | 生成报表、检查、附注和关系缺口覆盖状态。 |
 | `audit_core/organizer/catalog.py` | 无类汇总器 | 从事实和报表章节生成报表目录。 |
 | `audit_core/organizer/rules/registry.py` | `load_reconciliation_items` | 校验 161 项范表注册表、legacy 规则单一执行所有者，并输出目录哈希和版本。 |
+| `audit_core/organizer/rules/executor.py` | `RuleExecutor`、`RuleRunResult` | 唯一规则族执行入口，把关系、附注、附注内部和同比转换成 `RuleOutcome`，再统一投影 checks、gaps 和 ledger。 |
 | `audit_core/organizer/rules/ledger.py` | `build_rule_ledger`、`summarize_rule_ledger` | 按范表项生成 executed/data_missing/not_applicable 与证据、缺失原因汇总；planned 不计通过。 |
 | `audit_core/semantics/terminology.py` | `TerminologyStore` | 加载默认术语、覆盖层、别名和摘要哈希，提供标签解析。 |
 | `audit_core/semantics/relations.py` | `Derivation` | 定义可推导金额关系并被关系规则使用。 |
@@ -273,8 +277,12 @@ FactCollection
 | 路径 | 角色 |
 |---|---|
 | `config/generic_table_grammar.json` | 通用表头、表题和列语法。 |
+| `config/config_manifest.json` | 运行时配置白名单、schema 和必填状态。 |
+| `config/context_rules.json` | 报表推断、非概念过滤和附注局部角色声明。 |
 | `config/generic_relation_rules.json` | 主表和附注通用关系规则。 |
 | `config/reconciliation_items.json` | 161 项机器可读范表参考目录；不含样本金额、固定页码和发行人分支。 |
+| `config/iteration_policy.json` | 迭代预算、停滞阈值、风险等级和必需指标。 |
+| `config/iteration_backlog.json` | 下一轮候选队列和阻塞状态。 |
 | `config/note_aliases.json` | 附注标签等价和行映射。 |
 | `config/presentation_rules.json` | 展示方向、单位和舍入规则。 |
 | `config/terminology.default.json` | 只读默认术语知识库。 |
@@ -370,8 +378,14 @@ I3 的整轮输出固定包含黄金集事实召回、绑定事实率、已实�
 - `config/iteration_policy.json`：声明候选风险、自动提升和停止门；
 - `config/iteration_backlog.json`：保存下一轮候选、状态和阻断原因。
 
-这些配置目前是方案目标，尚未接入生产运行；在接入前不能宣称系统已经具备自动闭环。
+这些配置已接入 R0。`audit_core/config.py` 通过 `config/config_manifest.json` 校验和
+加载；上下文由 `audit_core/extractor/context_rules.py` 唯一解释；规则由
+`audit_core/organizer/rules/executor.py` 唯一执行；冻结事实迭代只通过
+`application/iteration_api.py`。
 
 正式配置迭代前还必须完成 `R0-迭代前架构加固方案.md`：建立配置总网关、上下文规则
 解释器、统一规则执行器和 application 迭代门面，隔离 canonical/contextual 指标，
 并把完整 ledger 从 envelope 摘要中分层。R0 验收前不得启动 I001。
+
+R0 已于 2026-12-04 验收通过。完整规则角色和证据台账写入独立
+`rule_ledger.json` artifact；envelope 只保留紧凑状态、引用和哈希。I001 已解除阻塞。

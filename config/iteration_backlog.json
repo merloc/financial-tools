@@ -1,11 +1,12 @@
 {
   "schema_version": 1,
   "iteration_id": "I000",
-  "status": "blocked",
-  "blocked_by": "R0-迭代前架构加固方案",
+  "status": "ready",
+  "blocked_by": "",
   "next_iteration": "I001",
   "candidates": [],
   "notes": [
-    "R0完成前不得启动I001-I007"
+    "R0已于2026-12-04验收通过",
+    "I001可从R0验收tag恢复"
   ]
 }
