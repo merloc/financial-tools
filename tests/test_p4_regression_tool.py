@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.organizer_regression import index_sources, write_reports
+from application.iteration_service import index_sources, write_reports
 
 
 def _task(directory: Path, *, name: str, checks: int) -> Path:
@@ -64,6 +64,17 @@ class P4RegressionToolTests(unittest.TestCase):
             self.assertTrue((output / "reconciliation_quality.csv").is_file())
             self.assertTrue((output / "negative_cases.csv").is_file())
             self.assertTrue((output / "reconciliation_compare.md").is_file())
+
+    def test_regression_cli_only_imports_iteration_api(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "tools" / "organizer_regression.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("from application.iteration_api import", source)
+        for forbidden in (
+            "audit_core", "application.evaluation_metrics", "DataOrganizerProducer",
+            "FactCollection", "iteration_service",
+        ):
+            self.assertNotIn(forbidden, source)
 
 
 if __name__ == "__main__":
