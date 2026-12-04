@@ -28,6 +28,7 @@ from .grammar import load_grammar
 from .headers import normalize_text
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
 from .reader import coerce_pages
+from .table_context import apply_table_contexts
 
 NOTE_STATEMENT = "附注"
 TOTAL_LABELS = {"合计", "总计", "合計", "總計"}
@@ -573,8 +574,6 @@ def _link_main_facts(note_facts, main_facts):
         key = (note_reference, str(main.scope or "unknown"), main.concept_id,
                _period_key(main), str(main.currency or ""), str(main.unit or ""))
         index[key].append(main)
-    # One physical note total is selected per semantic main-fact key.  Selection
-    # is by document position (earliest evidence), never by amount proximity.
     totals_by_key = defaultdict(list)
     for total in note_facts:
         if total.measure_role != "note_total":
@@ -595,9 +594,7 @@ def _link_main_facts(note_facts, main_facts):
             int(item.evidence.get("row_index") or 0),
             int(item.evidence.get("column_index") or 0),
         ))
-        multiplier = Decimal("1")
-        if main.value * total.value < 0:
-            multiplier = Decimal("-1")
+        multiplier = Decimal("-1") if main.value * total.value < 0 else Decimal("1")
         links = list(total.evidence.get("note_links") or [])
         links.append({
             "main_fact_id": main.id,
@@ -765,6 +762,12 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "statement_type": NOTE_STATEMENT,
                     "table_id": table.id,
                     "table_title": table.title,
+                    "document_node_id": table.node_id,
+                    "parent_node_id": table.parent_node_id,
+                    "context_kind": table.context_kind,
+                    "context_path": list(table.context_path),
+                    "note_title": table.note_title,
+                    "context_confidence": table.context_confidence,
                     "row_index": cell.row,
                     "column_index": cell.column,
                     "column_headers": list(table.columns[cell.column].header_texts)
@@ -840,7 +843,9 @@ def _fallback_note_page_numbers(pages):
 def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
                        main_facts=(), meta=None, source=None, terminology=None,
                        note_rules=None, presentation_rules=None,
-                       range_source: str | None = None) -> tuple[list[AmountFact], dict[str, Any]]:
+                       range_source: str | None = None,
+                       structure: dict[str, Any] | None = None
+                       ) -> tuple[list[AmountFact], dict[str, Any]]:
     """Production entry point used by the processing service."""
     meta = meta or {}
     source = source or {}
@@ -870,6 +875,7 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
         default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
         default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
     )
+    final_structure = apply_table_contexts(tables, structure) if structure else {}
     entity = str(meta.get("company") or source.get("company") or "unknown")
     document_sha256 = str(
         source.get("sha256")
@@ -898,6 +904,7 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
             ),
         },
         "pending_items": pending,
+        "structure": final_structure,
     }
     return facts, diagnostics
 

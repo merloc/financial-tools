@@ -10,6 +10,7 @@ from .grammar import load_grammar
 from .grid import build_table_grids
 from .reader import coerce_pages
 from .sections import build_sections
+from .table_context import apply_table_contexts
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from observability.contracts import LogEmitter, emit_safely
 
@@ -74,6 +75,8 @@ class GenericExtractionPipeline:
         stage_started = perf_counter()
         tables, grid_diagnostics = build_table_grids(pages, self.grammar)
         grid_seconds = round(perf_counter() - stage_started, 3)
+        if structure:
+            structure = apply_table_contexts(tables, structure)
         document_sha256 = str(
             source.get("sha256")
             or (source.get("diagnostics") or {}).get("input", {}).get("sha256")

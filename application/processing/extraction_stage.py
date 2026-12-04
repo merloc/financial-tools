@@ -75,6 +75,9 @@ class DocumentExtractionStage:
         source.update(meta)
         started = perf_counter()
         generic = pipeline.run(source=source, meta=meta, prepared=prepared, emitter=emitter)
+        source["structure"] = dict(
+            (generic.diagnostics.get("preparation") or {}).get("structure") or {}
+        )
         self.attach_generic(source, generic)
         self.project_generic(source, generic)
         timings["generic_extraction_seconds"] = round(perf_counter() - started, 3)

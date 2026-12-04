@@ -18,6 +18,26 @@ def fact_statement(fact: AmountFact) -> str:
     return str(fact.evidence.get("statement_type") or "").strip() or "未识别表格"
 
 
+def fact_context_gate(fact: AmountFact) -> str:
+    """Return an R1 gate reason while preserving legacy facts without R1 fields."""
+    evidence = fact.evidence
+    if not any(key in evidence for key in ("context_kind", "context_path", "document_node_id")):
+        return ""
+    if str(evidence.get("context_kind") or "unknown") == "unknown":
+        return "context_kind_unknown"
+    if not list(evidence.get("context_path") or []):
+        return "context_path_empty"
+    if fact_statement(fact) in {"", "未识别表格"}:
+        return "statement_type_unknown"
+    if fact.period.kind == "unknown":
+        return "period_unknown"
+    if str(fact.scope or "unknown") == "unknown":
+        return "scope_unknown"
+    if not str(fact.currency or "") or not str(fact.unit or ""):
+        return "currency_or_unit_missing"
+    return ""
+
+
 def period_sort_value(period: Period) -> str:
     if period.kind == "as_of" and period.as_of:
         return period.as_of
@@ -75,7 +95,16 @@ class FactBook:
 
     def __init__(self, collection: FactCollection):
         self.collection = collection
-        self._facts = tuple(collection.facts)
+        eligible: list[AmountFact] = []
+        blocked: list[tuple[AmountFact, str]] = []
+        for fact in collection.facts:
+            reason = fact_context_gate(fact)
+            if reason:
+                blocked.append((fact, reason))
+            else:
+                eligible.append(fact)
+        self._facts = tuple(eligible)
+        self._blocked_facts = tuple(blocked)
         self._by_statement: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_scope: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_period: dict[str, list[AmountFact]] = defaultdict(list)
@@ -110,6 +139,10 @@ class FactBook:
     @property
     def facts(self) -> tuple[AmountFact, ...]:
         return self._facts
+
+    @property
+    def blocked_facts(self) -> tuple[tuple[AmountFact, str], ...]:
+        return self._blocked_facts
 
     @property
     def by_statement(self) -> dict[str, tuple[AmountFact, ...]]:

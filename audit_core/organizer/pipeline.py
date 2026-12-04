@@ -17,6 +17,7 @@ from audit_core.facts import AmountFact, CandidateDecision, FactCollection
 from .catalog import build_catalog
 from .coverage import build_coverage
 from .fact_book import FactBook
+from .note_links import build_note_link_ledger
 from .relations import load_relation_rules
 from .rules import (
     RuleExecutor,
@@ -109,6 +110,9 @@ class DataOrganizer:
         if not isinstance(collection, FactCollection):
             collection = FactCollection.from_dict(dict(collection or {}))
         book = FactBook(collection)
+        note_link_ledger, _ = build_note_link_ledger(
+            collection.facts, collection.facts, apply_links=False,
+        )
         source_id = str(source.get("id") or "")
         source_name = str(source.get("name") or "")
         checks: list[CheckResult] = []
@@ -159,6 +163,11 @@ class DataOrganizer:
             "version": self.version,
             "stage": stage,
             "fact_count": len(collection.facts),
+            "eligible_fact_count": len(book.facts),
+            "blocked_context_fact_count": len(book.blocked_facts),
+            "blocked_context_reasons": dict(Counter(
+                reason for _, reason in book.blocked_facts
+            )),
             "pending_count": len(collection.pending),
             "check_count": len(checks),
             "numeric_check_count": sum(check.kind == "numeric_reconciliation" for check in checks),
@@ -176,6 +185,10 @@ class DataOrganizer:
             "relation_gaps": relation_gaps[:20] if stage != "extraction" else [],
             "note_link_gap_count": len(note_gaps) if stage != "extraction" else 0,
             "note_link_gaps": note_gaps[:20] if stage != "extraction" else [],
+            "note_link_states": dict(Counter(
+                item["status"] for item in note_link_ledger
+            )),
+            "note_link_ledger": note_link_ledger,
             "rules": self.rules_meta,
             "reconciliation_catalog": self.reconciliation_catalog_meta,
             "rule_ledger_summary": rule_ledger_summary,

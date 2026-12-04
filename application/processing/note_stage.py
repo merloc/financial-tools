@@ -135,6 +135,7 @@ class FactAssemblyStage:
                 "main_facts": main_facts,
                 "note_rules": note_rules,
                 "presentation_rules": presentation_rules,
+                "structure": dict(source.get("structure") or {}),
             }
             if navigation_range["pages"]:
                 producer_kwargs["note_page_numbers"] = navigation_range["pages"]
@@ -144,6 +145,8 @@ class FactAssemblyStage:
             _attach_range_diagnostic(note_fact_diagnostics, navigation_range)
             timings["note_fact_production_seconds"] = round(perf_counter() - started, 3)
             source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
+            if note_fact_diagnostics.get("structure"):
+                source["structure"] = dict(note_fact_diagnostics["structure"])
             progress(88, "note_facts", "附注事实生产完成", force=True)
         note_pending = list(note_fact_diagnostics.get("pending_items") or [])
         collection = FactCollection(
