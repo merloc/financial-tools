@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +47,17 @@ def default_progress(*, percent: int = 0, stage: str = "queued",
     }
 
 
+def _replace_with_retry(source: Path, target: Path, *, attempts: int = 6) -> None:
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def _atomic_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + ".tmp")
@@ -53,7 +65,7 @@ def _atomic_json(path: Path, payload: Any) -> None:
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    temp.replace(path)
+    _replace_with_retry(temp, path)
 
 
 def read_json(path: Path) -> Any:
