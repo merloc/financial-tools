@@ -50,6 +50,12 @@
     "max_follow_up_rounds": 2,
     "deferred_must_resume": true
   },
+  "scan_probe": {
+    "offsets": [1, 2, 3, 5, 8],
+    "max_gap": 10,
+    "neighbor_expand": 2,
+    "max_targets_per_section": 12
+  },
   "region_strategy": {
     "default": "table_band",
     "allow_amount_columns_only": true,

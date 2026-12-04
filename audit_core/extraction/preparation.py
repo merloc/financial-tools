@@ -7,6 +7,7 @@ single prepared document regardless of the original file format.
 """
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,11 +28,14 @@ from audit_core.extraction.navigation import (
 )
 from audit_core.extraction.coverage import analyze_document_coverage, load_extraction_policy
 from audit_core.extraction.ocr_executor import execute_ocr_graph
+from audit_core.extraction.ocr_probe_planner import plan_sparse_probes
 from audit_core.extraction.ocr_tasks import (
     OcrTargetPlanner,
     PageGeometryBuilder,
     plan_ocr_graph,
 )
+from audit_core.extraction.scan_runs import detect_scan_runs
+from audit_core.extractor.structure_tree import build_provisional_structure
 
 
 @dataclass
@@ -45,6 +49,8 @@ class PreparedDocument:
     page_coverage: list[dict[str, Any]] = field(default_factory=list)
     ocr_plan: dict[str, Any] = field(default_factory=dict)
     page_geometry: list[dict[str, Any]] = field(default_factory=list)
+    scan_runs: list[dict[str, Any]] = field(default_factory=list)
+    structure: dict[str, Any] = field(default_factory=dict)
     timings: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +62,8 @@ class PreparedDocument:
             "page_coverage": list(self.page_coverage),
             "ocr_plan": dict(self.ocr_plan),
             "page_geometry": list(self.page_geometry),
+            "scan_runs": list(self.scan_runs),
+            "structure": dict(self.structure),
             "timings": dict(self.timings),
         }
 
@@ -69,6 +77,8 @@ class PreparedDocument:
             page_coverage=list(data.get("page_coverage") or []),
             ocr_plan=dict(data.get("ocr_plan") or {}),
             page_geometry=list(data.get("page_geometry") or []),
+            scan_runs=list(data.get("scan_runs") or []),
+            structure=dict(data.get("structure") or {}),
             timings=dict(data.get("timings") or {}),
         )
 
@@ -452,6 +462,8 @@ def prepare_document(
 
     ocr_plan: dict[str, Any] = {}
     round_graphs: list[dict[str, Any]] = []
+    scan_runs = []
+    structure: dict[str, Any] = {}
     if path.suffix.lower() == ".pdf":
         stage = perf_counter()
         graph = plan_ocr_graph(
@@ -514,6 +526,53 @@ def prepare_document(
             ]
             timings["ocr_anchor_reanalysis_seconds"] = round(perf_counter() - stage, 3)
 
+        previous_targets = [
+            item for round_graph in round_graphs
+            for item in round_graph.get("targets") or []
+        ]
+        probe_plan = plan_sparse_probes(
+            pages, page_coverage, navigation=navigation,
+            previous_pages={
+                int(item["page"]) for item in previous_targets
+                if item.get("page") is not None
+            },
+            policy=extraction_policy,
+        )
+        navigation["scan_probe"] = probe_plan
+        navigation.setdefault("ocr", {}).update({
+            "sparse_probe_candidates": list(probe_plan.get("candidate_pages") or []),
+            "sparse_probes": list(probe_plan.get("probes") or []),
+        })
+        if probe_plan.get("candidate_pages"):
+            stage = perf_counter()
+            sparse_graph = plan_ocr_graph(
+                pages, page_coverage, navigation=navigation,
+                candidate_regions=candidate_regions, policy=extraction_policy,
+                round_number=len(round_graphs), previous_targets=previous_targets,
+                sources={"sparse_probe"},
+            )
+            if sparse_graph.get("targets"):
+                execute_ocr_graph(
+                    path, pages, sparse_graph, ocr_page=ocr_page,
+                    policy=extraction_policy,
+                )
+                round_graphs.append(sparse_graph)
+                navigation = _prepare_pdf_navigation(
+                    path, pages, ocr_page=ocr_page, policy=policy,
+                    toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
+                    max_front_pages=max_front_pages, defer_ocr=True,
+                )
+                navigation["scan_probe"] = probe_plan
+                candidate_regions = _candidate_regions(pages, navigation)
+                page_coverage = analyze_document_coverage(
+                    pages, regions=candidate_regions, policy=extraction_policy,
+                )
+                page_geometry = [
+                    geometry_builder.build(page, coverage)
+                    for page, coverage in zip(pages, page_coverage)
+                ]
+            timings["ocr_sparse_probe_seconds"] = round(perf_counter() - stage, 3)
+
         planner = OcrTargetPlanner(extraction_policy, geometry_builder=geometry_builder)
         max_follow_up = int((extraction_policy.get("ocr_planning") or {}).get("max_follow_up_rounds", 2))
         previous_graph = round_graphs[-1]
@@ -562,6 +621,15 @@ def prepare_document(
             "deferred_count": int(ocr_plan.get("deferred_count") or 0),
             "execution": dict(ocr_plan.get("execution") or {}),
         })
+        scan_runs = detect_scan_runs(pages, page_coverage, navigation=navigation)
+        navigation["scan_runs"] = [run.to_dict() for run in scan_runs]
+        document_id = "DOC-" + hashlib.sha256(
+            f"{path.name}:{len(pages)}".encode("utf-8")
+        ).hexdigest()[:16]
+        provisional = build_provisional_structure(
+            document_id, navigation=navigation, scan_runs=scan_runs,
+        )
+        structure = provisional.to_dict()
     else:
         page_geometry = []
     timings["total_seconds"] = round(perf_counter() - started, 3)
@@ -582,6 +650,8 @@ def prepare_document(
         page_coverage=coverage_payload,
         ocr_plan=ocr_plan,
         page_geometry=[geometry.to_dict() for geometry in page_geometry],
+        scan_runs=[run.to_dict() for run in scan_runs],
+        structure=structure,
         timings=timings,
     )
 

@@ -706,7 +706,8 @@ class OcrTargetPlanner:
             if value.page is not None:
                 coverage_by_page[int(value.page)] = value
         allowed_sources = set(sources or {
-            "navigation_toc", "anchor_probe", "coverage", "table_candidate", "image_table",
+            "navigation_toc", "anchor_probe", "sparse_probe",
+            "coverage", "table_candidate", "image_table",
         })
         previous = []
         for item in previous_targets or []:
@@ -753,6 +754,13 @@ class OcrTargetPlanner:
             if number is not None
         }
         candidate_pages.update(anchor_candidates)
+        scan_probe = dict(((navigation or {}).get("scan_probe") or {}))
+        sparse_probes = list(scan_probe.get("probes") or [])
+        sparse_candidates = {
+            int(number) for number in scan_probe.get("candidate_pages") or []
+            if number is not None
+        }
+        candidate_pages.update(sparse_candidates)
 
         toc_pages = sorted({
             int(number) for number in ((navigation or {}).get("ocr") or {}).get("toc_candidates") or []
@@ -802,6 +810,35 @@ class OcrTargetPlanner:
                         },
                         round_number,
                     ))
+
+        if "sparse_probe" in allowed_sources:
+            for probe in sparse_probes:
+                number = probe.get("page")
+                if number is None:
+                    continue
+                number = int(number)
+                if number not in page_by_number:
+                    skipped.append({
+                        "page": number,
+                        "source": "sparse_probe",
+                        "reason": "page_missing",
+                        "target": probe.get("target") or "",
+                    })
+                    continue
+                candidates.append(self._target(
+                    page_by_number[number], None, "full_page", "sparse_probe", 2,
+                    f"sparse_probe:{probe.get('reason') or 'section_probe'}",
+                    {
+                        "target": probe.get("target") or "",
+                        "probe_reason": probe.get("reason") or "",
+                        "section_start": probe.get("section_start"),
+                        "section_end": probe.get("section_end"),
+                        "coverage_status": probe.get("coverage_status") or "unknown",
+                        "estimated_pdf_page": probe.get("estimated_pdf_page"),
+                        "verified_pdf_page": probe.get("verified_pdf_page"),
+                    },
+                    round_number,
+                ))
 
         image_sources = "image_table" in allowed_sources
         coverage_source = "coverage" in allowed_sources

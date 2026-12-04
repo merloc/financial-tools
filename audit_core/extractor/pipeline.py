@@ -42,6 +42,8 @@ class GenericExtractionPipeline:
             page_coverage = list(prepared.page_coverage)
             ocr_plan = dict(prepared.ocr_plan)
             page_geometry = list(prepared.page_geometry)
+            scan_runs = list(prepared.scan_runs)
+            structure = dict(prepared.structure)
             preparation_timings = dict(prepared.timings)
         elif pages is None:
             if path is None:
@@ -54,6 +56,8 @@ class GenericExtractionPipeline:
             page_coverage = list(prepared.page_coverage)
             ocr_plan = dict(prepared.ocr_plan)
             page_geometry = list(prepared.page_geometry)
+            scan_runs = list(prepared.scan_runs)
+            structure = dict(prepared.structure)
             preparation_timings = dict(prepared.timings)
         else:
             navigation = {}
@@ -62,6 +66,8 @@ class GenericExtractionPipeline:
             page_coverage = []
             ocr_plan = {}
             page_geometry = []
+            scan_runs = []
+            structure = {}
             preparation_timings = {}
         pipeline_started = perf_counter()
         pages = coerce_pages(pages)
@@ -103,6 +109,8 @@ class GenericExtractionPipeline:
                 "page_coverage": page_coverage,
                 "ocr_plan": ocr_plan,
                 "page_geometry": page_geometry,
+                "scan_runs": scan_runs,
+                "structure": structure,
                 "timings": preparation_timings,
             },
             "coverage": {
