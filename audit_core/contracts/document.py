@@ -254,6 +254,14 @@ class TableGrid:
     status: str = "candidate_found"
     reasons: list[str] = field(default_factory=list)
     continuation_of: str | None = None
+    node_id: str = ""
+    parent_node_id: str | None = None
+    context_kind: str = "unknown"
+    note_reference: str = ""
+    note_title: str = ""
+    context_path: list[str] = field(default_factory=list)
+    context_confidence: float = 0.0
+    context_candidates: list[dict[str, Any]] = field(default_factory=list)
     evidence: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -281,6 +289,14 @@ class TableGrid:
             status=str(data.get("status") or "candidate_found"),
             reasons=list(data.get("reasons") or []),
             continuation_of=data.get("continuation_of"),
+            node_id=str(data.get("node_id") or ""),
+            parent_node_id=data.get("parent_node_id"),
+            context_kind=str(data.get("context_kind") or "unknown"),
+            note_reference=str(data.get("note_reference") or ""),
+            note_title=str(data.get("note_title") or ""),
+            context_path=[str(value) for value in data.get("context_path") or []],
+            context_confidence=float(data.get("context_confidence") or 0),
+            context_candidates=list(data.get("context_candidates") or []),
             evidence=list(data.get("evidence") or []),
         )
 
@@ -434,6 +450,7 @@ class GenericExtractionResult:
     schema_version: int = GENERIC_EXTRACTION_SCHEMA_VERSION
     page_coverage: list[dict[str, Any]] = field(default_factory=list)
     ocr_plan: dict[str, Any] = field(default_factory=dict)
+    document_structure: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -447,6 +464,7 @@ class GenericExtractionResult:
             "diagnostics": self.diagnostics,
             "page_coverage": list(self.page_coverage),
             "ocr_plan": dict(self.ocr_plan),
+            "document_structure": dict(self.document_structure),
         }
 
     @classmethod
@@ -464,4 +482,5 @@ class GenericExtractionResult:
             schema_version=int(data.get("schema_version") or GENERIC_EXTRACTION_SCHEMA_VERSION),
             page_coverage=list(data.get("page_coverage") or []),
             ocr_plan=dict(data.get("ocr_plan") or {}),
+            document_structure=dict(data.get("document_structure") or {}),
         )
