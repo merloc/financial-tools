@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from audit_core.config import load_config
 from audit_core.extraction.amounts import amount_tokens
 
 
@@ -13,8 +14,11 @@ POLICY_PATH = Path(__file__).resolve().parents[2] / "config" / "extraction_polic
 
 
 def load_extraction_policy(path: str | Path | None = None) -> dict[str, Any]:
-    policy_path = Path(path) if path else POLICY_PATH
-    payload = json.loads(policy_path.read_text(encoding="utf-8"))
+    if path:
+        policy_path = Path(path)
+        payload = json.loads(policy_path.read_text(encoding="utf-8"))
+    else:
+        payload = load_config("extraction_policy").payload
     if not isinstance(payload, dict) or payload.get("schema_version") != 1:
         raise ValueError("extraction_policy schema_version 必须为 1")
     return payload

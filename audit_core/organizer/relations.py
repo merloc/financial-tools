@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
 
+from audit_core.config import load_config
 from audit_core.contracts.results import CheckResult, NUMERIC_RECONCILIATION
 from audit_core.facts import AmountFact
 
@@ -20,11 +21,18 @@ def _digest(path: Path) -> str:
 
 
 def load_relation_rules(path: Path | str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    rules_path = Path(path) if path else DEFAULT_RULES_PATH
-    try:
-        payload = json.loads(rules_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"无法读取通用关系规则：{exc}") from exc
+    if path:
+        rules_path = Path(path)
+        try:
+            payload = json.loads(rules_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"无法读取通用关系规则：{exc}") from exc
+        digest = _digest(rules_path)
+    else:
+        artifact = load_config("generic_relation_rules")
+        rules_path = artifact.path
+        payload = artifact.payload
+        digest = artifact.sha256
     if payload.get("schema_version") != 1 or not isinstance(payload.get("rules"), list):
         raise ValueError("通用关系规则 schema_version 必须为 1，且 rules 必须是列表")
     rules: list[dict[str, Any]] = []
@@ -57,7 +65,7 @@ def load_relation_rules(path: Path | str | None = None) -> tuple[list[dict[str, 
         rules.append(rule)
     metadata = {
         "path": str(rules_path),
-        "sha256": _digest(rules_path),
+        "sha256": digest,
         "rules_version": str(payload.get("rules_version") or ""),
         "count": len(rules),
     }

@@ -7,6 +7,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable
 
+from audit_core.config import load_config
+
 from .models import RuleApplicability, RuleDefinition, RuleRole
 
 
@@ -14,8 +16,15 @@ DEFAULT_ITEMS_PATH = Path(__file__).resolve().parents[3] / "config" / "reconcili
 
 
 def load_reconciliation_items(path: str | Path | None = None) -> tuple[list[RuleDefinition], dict]:
-    source = Path(path) if path else DEFAULT_ITEMS_PATH
-    payload = json.loads(source.read_text(encoding="utf-8"))
+    if path:
+        source = Path(path)
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    else:
+        artifact = load_config("reconciliation_items")
+        source = artifact.path
+        payload = artifact.payload
+        digest = artifact.sha256
     if payload.get("schema_version") != 1 or not isinstance(payload.get("items"), list):
         raise ValueError("reconciliation_items schema_version 必须为 1，且 items 必须是列表")
     definitions = []
@@ -74,7 +83,7 @@ def load_reconciliation_items(path: str | Path | None = None) -> tuple[list[Rule
             legacy_owners[legacy_id] = definition.reference_id
     metadata = {
         "path": str(source),
-        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "sha256": digest,
         "catalog_version": str(payload.get("catalog_version") or ""),
         "count": len(definitions),
         "implemented_count": sum(

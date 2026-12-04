@@ -7,6 +7,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from audit_core.config import load_config
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GRAMMAR_PATH = ROOT / "config" / "generic_table_grammar.json"
 SUPPORTED_SCHEMA_VERSIONS = {1}
@@ -61,14 +63,21 @@ def validate_grammar(data):
 
 
 def load_grammar(path: Path | str | None = None):
-    selected = Path(path) if path else DEFAULT_GRAMMAR_PATH
-    raw = selected.read_bytes()
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise GrammarError(f"通用表格语法无法读取：{exc}") from exc
+    if path:
+        selected = Path(path)
+        raw = selected.read_bytes()
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GrammarError(f"通用表格语法无法读取：{exc}") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+    else:
+        artifact = load_config("generic_table_grammar")
+        selected = artifact.path
+        data = artifact.payload
+        digest = artifact.sha256
     validated = validate_grammar(data)
-    return validated, {"path": str(selected), "sha256": hashlib.sha256(raw).hexdigest(),
+    return validated, {"path": str(selected), "sha256": digest,
                        "schema_version": validated["schema_version"]}
 
 
