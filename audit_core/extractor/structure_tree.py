@@ -120,6 +120,27 @@ def _page_context(text: str, *, statement_type: str = "", scope: str = "") -> di
     }
 
 
+def _is_main_statement_title(text: str, statement_type: str, grammar: dict[str, Any]) -> bool:
+    compact = normalize_text(text)
+    compact = re.sub(r"[（(]\s*(?:续|續)\s*[）)]$", "", compact)
+    if not compact or len(compact) > 40:
+        return False
+    terms = sorted(
+        (normalize_text(term) for term in grammar["title_terms"].get(statement_type, [])),
+        key=len,
+        reverse=True,
+    )
+    for term in terms:
+        if not term or not compact.endswith(term):
+            continue
+        prefix = compact[:-len(term)]
+        return not prefix or bool(re.fullmatch(
+            r"(?:合并|合併|公司|母公司|本公司|本集团|本集團|及)+",
+            prefix,
+        ))
+    return False
+
+
 def _heading_title(reference: str, sequence_reference: str, title: str) -> str:
     if not reference:
         return title
@@ -307,6 +328,8 @@ def build_document_structure(
         for line in _page_lines(page)[:30]:
             statement_type = classify_statement(line, grammar)
             if statement_type in {"", "未知表格", "附注"}:
+                continue
+            if not _is_main_statement_title(line, statement_type, grammar):
                 continue
             signature = (number, statement_type, normalize_text(line))
             if signature in seen_main:

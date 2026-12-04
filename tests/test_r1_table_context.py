@@ -365,6 +365,36 @@ class R1TableContextTests(unittest.TestCase):
         ]
         self.assertEqual(["合并", "合并", "母公司", "母公司"], scopes)
 
+    def test_main_statement_tree_rejects_sentence_mentions(self):
+        words = [
+            _word("资产负债表日后事项", 180, 40, 260, 20),
+            _word("本集团于资产负债表日按主要货币列示如下", 80, 80, 420, 16),
+            _word("合并资产负债表", 220, 140, 260, 20),
+            _word("2025年", 480, 180, 70), _word("2024年", 630, 180, 70),
+            _word("货币资金", 70, 210), _word("100", 480, 210, 70), _word("90", 630, 210, 70),
+            _word("资产总计", 70, 250), _word("300", 480, 250, 70), _word("280", 630, 250, 70),
+            _word("负债合计", 70, 290), _word("200", 480, 290, 70), _word("180", 630, 290, 70),
+        ]
+        page = DocumentPage(
+            page_number=30,
+            raw=(
+                "资产负债表日后事项\n"
+                "本集团于资产负债表日按主要货币列示如下\n"
+                "合并资产负债表"
+            ),
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+
+        structure = build_document_structure([page], document_sha256="sha")
+
+        titles = [node.title for node in structure.of_kind("main_statement")]
+        self.assertEqual(["合并资产负债表"], titles)
+
 
 if __name__ == "__main__":
     unittest.main()
