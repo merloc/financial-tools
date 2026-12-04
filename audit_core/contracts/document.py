@@ -48,6 +48,10 @@ class DocumentPage:
     coverage: dict[str, Any] = field(default_factory=dict)
     ocr_evidence: list[dict[str, Any]] = field(default_factory=list)
     geometry: dict[str, Any] = field(default_factory=dict)
+    text_source: str = ""
+    label_source: str = ""
+    number_source: str = ""
+    structure_source: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +84,10 @@ class DocumentPage:
             coverage=dict(data.get("coverage") or {}),
             ocr_evidence=list(data.get("ocr_evidence") or []),
             geometry=dict(data.get("geometry", data.get("page_geometry")) or {}),
+            text_source=str(data.get("text_source") or ""),
+            label_source=str(data.get("label_source") or ""),
+            number_source=str(data.get("number_source") or ""),
+            structure_source=str(data.get("structure_source") or ""),
             extra=dict(data.get("extra") or {}),
         )
 
@@ -255,6 +263,14 @@ class TableGrid:
     reasons: list[str] = field(default_factory=list)
     continuation_of: str | None = None
     evidence: list[dict[str, Any]] = field(default_factory=list)
+    node_id: str = ""
+    parent_node_id: str = ""
+    context_kind: str = "unknown"
+    note_reference: str = ""
+    note_title: str = ""
+    context_path: list[str] = field(default_factory=list)
+    context_confidence: float = 0.0
+    context_candidates: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -282,6 +298,17 @@ class TableGrid:
             reasons=list(data.get("reasons") or []),
             continuation_of=data.get("continuation_of"),
             evidence=list(data.get("evidence") or []),
+            node_id=str(data.get("node_id") or ""),
+            parent_node_id=str(data.get("parent_node_id") or ""),
+            context_kind=str(data.get("context_kind") or "unknown"),
+            note_reference=str(data.get("note_reference") or ""),
+            note_title=str(data.get("note_title") or ""),
+            context_path=[str(item) for item in data.get("context_path") or []],
+            context_confidence=float(data.get("context_confidence") or 0),
+            context_candidates=[
+                dict(item) for item in data.get("context_candidates") or []
+                if isinstance(item, dict)
+            ],
         )
 
 

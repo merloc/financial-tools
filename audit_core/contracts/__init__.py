@@ -42,15 +42,23 @@ from .results import (
     UnifiedResultEnvelope,
     section_for_kind,
 )
+from .structure import (
+    DocumentStructure,
+    ScanRun,
+    StructureNode,
+    TableContext,
+)
 
 __all__ = [
     "AcceptanceOptions", "AcceptanceResult", "AuditApiError", "AuditCapabilities",
     "AmountCell", "CheckResult", "CHECK_KINDS", "COVERAGE", "DocumentPage",
+    "DocumentStructure",
     "ExecutionOptions", "ExportArtifact", "ExportRequest", "MetricValue",
     "GenericExtractionResult", "GridLine", "NOTE_RECONCILIATION",
     "NUMERIC_RECONCILIATION", "PendingAmount", "ProcessingContext", "ProgressEvent",
     "REASONABLENESS", "RESULT_SCHEMA_VERSION", "ResultProducer", "ReviewDecision",
     "ReconciliationComparison", "ReconciliationFileResult", "ReconciliationRunRequest",
-    "ReconciliationRunResult", "StatementSection", "TableGrid", "TableGridCell", "TableGridColumn",
+    "ReconciliationRunResult", "ScanRun", "StatementSection", "StructureNode", "TableContext",
+    "TableGrid", "TableGridCell", "TableGridColumn",
     "TableGridRow", "TableRegion", "UnifiedResultEnvelope", "section_for_kind",
 ]
