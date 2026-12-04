@@ -10,6 +10,7 @@ from .grammar import load_grammar
 from .grid import build_table_grids
 from .reader import coerce_pages
 from .sections import build_sections
+from .structure_tree import build_document_structure, structure_summary
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from observability.contracts import LogEmitter, emit_safely
 
@@ -56,7 +57,7 @@ class GenericExtractionPipeline:
             page_geometry = list(prepared.page_geometry)
             preparation_timings = dict(prepared.timings)
         else:
-            navigation = {}
+            navigation = dict(meta.get("navigation") or source.get("navigation") or {})
             candidate_regions = []
             preparation_quality = {}
             page_coverage = []
@@ -65,14 +66,24 @@ class GenericExtractionPipeline:
             preparation_timings = {}
         pipeline_started = perf_counter()
         pages = coerce_pages(pages)
-        stage_started = perf_counter()
-        tables, grid_diagnostics = build_table_grids(pages, self.grammar)
-        grid_seconds = round(perf_counter() - stage_started, 3)
         document_sha256 = str(
             source.get("sha256")
             or (source.get("diagnostics") or {}).get("input", {}).get("sha256")
             or ""
         )
+        stage_started = perf_counter()
+        structure = build_document_structure(
+            pages,
+            navigation=navigation,
+            document_sha256=document_sha256,
+            grammar=self.grammar,
+        )
+        structure_seconds = round(perf_counter() - stage_started, 3)
+        stage_started = perf_counter()
+        tables, grid_diagnostics = build_table_grids(
+            pages, self.grammar, structure=structure,
+        )
+        grid_seconds = round(perf_counter() - stage_started, 3)
         stage_started = perf_counter()
         amount_cells, facts, pending, binding_report = extract_table_facts(
             tables, self.terminology, document_sha256,
@@ -116,6 +127,7 @@ class GenericExtractionPipeline:
                 "ocr_process_starts": int((ocr_plan.get("execution") or {}).get("process_starts") or 0),
             },
             "grid": grid_diagnostics,
+            "document_structure": structure_summary(structure),
             "tables": len(tables),
             "sections": len(sections),
             "amount_cells": total_cells,
@@ -131,6 +143,7 @@ class GenericExtractionPipeline:
             },
             "timings": {
                 "grid_seconds": grid_seconds,
+                "structure_seconds": structure_seconds,
                 "fact_extraction_seconds": fact_seconds,
                 "section_seconds": section_seconds,
                 "total_seconds": round(perf_counter() - pipeline_started, 3),
@@ -147,4 +160,5 @@ class GenericExtractionPipeline:
             pages=pages, tables=tables, sections=sections, amount_cells=amount_cells,
             facts=facts, pending_items=pending, diagnostics=diagnostics,
             page_coverage=page_coverage, ocr_plan=ocr_plan,
+            document_structure=structure.to_dict(),
         )

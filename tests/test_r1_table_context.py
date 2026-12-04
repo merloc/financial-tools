@@ -1,0 +1,128 @@
+import unittest
+
+from audit_core.contracts.document import DocumentPage
+from audit_core.extractor import GenericExtractionPipeline
+from audit_core.extractor.grid import build_table_grids
+from audit_core.extractor.structure_tree import build_document_structure
+
+
+def _word(text, x0, y0, width=100, height=14, confidence=0.95):
+    return {"text": text, "bbox": [x0, y0, x0 + width, y0 + height], "confidence": confidence}
+
+
+class NoteTerminology:
+    def match(self, label, statement=None, industry=None):
+        names = {
+            "营业收入": ("pl-revenue", "营业收入"),
+            "营业支出": ("pl-operating-expenses", "营业支出"),
+            "营业利润": ("pl-operating-profit", "营业利润"),
+            "资产总计": ("assets", "资产总计"),
+        }
+        if label not in names:
+            return []
+        term_id, name = names[label]
+        return [{
+            "id": term_id,
+            "standard_name": name,
+            "match_score": 1.0,
+            "statements": ["利润表"],
+        }]
+
+
+class R1TableContextTests(unittest.TestCase):
+    def test_note_continuation_is_bound_before_fact_projection(self):
+        heading = DocumentPage(
+            page_number=252,
+            raw="合并财务报表附注\n34.保险合同负债\n单位：人民币百万元",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("合并财务报表附注", 230, 15, 250, 18),
+                _word("34.保险合同负债", 60, 40, 220, 22),
+                _word("单位：人民币百万元", 380, 75, 220, 14),
+            ],
+        )
+        continuation = DocumentPage(
+            page_number=253,
+            raw="2024年度 2023年度\n营业收入 100 90\n营业支出 60 50\n营业利润 40 40",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("2024年度", 480, 50, 80),
+                _word("2023年度", 630, 50, 80),
+                _word("营业收入", 70, 90), _word("100", 480, 90, 70), _word("90", 630, 90, 70),
+                _word("营业支出", 70, 130), _word("60", 480, 130, 70), _word("50", 630, 130, 70),
+                _word("营业利润", 70, 170), _word("40", 480, 170, 70), _word("40", 630, 170, 70),
+            ],
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+        navigation = {"targets": [{"name": "附注", "pages": [252, 253]}]}
+        structure = build_document_structure(
+            [heading, continuation],
+            navigation=navigation,
+            document_sha256="sha",
+        )
+        result = GenericExtractionPipeline(NoteTerminology()).run(
+            pages=[heading, continuation],
+            source={"sha256": "sha"},
+            meta={"navigation": navigation},
+        )
+
+        note_table = next(table for table in result.tables if table.page == 253)
+        self.assertEqual("附注", note_table.statement_type)
+        self.assertEqual("note_continuation", note_table.context_kind)
+        self.assertEqual("34", note_table.note_reference)
+        self.assertEqual("保险合同负债", note_table.note_title)
+        self.assertIn("34.保险合同负债", "".join(note_table.context_path))
+        self.assertTrue(note_table.node_id)
+        self.assertIn("note_continuation", {
+            node["kind"] for node in result.document_structure["nodes"]
+        })
+        self.assertTrue(result.facts)
+        self.assertTrue(all(
+            fact.evidence["statement_type"] == "附注"
+            for fact in result.facts
+        ))
+        self.assertTrue(all(
+            fact.evidence["context_path"]
+            and fact.evidence["note_reference"] == "34"
+            for fact in result.facts
+        ))
+        self.assertNotIn("statement_inference", note_table.evidence[0])
+
+    def test_main_statement_context_comes_from_explicit_title(self):
+        words = [
+            _word("合并利润表", 250, 40, 240, 22),
+            _word("单位：人民币百万元", 380, 75, 220, 14),
+            _word("项目", 70, 110, 70, 14),
+            _word("2024年度", 480, 110, 80, 14),
+            _word("2023年度", 630, 110, 80, 14),
+            _word("营业收入", 70, 160), _word("100", 480, 160, 70), _word("90", 630, 160, 70),
+            _word("营业支出", 70, 200), _word("60", 480, 200, 70), _word("50", 630, 200, 70),
+            _word("资产总计", 70, 240), _word("40", 480, 240, 70), _word("40", 630, 240, 70),
+        ]
+        page = DocumentPage(
+            page_number=119,
+            raw="合并利润表\n单位：人民币百万元\n营业收入 100 90",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+            visual_table_evidence=[{"horizontal": 5, "vertical": 3}],
+        )
+        structure = build_document_structure([page], document_sha256="sha")
+        tables, _ = build_table_grids([page], structure=structure)
+
+        self.assertEqual(1, len(tables))
+        self.assertEqual("main_statement", tables[0].context_kind)
+        self.assertEqual("利润表", tables[0].statement_type)
+        self.assertEqual(["年度报告", "财务报告", "合并利润表"], tables[0].context_path)
+
+
+if __name__ == "__main__":
+    unittest.main()

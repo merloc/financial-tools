@@ -204,7 +204,13 @@ def _binding_detail(*, label, amount, concept, concept_basis, period, scope,
 
 def amount_cells_from_table(table, terminology=None, industry="", profile_hints=None,
                             default_currency="", default_unit=""):
-    _apply_statement_inference(table, _statement_inference(table, terminology, industry))
+    if table.context_kind not in {"note", "note_continuation"} and table.statement_type != "附注":
+        _apply_statement_inference(table, _statement_inference(table, terminology, industry))
+    parent_table_id = str(table.continuation_of or "")
+    context_basis = str(
+        (table.evidence[0].get("context", {}) if table.evidence else {}).get("context_basis")
+        or ""
+    )
     cells, pending = [], []
     row_by_index = {row.index: row for row in table.rows}
     label_counts = Counter(_normalize_label(row.label) for row in table.rows)
@@ -317,6 +323,14 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 label_source=grid_cell.label_source,
                 amount_source=grid_cell.amount_source,
                 region_id=grid_cell.region_id,
+                context_kind=table.context_kind,
+                context_path=list(table.context_path),
+                document_node_id=table.node_id,
+                parent_table_id=parent_table_id,
+                note_reference=table.note_reference,
+                note_title=table.note_title,
+                context_confidence=table.context_confidence,
+                context_basis=context_basis,
                 binding=binding,
             )
             cells.append(cell)
@@ -340,6 +354,14 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "label_source": grid_cell.label_source,
                         "amount_source": grid_cell.amount_source,
                         "region_id": grid_cell.region_id,
+                        "context_kind": table.context_kind,
+                        "context_path": list(table.context_path),
+                        "document_node_id": table.node_id,
+                        "parent_table_id": parent_table_id,
+                        "note_reference": table.note_reference,
+                        "note_title": table.note_title,
+                        "context_confidence": table.context_confidence,
+                        "context_basis": context_basis,
                         "binding": binding,
                     },
                     region_id=grid_cell.region_id,
@@ -408,8 +430,8 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         period = _period_object(cell.period)
         statement_type = table.statement_type if table else "未识别表格"
         note_reference = (row_note_reference(table, cell.row) if table else "") or (
-            _note_reference(table) if table else ""
-        )
+            table.note_reference if table else ""
+        ) or (_note_reference(table) if table else "")
         facts.append(AmountFact(
             id=f"GFACT-{cell.table_id}-{cell.row}-{cell.column}",
             document_sha256=document_sha256,
@@ -455,6 +477,14 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "row_level": cell.row_level,
                 "parent_row": cell.parent_row,
                 "parent_label": cell.parent_label,
+                "context_kind": cell.context_kind,
+                "context_path": list(cell.context_path),
+                "document_node_id": cell.document_node_id,
+                "parent_table_id": cell.parent_table_id,
+                "note_reference": note_reference,
+                "note_title": cell.note_title,
+                "context_confidence": cell.context_confidence,
+                "context_basis": cell.context_basis,
             },
         ))
     grouped = {}

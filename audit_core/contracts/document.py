@@ -369,6 +369,14 @@ class AmountCell:
     label_source: str = ""
     amount_source: str = ""
     region_id: str = ""
+    context_kind: str = "unknown"
+    context_path: list[str] = field(default_factory=list)
+    document_node_id: str = ""
+    parent_table_id: str = ""
+    note_reference: str = ""
+    note_title: str = ""
+    context_confidence: float = 0.0
+    context_basis: str = ""
     binding: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -399,6 +407,14 @@ class AmountCell:
             label_source=str(data.get("label_source") or ""),
             amount_source=str(data.get("amount_source") or ""),
             region_id=str(data.get("region_id") or ""),
+            context_kind=str(data.get("context_kind") or "unknown"),
+            context_path=[str(value) for value in data.get("context_path") or []],
+            document_node_id=str(data.get("document_node_id") or ""),
+            parent_table_id=str(data.get("parent_table_id") or ""),
+            note_reference=str(data.get("note_reference") or ""),
+            note_title=str(data.get("note_title") or ""),
+            context_confidence=float(data.get("context_confidence") or 0),
+            context_basis=str(data.get("context_basis") or ""),
             binding=dict(data.get("binding") or {}),
         )
 

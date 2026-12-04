@@ -23,6 +23,7 @@ from audit_core.extraction.coverage import load_extraction_policy
 
 from .grammar import load_grammar
 from .headers import bind_header, classify_statement, find_title_line, normalize_text
+from .table_context import bind_table_context
 
 YEAR_ONLY = re.compile(r"\s*20\d{2}\s*年?\s*")
 
@@ -38,6 +39,7 @@ class GridBuildDiagnostics:
     regions_detected: list[dict] = None
     geometry_cache_hits: int = 0
     geometry_cache_misses: int = 0
+    table_context_counts: dict = None
 
     def __post_init__(self):
         if self.multi_table_pages is None:
@@ -48,6 +50,8 @@ class GridBuildDiagnostics:
             self.rejected_regions = []
         if self.regions_detected is None:
             self.regions_detected = []
+        if self.table_context_counts is None:
+            self.table_context_counts = {}
 
     def to_dict(self):
         return {
@@ -60,6 +64,7 @@ class GridBuildDiagnostics:
             "regions_detected": self.regions_detected,
             "geometry_cache_hits": self.geometry_cache_hits,
             "geometry_cache_misses": self.geometry_cache_misses,
+            "table_context_counts": self.table_context_counts,
         }
 
 
@@ -663,7 +668,7 @@ def docx_table_grids(pages, grammar):
     return tables
 
 
-def build_table_grids(pages, grammar=None):
+def build_table_grids(pages, grammar=None, structure=None):
     grammar = grammar or load_grammar()[0]
     diagnostics = GridBuildDiagnostics(pages_seen=len(pages))
     region_provider = DeterministicRegionProvider()
@@ -702,6 +707,12 @@ def build_table_grids(pages, grammar=None):
             tables.extend(page_tables)
     diagnostics.tables_recovered = len(tables)
     _link_continuations(tables)
+    if structure is not None:
+        for table in tables:
+            bind_table_context(table, structure)
+        diagnostics.table_context_counts = dict(Counter(
+            table.context_kind for table in tables
+        ))
     return tables, diagnostics.to_dict()
 
 
