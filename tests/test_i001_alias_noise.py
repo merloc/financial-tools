@@ -2,7 +2,9 @@ import unittest
 from pathlib import Path
 
 from audit_core.contracts.document import TableGrid, TableGridRow
+from audit_core.contracts.document import TableGridCell, TableGridColumn
 from audit_core.extractor.context_rules import ContextRuleEngine
+from audit_core.extractor.facts import amount_cells_from_table
 from audit_core.semantics.terminology import TerminologyStore
 
 
@@ -56,6 +58,36 @@ class I001AliasNoiseTests(unittest.TestCase):
                 ),
                 label,
             )
+
+    def test_noise_rows_never_become_amount_cells(self):
+        table = TableGrid(
+            id="noise",
+            page=1,
+            title="",
+            statement_type="附注",
+            columns=[TableGridColumn(
+                index=0,
+                period={"year": "2025", "kind": "as_of", "restatement": "unknown"},
+                scope="合并",
+                role="as_of",
+                currency="人民币",
+                unit="元",
+                status="header_bound",
+            )],
+            rows=[
+                TableGridRow(index=0, label="2025年12月31日", cells=[TableGridCell(
+                    row=0, column=0, raw_text="20251231", normalized_value=20251231,
+                    amount_kind="explicit", method="pdf-text", confidence=0.95,
+                )]),
+                TableGridRow(index=1, label="营业收入合计", cells=[TableGridCell(
+                    row=1, column=0, raw_text="100", normalized_value=100,
+                    amount_kind="explicit", method="pdf-text", confidence=0.95,
+                )]),
+            ],
+        )
+        cells, _ = amount_cells_from_table(table, self.terminology, industry="保险")
+        self.assertEqual(["营业收入合计"], [cell.label for cell in cells])
+        self.assertEqual("pl-revenue", cells[0].concept_id)
 
 
 if __name__ == "__main__":

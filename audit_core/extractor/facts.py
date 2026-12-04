@@ -213,6 +213,8 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
         if count > 1
     }
     for row in table.rows:
+        if default_context_engine().is_non_concept_label(row.label):
+            continue
         parent = row_by_index.get(row.parent_row)
         parent_label = parent.label if parent is not None else ""
         for grid_cell in row.cells:
