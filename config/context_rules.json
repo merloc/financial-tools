@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "rules_version": "2026.12.04",
+  "statement_inference": {
+    "min_matched_rows": 2,
+    "min_exact_score": 0.98,
+    "min_dominance": 0.7,
+    "min_margin": 2
+  },
+  "non_concept_patterns": [
+    "^(?:19|20)\\d{2}(?:年|月|日|年度)*$",
+    "^(?:19|20)\\d{2}年\\d{1,2}月\\d{1,2}日$",
+    "^(?:单位|單位):.*$",
+    ".*年度报告.*",
+    ".*财务报表附注.*(?:续|續).*",
+    "^(?:项目|項目|单位|單位|附注|附註)$"
+  ],
+  "rules": [
+    {
+      "id": "CTX-NOTE-LOCAL-ROLE",
+      "priority": 100,
+      "enabled": true,
+      "when": {
+        "statement_types": ["附注"],
+        "label_present": true,
+        "label_has_cjk_or_ascii": true,
+        "label_not_matching_any": "non_concept_patterns"
+      },
+      "action": {
+        "kind": "contextual_role",
+        "id_prefix": "note-context-",
+        "name_from": "raw_label",
+        "basis_unique": "contextual_note_label",
+        "basis_duplicate": "contextual_row_role",
+        "context_fields": ["parent_label", "role", "level", "index"]
+      },
+      "risk": "B"
+    }
+  ]
+}

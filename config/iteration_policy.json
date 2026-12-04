@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "policy_version": "2026.12.04",
+  "terminal_policy": {
+    "max_iterations": 10,
+    "max_stagnant_rounds": 2,
+    "same_blocker_limit": 3
+  },
+  "improvement_thresholds": {
+    "min_unknown_decrease_rate": 0.01,
+    "min_unknown_decrease_absolute": 50,
+    "min_bound_ratio_gain": 0.005,
+    "min_golden_fact_recall_gain": 0.01,
+    "min_rule_execution_gain": 1
+  },
+  "risk_rules": {
+    "A": ["safe_alias", "non_concept_filter"],
+    "B": ["context_rule", "local_role"],
+    "C": ["new_concept", "rule_role", "rule_implementation"]
+  },
+  "required_metrics": [
+    "golden_required_fact_count",
+    "golden_recognized_fact_count",
+    "golden_matched_fact_count",
+    "golden_fact_recall",
+    "total_fact_count",
+    "bound_fact_count",
+    "canonical_binding_rate",
+    "implemented_rule_count",
+    "planned_rule_count",
+    "check_count"
+  ]
+}

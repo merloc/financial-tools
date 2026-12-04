@@ -2,18 +2,14 @@
 from __future__ import annotations
 
 import re
-import hashlib
 from collections import Counter
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 
 from audit_core.contracts.document import AmountCell, PendingAmount, TableGrid
+from audit_core.extractor.context_rules import default_context_engine
 
 LOW_CONFIDENCE_THRESHOLD = 0.75
-STATEMENT_TYPES = {
-    "资产负债表", "利润表", "现金流量表", "收入表", "全面收入表", "股东权益变动表",
-}
-
 _CHINESE_NUMERALS = {
     "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
     "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12, "十三": 13,
@@ -137,91 +133,22 @@ def _match_concept(terminology, label, statement, industry, profile_hints=None):
 
 
 def _contextual_note_concept(table, row, duplicate_labels, parent_label=""):
-    """Create a stable local role for a unique label or explicit row context."""
-    if table.statement_type != "附注":
-        return None
-    label = row.label
-    normalized = _normalize_label(label)
-    if not normalized:
-        return None
-    if re.fullmatch(r"(?:19|20)\d{2}(?:年|月|日|年度)*", normalized):
-        return None
-    if "年度报告" in normalized or "年报" in normalized:
-        return None
-    if normalized in {"项目", "項目", "单位", "單位", "附注", "附註"}:
-        return None
-    if not re.search(r"[\u3400-\u9fffA-Za-z]", normalized):
-        return None
-    context = (
-        f"{_normalize_label(parent_label)}|{row.role}|{row.level}|{row.index}"
-        if normalized in duplicate_labels else ""
+    """Compatibility wrapper around the declarative context-rule engine."""
+    binding = default_context_engine().binding(
+        table, row, duplicate_labels, parent_label,
     )
-    digest = hashlib.sha256(
-        f"{table.id}|{table.title}|{normalized}|{context}".encode("utf-8")
-    ).hexdigest()[:16]
+    if binding is None:
+        return None
     return {
-        "id": f"note-context-{digest}",
-        "name": str(label).strip(),
-        "basis": (
-            "contextual_row_role"
-            if normalized in duplicate_labels else "contextual_note_label"
-        ),
+        "id": binding.concept_id,
+        "name": binding.concept_name,
+        "basis": binding.basis,
     }
 
 
 def _statement_inference(table, terminology, industry):
     """Infer a missing statement type only from repeated exact row semantics."""
-    if terminology is None or table.statement_type != "未知表格":
-        return None
-    votes = Counter()
-    matched_rows = 0
-    row_evidence = []
-    seen_labels = set()
-    for row in table.rows:
-        label = _normalize_label(row.label)
-        if not label or label in seen_labels:
-            continue
-        seen_labels.add(label)
-        try:
-            candidates = terminology.match(label, None, industry or None)
-        except (AttributeError, TypeError, ValueError):
-            candidates = []
-        exact = [item for item in candidates if float(item.get("match_score") or 0) >= 0.98]
-        if not exact:
-            continue
-        statement_sets = [
-            tuple(str(value) for value in item.get("statements") or ())
-            for item in exact
-        ]
-        available = {
-            statement for statements in statement_sets for statement in statements
-            if statement in STATEMENT_TYPES
-        }
-        if len(available) != 1:
-            continue
-        statement = next(iter(available))
-        votes[statement] += 1
-        matched_rows += 1
-        row_evidence.append({
-            "label": row.label,
-            "statement": statement,
-            "concept_id": str(exact[0].get("id") or ""),
-        })
-    if matched_rows < 2 or not votes:
-        return None
-    statement, count = votes.most_common(1)[0]
-    dominant = count / matched_rows
-    next_count = votes.most_common(2)[1][1] if len(votes) > 1 else 0
-    if dominant < 0.7 or count < 2 or count - next_count < 2:
-        return None
-    return {
-        "statement_type": statement,
-        "basis": "repeated_exact_row_semantics",
-        "matched_rows": matched_rows,
-        "dominant_matches": count,
-        "dominance": round(dominant, 3),
-        "rows": row_evidence[:8],
-    }
+    return default_context_engine().infer_statement(table, terminology, industry)
 
 
 def _apply_statement_inference(table, inference):

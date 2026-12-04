@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "manifest_version": "2026.12.04",
+  "configs": {
+    "terminology_default": {
+      "path": "config/terminology.default.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "terminology_overrides": {
+      "path": "config/terminology.overrides.json",
+      "schema_version": 1,
+      "required": false
+    },
+    "context_rules": {
+      "path": "config/context_rules.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "extraction_policy": {
+      "path": "config/extraction_policy.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "generic_table_grammar": {
+      "path": "config/generic_table_grammar.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "generic_relation_rules": {
+      "path": "config/generic_relation_rules.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "note_aliases": {
+      "path": "config/note_aliases.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "presentation_rules": {
+      "path": "config/presentation_rules.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "report_profiles": {
+      "path": "config/report_profiles.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "reconciliation_items": {
+      "path": "config/reconciliation_items.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "reconciliation_acceptance": {
+      "path": "config/reconciliation_acceptance.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "iteration_policy": {
+      "path": "config/iteration_policy.json",
+      "schema_version": 1,
+      "required": true
+    },
+    "iteration_backlog": {
+      "path": "config/iteration_backlog.json",
+      "schema_version": 1,
+      "required": true
+    }
+  }
+}
