@@ -462,7 +462,6 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         evidence = fact.evidence
         key = (
             fact.document_sha256,
-            fact.page,
             fact.scope,
             fact.concept_id,
             fact.period,
@@ -475,10 +474,18 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         grouped.setdefault(key, []).append(fact)
     unique = []
     for group in grouped.values():
-        first_table_id = str(group[0].evidence.get("table_id") or "")
+        table_ids = {
+            str(fact.evidence.get("table_id") or "") for fact in group
+        }
+        selected_table_id = max(table_ids, key=lambda table_id: (
+            bool(getattr(table_by_id.get(table_id), "title", "")),
+            getattr(table_by_id.get(table_id), "statement_type", "未知表格") != "未知表格",
+            float(getattr(table_by_id.get(table_id), "confidence", 0) or 0),
+            table_id,
+        ))
         unique.extend(
             fact for fact in group
-            if str(fact.evidence.get("table_id") or "") == first_table_id
+            if str(fact.evidence.get("table_id") or "") == selected_table_id
         )
     return unique
 

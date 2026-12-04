@@ -91,9 +91,9 @@ class I001AliasNoiseTests(unittest.TestCase):
         self.assertEqual("pl-revenue", cells[0].concept_id)
 
     def test_overlapping_tables_do_not_duplicate_identical_evidence(self):
-        def table(table_id):
+        def table(table_id, *, page=1, title="利润表"):
             return TableGrid(
-                id=table_id, page=1, title="利润表", statement_type="利润表",
+                id=table_id, page=page, title=title, statement_type="利润表",
                 columns=[TableGridColumn(
                     index=0,
                     period={"year": "2025", "kind": "flow", "restatement": "unknown"},
@@ -114,6 +114,34 @@ class I001AliasNoiseTests(unittest.TestCase):
         facts = facts_from_cells(cells, "hash", "test", tables)
         self.assertEqual(1, len(facts))
         self.assertEqual("pl-revenue", facts[0].concept_id)
+
+    def test_cross_page_duplicate_prefers_titled_statement_evidence(self):
+        def table(table_id, *, page, title):
+            return TableGrid(
+                id=table_id, page=page, title=title, statement_type="利润表",
+                columns=[TableGridColumn(
+                    index=0,
+                    period={"year": "2025", "kind": "flow", "restatement": "unknown"},
+                    scope="合并", role="flow", currency="人民币", unit="元",
+                    status="header_bound",
+                )],
+                rows=[TableGridRow(index=0, label="营业收入合计", cells=[TableGridCell(
+                    row=0, column=0, raw_text="100", normalized_value=100,
+                    amount_kind="explicit", method="pdf-text", confidence=0.95,
+                    label_source="pdf-text", amount_source="pdf-text",
+                )])],
+            )
+        tables = [
+            table("untitled", page=252, title=""),
+            table("titled", page=119, title="合并利润表"),
+        ]
+        cells = []
+        for item in tables:
+            item_cells, _ = amount_cells_from_table(item, self.terminology, industry="保险")
+            cells.extend(item_cells)
+        facts = facts_from_cells(cells, "hash", "test", tables)
+        self.assertEqual(1, len(facts))
+        self.assertEqual("titled", facts[0].evidence["table_id"])
 
 
 if __name__ == "__main__":
