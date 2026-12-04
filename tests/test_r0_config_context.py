@@ -100,7 +100,7 @@ class R0ContextRuleTests(unittest.TestCase):
         self.assertIsNone(self.engine.binding(table, TableGridRow(index=3, label="单位：人民币百万元"), set()))
 
     def test_statement_inference_is_configured_and_context_neutral(self):
-        table = _table(statement="未知表格", title="")
+        table = _table(statement="未知表格", title="资产负债表项目")
         table.rows = [
             TableGridRow(index=0, label="货币资金"),
             TableGridRow(index=1, label="定期存款"),
@@ -108,6 +108,11 @@ class R0ContextRuleTests(unittest.TestCase):
         inference = self.engine.infer_statement(table, _Terminology(), industry="保险")
         self.assertEqual("资产负债表", inference["statement_type"])
         self.assertEqual("repeated_exact_row_semantics", inference["basis"])
+        self.assertIsNone(
+            self.engine.infer_statement(
+                _table(statement="未知表格", title=""), _Terminology(), industry="保险"
+            )
+        )
 
     def test_contextual_cells_are_not_reported_as_canonical_binding(self):
         table = _table()

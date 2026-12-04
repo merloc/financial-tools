@@ -103,7 +103,12 @@ def _table(labels, *, title="", statement="未知表格", currency="", unit=""):
 
 class P2FactBindingTests(unittest.TestCase):
     def test_missing_statement_is_inferred_only_from_repeated_exact_rows(self):
-        table = _table(["货币资金", "定期存款"], currency="人民币", unit="百万元")
+        table = _table(
+            ["货币资金", "定期存款"],
+            title="资产负债表项目",
+            currency="人民币",
+            unit="百万元",
+        )
         cells, pending = amount_cells_from_table(table, _Terminology(), industry="保险")
 
         self.assertEqual("资产负债表", table.statement_type)

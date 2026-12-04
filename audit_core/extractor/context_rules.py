@@ -103,6 +103,8 @@ class ContextRuleEngine:
     def infer_statement(self, table: Any, terminology: Any, industry: str = "") -> dict[str, Any] | None:
         if terminology is None or table.statement_type != "未知表格":
             return None
+        if not str(getattr(table, "title", "") or "").strip():
+            return None
         policy = dict(self.payload.get("statement_inference") or {})
         min_rows = int(policy.get("min_matched_rows") or 2)
         min_score = float(policy.get("min_exact_score") or 0.98)
