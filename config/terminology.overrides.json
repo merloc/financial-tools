@@ -1,0 +1,38 @@
+{
+  "document_type": "terminology_overlay",
+  "schema_version": 1,
+  "aliases": {
+    "cf-investing-net-cash": [
+      "投资活动使用的现金流量净额"
+    ],
+    "pl-revenue": [
+      "营业收入合计"
+    ],
+    "pl-insurance-revenue": [
+      "保险服务收入合计"
+    ],
+    "pl-insurance-service-expense": [
+      "保险服务费用小计"
+    ],
+    "pl-reinsurance-service-expense-recovery": [
+      "摊回保险服务费用小计"
+    ],
+    "pl-operating-expenses": [
+      "营业总支出"
+    ],
+    "cf-ending-cash": [
+      "现金及现金等价物的年末余额"
+    ],
+    "cf-beginning-cash": [
+      "现金及现金等价物的年初余额"
+    ],
+    "pl-oci-equity-method-nonreclassifiable": [
+      "权益法下不可转损益的其他综合收益"
+    ],
+    "pl-insurance-finance-result": [
+      "承保财务损失"
+    ]
+  },
+  "disabled": [],
+  "terms": []
+}
