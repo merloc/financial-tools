@@ -360,6 +360,10 @@ I3 的整轮输出固定包含黄金集事实召回、绑定事实率、已实�
 以及规则未实现、无可绑定事实、附注无关系、输入不足、角色不完整和事实映射不唯一六个
 维度的前后差值。
 
+总轮回只允许以 `COMPLETED_VERIFIED`、`COMPLETED_WITH_DOCUMENTED_GAPS`、
+`STOPPED_STAGNANT`、`ROLLED_BACK`、`BLOCKED` 或 `BUDGET_EXHAUSTED` 结束；
+只有 `COMPLETED_VERIFIED` 表示全部通过，其余状态必须保留残留缺口。
+
 后续建议新增的配置边界是：
 
 - `config/context_rules.json`：声明表题、父行、期间和局部角色上下文；
