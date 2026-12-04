@@ -3,6 +3,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer import DataOrganizerProducer
@@ -88,6 +89,27 @@ class P3RuleRegistryTests(unittest.TestCase):
         rules[0]["target"] = "tampered-target"
         with self.assertRaises(ValueError):
             validate_executable_rules(definitions, rules)
+
+    def test_default_production_rules_come_from_catalog_not_legacy_loader(self):
+        facts = [
+            fact("bs-assets-total", 100),
+            fact("bs-liabilities-total", 60),
+            fact("bs-equity-total", 40),
+        ]
+        with patch(
+            "audit_core.organizer.pipeline.load_relation_rules",
+            side_effect=AssertionError("legacy loader must not run by default"),
+        ):
+            envelope = DataOrganizerProducer().produce(ProcessingContext(
+                task_id="task",
+                source={"id": "source", "name": "sample.pdf"},
+                fact_collection=FactCollection(facts),
+            ))
+        a11 = next(
+            item for item in envelope.coverage["reconciliation_items"]
+            if item["reference_id"] == "A11"
+        )
+        self.assertEqual("executed", a11["execution_status"])
 
     def test_legacy_relation_check_carries_reference_id_and_ledger_executes(self):
         facts = [

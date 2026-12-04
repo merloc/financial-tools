@@ -141,8 +141,36 @@ def validate_executable_rules(definitions: Iterable[RuleDefinition],
             raise ValueError(f"规则 {rule_id} 指向未实现或不存在的 reference_id：{reference_id}")
 
 
+def executable_rules_from_catalog(definitions: Iterable[RuleDefinition]) -> list[dict[str, Any]]:
+    rules = []
+    for definition in definitions:
+        if definition.implementation_status != "implemented":
+            continue
+        for variant in definition.variants:
+            rules.append({
+                "id": str(variant.get("rule_id") or ""),
+                "reference_id": definition.reference_id,
+                "statement": definition.applicability.statement,
+                "target": str(variant.get("target") or ""),
+                "operands": [
+                    {
+                        **dict(item),
+                        "sign": Decimal(str(item.get("sign", 1))),
+                        "optional": bool(item.get("optional")),
+                    }
+                    for item in variant.get("operands") or []
+                ],
+                "description": definition.title,
+                "formula_display": str(variant.get("formula_display") or ""),
+                "tolerance": Decimal(str(variant.get("tolerance", 0))),
+                "scopes": [str(value) for value in variant.get("scopes") or []],
+            })
+    return rules
+
+
 __all__ = [
     "DEFAULT_ITEMS_PATH",
     "load_reconciliation_items",
     "validate_executable_rules",
+    "executable_rules_from_catalog",
 ]

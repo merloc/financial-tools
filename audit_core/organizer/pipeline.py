@@ -22,6 +22,7 @@ from .rules import (
     RuleExecutor,
     build_rule_ledger,
     compact_rule_ledger,
+    executable_rules_from_catalog,
     load_reconciliation_items,
     summarize_rule_ledger,
     validate_executable_rules,
@@ -78,21 +79,25 @@ class DataOrganizer:
     def __init__(self, terminology: Any = None, *, rules_path: str | None = None,
                  movement_threshold: Decimal = Decimal("1")):
         self.terminology = terminology
-        self.rules, self.rules_meta = load_relation_rules(rules_path)
         self.rule_items, self.reconciliation_catalog_meta = load_reconciliation_items()
-        legacy_owners = dict(
-            self.reconciliation_catalog_meta.get("legacy_rule_owners") or {}
-        )
-        missing_owners = [
-            str(rule.get("id") or "") for rule in self.rules
-            if str(rule.get("id") or "") not in legacy_owners
-        ]
-        if missing_owners:
-            raise ValueError(
-                "通用关系规则缺少范表编号映射：" + ", ".join(missing_owners)
+        if rules_path:
+            self.rules, self.rules_meta = load_relation_rules(rules_path)
+            legacy_owners = dict(
+                self.reconciliation_catalog_meta.get("legacy_rule_owners") or {}
             )
-        for rule in self.rules:
-            rule["reference_id"] = legacy_owners[str(rule["id"])]
+            for rule in self.rules:
+                rule_id = str(rule.get("id") or "")
+                if rule_id not in legacy_owners:
+                    raise ValueError(f"通用关系规则缺少范表编号映射：{rule_id}")
+                rule["reference_id"] = legacy_owners[rule_id]
+        else:
+            self.rules = executable_rules_from_catalog(self.rule_items)
+            self.rules_meta = {
+                "path": self.reconciliation_catalog_meta["path"],
+                "sha256": self.reconciliation_catalog_meta["sha256"],
+                "rules_version": self.reconciliation_catalog_meta["catalog_version"],
+                "count": len(self.rules),
+            }
         validate_executable_rules(self.rule_items, self.rules)
         self.movement_threshold = movement_threshold
 
