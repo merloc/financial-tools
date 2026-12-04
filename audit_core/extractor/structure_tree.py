@@ -71,7 +71,22 @@ def _detected_note_pages(pages: list[Any]) -> list[int]:
         r"(?:[（(]续[）)]|[（(]續[）)])?$"
     )
     for page in pages:
-        for line in _page_lines(page)[:30]:
+        lines = _page_lines(page)[:30]
+        text = _page_text(page)
+        compact = normalize_text(text)
+        trailing_references = sum(
+            bool(re.search(r"(?:P\s*\d+|[�]{1,3}|\.{2,})\s*$", line))
+            for line in lines
+        )
+        if (
+            any(marker in compact for marker in (
+                "目录", "contents", "已审财务报表", "附录:财务报表补充资料",
+            ))
+            or trailing_references >= 3
+            or text.count("\ufffd") >= 3
+        ):
+            continue
+        for line in lines:
             if marker.fullmatch(normalize_text(line)):
                 start = _page_number(page)
                 break

@@ -262,6 +262,71 @@ class R1TableContextTests(unittest.TestCase):
             sum(node.kind == "note_continuation" for node in structure.nodes),
         )
 
+    def test_note_chapter_index_page_does_not_start_note_section(self):
+        main = DocumentPage(
+            page_number=10,
+            raw="合并利润表\n2025年度 2024年度\n营业收入 100 90\n营业支出 60 50\n营业利润 40 40",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("合并利润表", 250, 40, 240, 22),
+                _word("2025年度", 480, 90, 80), _word("2024年度", 630, 90, 80),
+                _word("营业收入", 70, 130), _word("100", 480, 130, 70), _word("90", 630, 130, 70),
+                _word("营业支出", 70, 170), _word("60", 480, 170, 70), _word("50", 630, 170, 70),
+                _word("营业利润", 70, 210), _word("40", 480, 210, 70), _word("40", 630, 210, 70),
+            ],
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+        index = DocumentPage(
+            page_number=4,
+            raw=(
+                "目录\n审计报告 P1\n财务报表\n"
+                "合并资产负债表 P5\n合并利润表 P7\n财务报表附注 P15"
+            ),
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("目录", 50, 30, 50, 16),
+                _word("审计报告", 60, 70, 100), _word("P1", 800, 70, 40),
+                _word("合并资产负债表", 60, 110, 200), _word("P5", 800, 110, 40),
+                _word("合并利润表", 60, 150, 150), _word("P7", 800, 150, 40),
+                _word("财务报表附注", 60, 190, 180), _word("P15", 800, 190, 40),
+            ],
+        )
+        notes = DocumentPage(
+            page_number=20,
+            raw="财务报表附注\n一、公司基本情况\n1.货币资金\n2025年 2024年\n货币资金 100 90\n其他 20 10\n合计 120 100",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("财务报表附注", 230, 20, 180, 18),
+                _word("一、公司基本情况", 60, 55, 180, 18),
+                _word("1.货币资金", 70, 90, 120, 18),
+                _word("2025年", 480, 120, 70), _word("2024年", 630, 120, 70),
+                _word("货币资金", 90, 155), _word("100", 480, 155, 70), _word("90", 630, 155, 70),
+                _word("其他", 90, 185), _word("20", 480, 185, 70), _word("10", 630, 185, 70),
+                _word("合计", 90, 215), _word("120", 480, 215, 70), _word("100", 630, 215, 70),
+            ],
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+
+        structure = build_document_structure(
+            [index, main, notes],
+            document_sha256="sha",
+        )
+        tables, _ = build_table_grids([index, main, notes], structure=structure)
+        main_table = next(table for table in tables if table.page == 10)
+        note_section = next(node for node in structure.nodes if node.kind == "note_section")
+
+        self.assertEqual(20, note_section.page)
+        self.assertEqual("main_statement", main_table.context_kind)
+
 
 if __name__ == "__main__":
     unittest.main()
