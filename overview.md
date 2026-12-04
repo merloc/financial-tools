@@ -346,3 +346,17 @@ FactCollection
 5. `ProcessingService.process()` 保留兼容委托，阶段逻辑位于 `application/processing/`。
 6. `presentation/` 没有指向 application 的导入，架构门禁零例外。
 7. `observability/` 为 Web 和批次提供独立会话、结构化事件和故障隔离。
+
+## 演进边界
+
+P1-P4 在单次运行内保持无环：P3/P4 只消费事实并生成检查、缺口、台账和验收结果。
+跨运行演进由 `docs/通用提取与勾稽/I1-配置闭环迭代框架.md` 定义，配置候选必须经过
+证据、负向用例、黄金集和全量回归门后才能进入下一轮生产配置。
+
+后续建议新增的配置边界是：
+
+- `config/context_rules.json`：声明表题、父行、期间和局部角色上下文；
+- `config/iteration_policy.json`：声明候选风险、自动提升和停止门；
+- `config/iteration_backlog.json`：保存下一轮候选、状态和阻断原因。
+
+这些配置目前是方案目标，尚未接入生产运行；在接入前不能宣称系统已经具备自动闭环。
