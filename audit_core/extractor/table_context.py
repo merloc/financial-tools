@@ -39,7 +39,13 @@ def _note_context_node(
     note_nodes = structure.of_kind("note_heading", "note_continuation")
     if not note_nodes:
         return None, "", []
-    table_top = float(table.bbox[1]) if table.bbox else None
+    row_tops = [
+        float(row.bbox[1]) for row in table.rows
+        if row.bbox and len(row.bbox) >= 4
+    ]
+    table_top = min(row_tops) if row_tops else (
+        float(table.bbox[1]) if table.bbox else None
+    )
     same_page = [
         node for node in note_nodes
         if node.page == table.page
@@ -170,14 +176,21 @@ def bind_table_context(table: TableGrid, structure: DocumentStructure) -> None:
     if note_node is None:
         main_node = _main_context_node(table, structure)
     if note_node is not None:
+        page_continuation = any(
+            node.kind == "note_continuation" and node.page == note_node.page
+            for node in structure.of_kind("note_continuation")
+        )
         _apply_context(
             table, note_node, structure,
             context_kind=(
                 "note_continuation"
-                if note_node.kind == "note_continuation"
+                if note_node.kind == "note_continuation" or page_continuation
                 else "note"
             ),
-            context_basis=note_basis,
+            context_basis=(
+                "same_page_child_of_continuation"
+                if page_continuation else note_basis
+            ),
             candidates=candidates,
         )
     elif main_node is not None:

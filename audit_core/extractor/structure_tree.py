@@ -49,9 +49,10 @@ def _navigation_note_pages(navigation: dict[str, Any] | None) -> list[int]:
     for target in (navigation or {}).get("targets") or []:
         name = str(target.get("name") or "")
         title = str(target.get("entry_title") or target.get("raw_title") or "")
+        status = str(target.get("status") or "fallback")
         if (
             str(target.get("mapping_method") or "") == "generic_table_section"
-            or str(target.get("status") or "") not in {"verified", "fallback"}
+            or status not in {"verified", "fallback"}
         ):
             continue
         if name != "附注" and classify_statement(title) != "附注":
@@ -154,6 +155,23 @@ def _add_note_nodes(
             "continuation": bool(head.continuation),
             "scope_basis": str(head.scope_basis or ""),
         })
+        parent_node_id = note_section_id
+        if head.parent_title:
+            parent_matches = primary.get((
+                str(head.reference or head.physical_reference),
+                "",
+                str(head.parent_title),
+            )) or []
+            parent_node = next(
+                (
+                    node for node in reversed(parent_matches)
+                    if head.scope in {"", "unknown"}
+                    or str(node.context.get("scope") or "unknown") == head.scope
+                ),
+                parent_matches[-1] if parent_matches else None,
+            )
+            if parent_node is not None:
+                parent_node_id = parent_node.node_id
         matches = primary.setdefault(key, [])
         canonical = None
         if head.continuation or head.scope in {"", "unknown"}:
@@ -176,7 +194,7 @@ def _add_note_nodes(
                 kind="note_heading",
                 title=_heading_title(head.reference, sequence_reference, head.title),
                 page=head.page,
-                parent_id=note_section_id,
+                parent_id=parent_node_id,
                 span=[head.page, head.page] if head.page is not None else [],
                 context=context,
                 confidence=float(head.source_confidence or 0.8),

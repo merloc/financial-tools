@@ -37,7 +37,9 @@ SCOPE_HEADING = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]|\d{1,2}[、.．])?\s*"
     r"(合并|合併|公司|母公司|本公司).{0,30}?(?:附注|附註|注释|註釋)(?:[（(]续[）)])?$"
 )
-PARENT_HEADING = re.compile(r"^(?:附注|附註)?\s*(\d{1,2})\s*[.．、]\s*(.+)$")
+PARENT_HEADING = re.compile(
+    r"^(?:附注|附註)?\s*(\d{1,2})(?:\s*[.．、]\s*|\s+)(.+)$"
+)
 CHILD_HEADING = re.compile(r"^[（(](\d{1,2})[）)]\s*(.+)$")
 NOTE_NUMBER_ONLY = re.compile(r"^(\d{1,2})\s*[.．、]?$")
 CHINESE_NUMERALS = {
@@ -88,20 +90,31 @@ def _scope_from_line(line):
 
 
 def _heading(line):
-    text = _compact(line)
+    raw = unicodedata.normalize("NFKC", str(line or ""))
+    raw = re.sub(r"\s+", " ", raw).strip()
+    text = _compact(raw)
     if not text or "财务报表附注" in text or "財務報表附註" in text:
         return None
     if "年度" in text or "年报" in text or "年報" in text or "第十二节" in text:
         return None
-    match = PARENT_HEADING.fullmatch(text)
+    match = PARENT_HEADING.fullmatch(raw)
     if match:
         title = match.group(2).strip("：: ")
-        if title and not title.startswith(("注", "註")):
+        title = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "", title).strip()
+        compact_title = _compact(title)
+        if (
+            compact_title
+            and not compact_title.startswith(("注", "註"))
+            and re.search(r"[\u3400-\u9fff]", compact_title)
+            and len(compact_title) <= 60
+            and not amount_tokens(compact_title)
+        ):
             return int(match.group(1)), title, "parent"
     match = CHILD_HEADING.fullmatch(text)
     if match:
         title = match.group(2).strip("：: ")
-        if title:
+        title = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "", title).strip()
+        if title and re.search(r"[\u3400-\u9fffA-Za-z]", _compact(title)):
             return int(match.group(1)), title, "child"
     match = NOTE_NUMBER_ONLY.fullmatch(text)
     if match:
@@ -112,6 +125,12 @@ def _heading(line):
 def _unnumbered_title(line, following_lines) -> str:
     title = _compact(line.text)
     if not title or not 2 <= len(title) <= 40:
+        return ""
+    if re.match(r"^第[一二三四五六七八九十百\d]+[节章部分编]", title):
+        return ""
+    if title in {"财务报告", "财务报表", "經財務報表", "财务报表附注", "財務報表附註"}:
+        return ""
+    if "后附财务报表附注为本财务报表" in title or "後附財務報表附註為本財務報表" in title:
         return ""
     if not re.search(r"[\u3400-\u9fff]", title):
         return ""
@@ -151,6 +170,12 @@ def _physical_reference(page_number, start, title):
 def _is_running_header(line, page):
     text = _compact(line.text)
     if not text or _scope_from_line(line.text):
+        return False
+    raw = unicodedata.normalize("NFKC", str(line.text or "")).strip()
+    if re.match(
+        r"^(?:附注|附註)?\s*\d{1,2}(?:\s*[.．、]\s*|\s+).*[\u3400-\u9fff]",
+        raw,
+    ):
         return False
     if not any(marker in text for marker in (
         "财务报表附注", "財務報表附註", "财务报表项目附注",
@@ -223,16 +248,6 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                     "running_header", line.text, page, page_scope,
                 ))
                 continue
-            explicit_scope = _scope_from_line(line.text)
-            if explicit_scope:
-                structure_records.append(_identity_record(
-                    "chapter_title", line.text, page, explicit_scope,
-                ))
-                page_scope = explicit_scope
-                pending_number = None
-                parent_reference = ""
-                parent_title = ""
-                continue
             parsed = _heading(line.text)
             if parsed is None and pending_number is not None:
                 title = _compact(line.text)
@@ -240,6 +255,15 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                     parsed = (pending_number, title, "parent")
                     pending_number = None
             if not parsed:
+                explicit_scope = _scope_from_line(line.text)
+                if explicit_scope:
+                    structure_records.append(_identity_record(
+                        "chapter_title", line.text, page, explicit_scope,
+                    ))
+                    page_scope = explicit_scope
+                    pending_number = None
+                    parent_reference = ""
+                    parent_title = ""
                 continue
             note_number, title, kind = parsed
             if kind == "number_only" or not title:

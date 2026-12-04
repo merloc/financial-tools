@@ -175,6 +175,59 @@ class R1TableContextTests(unittest.TestCase):
         note_section = next(node for node in structure.nodes if node.kind == "note_section")
         self.assertEqual(127, note_section.page)
 
+    def test_spaced_note_parent_and_child_override_chapter_running_header(self):
+        first = DocumentPage(
+            page_number=251,
+            raw="54 公司财务报表项目附注\n(1) 货币资金\n2024年 2023年\n货币资金 100 90\n其他 20 10\n合计 120 100",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("54 公司财务报表项目附注", 60, 20, 260, 18),
+                _word("(1) 货币资金", 90, 55, 160, 18),
+                _word("2024年", 480, 85, 70), _word("2023年", 630, 85, 70),
+                _word("货币资金", 90, 120), _word("100", 480, 120, 70), _word("90", 630, 120, 70),
+                _word("其他", 90, 150), _word("20", 480, 150, 70), _word("10", 630, 150, 70),
+                _word("合计", 90, 180), _word("120", 480, 180, 70), _word("100", 630, 180, 70),
+            ],
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+        continuation = DocumentPage(
+            page_number=252,
+            raw="第十二节\n54 公司财务报表项目附注（续）\n(2) 其他应收款\n2024年 2023年\n应收租金 167 143\n押金 58 67\n其他 248 212",
+            width=1000,
+            height=700,
+            method="pdf-text",
+            confidence=0.95,
+            words=[
+                _word("第十二节", 220, 10, 100, 16),
+                _word("54 公司财务报表项目附注（续）", 60, 35, 300, 18),
+                _word("(2) 其他应收款", 90, 70, 180, 18),
+                _word("2024年", 480, 100, 70), _word("2023年", 630, 100, 70),
+                _word("应收租金", 90, 135), _word("167", 480, 135, 70), _word("143", 630, 135, 70),
+                _word("押金", 90, 165), _word("58", 480, 165, 70), _word("67", 630, 165, 70),
+                _word("其他", 90, 195), _word("248", 480, 195, 70), _word("212", 630, 195, 70),
+            ],
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+        )
+        navigation = {"targets": [{"name": "附注", "pages": [251, 252]}]}
+        structure = build_document_structure(
+            [first, continuation],
+            navigation=navigation,
+            document_sha256="sha",
+        )
+        tables, _ = build_table_grids([first, continuation], structure=structure)
+        table = next(item for item in tables if item.page == 252)
+
+        self.assertEqual("note_continuation", table.context_kind)
+        self.assertEqual("54", table.note_reference)
+        self.assertEqual("其他应收款", table.note_title)
+        path = "".join(table.context_path)
+        self.assertIn("54.公司财务报表项目附注", path)
+        self.assertIn("其他应收款", path)
+        self.assertNotIn("第十二节", path)
+
 
 if __name__ == "__main__":
     unittest.main()
