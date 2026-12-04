@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026.12.03",
+  "catalog_version": "2026.12.04",
   "description": "161 项范表参考目录；不含样本金额、固定页码或发行人分支",
   "items": [
     {
@@ -18,7 +18,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -36,7 +37,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -54,7 +56,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -72,7 +75,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -90,7 +94,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -108,7 +113,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -126,7 +132,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -144,7 +151,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -162,7 +170,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -246,6 +255,59 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-BS06-合并"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-BS06-合并",
+            "target": "bs-equity-total",
+            "operands": [
+              {
+                "concept": "equity-paid-in-capital",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-capital-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-other-comprehensive-income",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-surplus-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-general-risk-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-retained-earnings",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-other-equity-instruments",
+                "sign": "1",
+                "optional": true
+              },
+              {
+                "concept": "bs-non-controlling-interest",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [
+              "合并"
+            ],
+            "tolerance": "1",
+            "formula_display": "股本 + 资本公积 + 其他综合收益 + 盈余公积 + 一般风险准备 + 未分配利润 + 其他权益工具 + 少数股东权益"
+          }
         ]
       }
     },
@@ -290,6 +352,60 @@
           "GEN-BS01",
           "GEN-BS02",
           "GEN-BS03"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-BS01",
+            "target": "bs-assets-total",
+            "operands": [
+              {
+                "concept": "bs-liabilities-total",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "bs-equity-total",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "负债合计 + 股东权益合计"
+          },
+          {
+            "rule_id": "GEN-BS02",
+            "target": "bs-liabilities-equity",
+            "operands": [
+              {
+                "concept": "bs-liabilities-total",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "bs-equity-total",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "负债合计 + 股东权益合计"
+          },
+          {
+            "rule_id": "GEN-BS03",
+            "target": "bs-assets-total",
+            "operands": [
+              {
+                "concept": "bs-liabilities-equity",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "0",
+            "formula_display": "负债及股东权益总计"
+          }
         ]
       }
     },
@@ -308,7 +424,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -385,6 +502,54 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-BS06-母公司"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-BS06-母公司",
+            "target": "bs-equity-total",
+            "operands": [
+              {
+                "concept": "equity-paid-in-capital",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-capital-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-other-comprehensive-income",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-surplus-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-general-risk-reserve",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-retained-earnings",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "equity-other-equity-instruments",
+                "sign": "1",
+                "optional": true
+              }
+            ],
+            "scopes": [
+              "母公司"
+            ],
+            "tolerance": "1",
+            "formula_display": "股本 + 资本公积 + 其他综合收益 + 盈余公积 + 一般风险准备 + 未分配利润 + 其他权益工具"
+          }
         ]
       }
     },
@@ -403,7 +568,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -421,7 +587,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -439,7 +606,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -457,7 +625,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -475,7 +644,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -493,7 +663,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -511,7 +682,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -553,6 +725,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL01"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL01",
+            "target": "pl-operating-profit",
+            "operands": [
+              {
+                "concept": "pl-revenue",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-operating-expenses",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "营业收入 + 营业支出"
+          }
         ]
       }
     },
@@ -602,6 +795,32 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL02"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL02",
+            "target": "pl-total-profit",
+            "operands": [
+              {
+                "concept": "pl-operating-profit",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-non-operating-income",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-non-operating-expense",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "营业利润 + 营业外收入 + 营业外支出"
+          }
         ]
       }
     },
@@ -644,6 +863,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL03"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL03",
+            "target": "pl-net-profit",
+            "operands": [
+              {
+                "concept": "pl-total-profit",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-income-tax",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "利润总额 + 所得税费用"
+          }
         ]
       }
     },
@@ -686,6 +926,29 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL05"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL05",
+            "target": "pl-net-profit",
+            "operands": [
+              {
+                "concept": "pl-parent-net-profit",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-minority-profit",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [
+              "合并"
+            ],
+            "tolerance": "1",
+            "formula_display": "归母净利润 + 少数股东损益"
+          }
         ]
       }
     },
@@ -704,7 +967,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -722,7 +986,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -764,6 +1029,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL07"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL07",
+            "target": "pl-parent-other-comprehensive-income",
+            "operands": [
+              {
+                "concept": "pl-oci-reclassifiable",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-oci-nonreclassifiable",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "将重分类进损益的其他综合收益 + 不能重分类进损益的其他综合收益"
+          }
         ]
       }
     },
@@ -806,6 +1092,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL04"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL04",
+            "target": "pl-comprehensive-income",
+            "operands": [
+              {
+                "concept": "pl-net-profit",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-other-comprehensive-income",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "净利润 + 其他综合收益的税后净额"
+          }
         ]
       }
     },
@@ -848,6 +1155,29 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-PL08"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-PL08",
+            "target": "pl-comprehensive-income",
+            "operands": [
+              {
+                "concept": "pl-parent-comprehensive-income",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "pl-minority-comprehensive-income",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [
+              "合并"
+            ],
+            "tolerance": "1",
+            "formula_display": "归母综合收益总额 + 少数股东综合收益总额"
+          }
         ]
       }
     },
@@ -866,7 +1196,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -884,7 +1215,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -902,7 +1234,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -920,7 +1253,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -938,7 +1272,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -956,7 +1291,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -998,6 +1334,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-CF01"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-CF01",
+            "target": "cf-operating-net-cash",
+            "operands": [
+              {
+                "concept": "cf-operating-inflow",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-operating-outflow",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "经营活动现金流入小计 + 经营活动现金流出小计"
+          }
         ]
       }
     },
@@ -1016,7 +1373,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1034,7 +1392,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1076,6 +1435,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-CF02"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-CF02",
+            "target": "cf-investing-net-cash",
+            "operands": [
+              {
+                "concept": "cf-investing-inflow",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-investing-outflow",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "投资活动现金流入小计 + 投资活动现金流出小计"
+          }
         ]
       }
     },
@@ -1094,7 +1474,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1112,7 +1493,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1154,6 +1536,27 @@
         "family": "legacy_relation",
         "legacy_rule_ids": [
           "GEN-CF03"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-CF03",
+            "target": "cf-financing-net-cash",
+            "operands": [
+              {
+                "concept": "cf-financing-inflow",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-financing-outflow",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "筹资活动现金流入小计 + 筹资活动现金流出小计"
+          }
         ]
       }
     },
@@ -1172,7 +1575,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1215,6 +1619,61 @@
         "legacy_rule_ids": [
           "GEN-CF05",
           "GEN-CF06"
+        ],
+        "variants": [
+          {
+            "rule_id": "GEN-CF05",
+            "target": "cf-ending-cash",
+            "operands": [
+              {
+                "concept": "cf-beginning-cash",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-cash-net-change",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "年初现金及现金等价物余额 + 现金及现金等价物净增加额"
+          },
+          {
+            "rule_id": "GEN-CF06",
+            "target": "cf-ending-cash",
+            "operands": [
+              {
+                "concept": "cf-beginning-cash",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-operating-net-cash",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-investing-net-cash",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-financing-net-cash",
+                "sign": "1",
+                "optional": false
+              },
+              {
+                "concept": "cf-fx-effect",
+                "sign": "1",
+                "optional": false
+              }
+            ],
+            "scopes": [],
+            "tolerance": "1",
+            "formula_display": "期初现金 + 经营活动净额 + 投资活动净额 + 筹资活动净额 + 汇率变动影响"
+          }
         ]
       }
     },
@@ -1233,7 +1692,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1251,7 +1711,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1269,7 +1730,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1287,7 +1749,8 @@
       "implementation": {
         "status": "planned",
         "family": "cross_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1305,7 +1768,8 @@
       "implementation": {
         "status": "planned",
         "family": "cross_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1323,7 +1787,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1341,7 +1806,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1359,7 +1825,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1377,7 +1844,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1395,7 +1863,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1413,7 +1882,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1431,7 +1901,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1449,7 +1920,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1467,7 +1939,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1485,7 +1958,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1503,7 +1977,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1521,7 +1996,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1539,7 +2015,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1557,7 +2034,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1575,7 +2053,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1593,7 +2072,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1611,7 +2091,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1629,7 +2110,8 @@
       "implementation": {
         "status": "planned",
         "family": "equity_movement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1647,7 +2129,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1665,7 +2148,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1683,7 +2167,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1701,7 +2186,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1719,7 +2205,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1737,7 +2224,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1755,7 +2243,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1773,7 +2262,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1791,7 +2281,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1809,7 +2300,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1827,7 +2319,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1845,7 +2338,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1863,7 +2357,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1881,7 +2376,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1899,7 +2395,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1917,7 +2414,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1935,7 +2433,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1953,7 +2452,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1971,7 +2471,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -1989,7 +2490,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2007,7 +2509,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2025,7 +2528,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2043,7 +2547,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2061,7 +2566,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2079,7 +2585,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2097,7 +2604,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2115,7 +2623,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2133,7 +2642,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2151,7 +2661,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2169,7 +2680,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2187,7 +2699,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2205,7 +2718,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2223,7 +2737,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2241,7 +2756,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2259,7 +2775,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2277,7 +2794,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2295,7 +2813,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2313,7 +2832,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2331,7 +2851,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2349,7 +2870,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2367,7 +2889,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2385,7 +2908,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2403,7 +2927,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2421,7 +2946,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2439,7 +2965,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2457,7 +2984,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2475,7 +3003,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2493,7 +3022,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2511,7 +3041,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2529,7 +3060,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_crosscheck",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2547,7 +3079,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2565,7 +3098,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2583,7 +3117,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2601,7 +3136,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2619,7 +3155,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2637,7 +3174,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2655,7 +3193,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2673,7 +3212,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2691,7 +3231,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2709,7 +3250,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2727,7 +3269,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2745,7 +3288,8 @@
       "implementation": {
         "status": "planned",
         "family": "management_discussion",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2763,7 +3307,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2781,7 +3326,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2799,7 +3345,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2817,7 +3364,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2835,7 +3383,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2853,7 +3402,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2871,7 +3421,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2889,7 +3440,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2907,7 +3459,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2925,7 +3478,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2943,7 +3497,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2961,7 +3516,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2979,7 +3535,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -2997,7 +3554,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3015,7 +3573,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3033,7 +3592,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3051,7 +3611,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3069,7 +3630,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3087,7 +3649,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3105,7 +3668,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3123,7 +3687,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3141,7 +3706,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3159,7 +3725,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3177,7 +3744,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3195,7 +3763,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3213,7 +3782,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3231,7 +3801,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3249,7 +3820,8 @@
       "implementation": {
         "status": "planned",
         "family": "note_internal",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3267,7 +3839,8 @@
       "implementation": {
         "status": "planned",
         "family": "indirect_cash_flow",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3285,7 +3858,8 @@
       "implementation": {
         "status": "planned",
         "family": "indirect_cash_flow",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3303,7 +3877,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     },
     {
@@ -3321,7 +3896,8 @@
       "implementation": {
         "status": "planned",
         "family": "main_statement",
-        "legacy_rule_ids": []
+        "legacy_rule_ids": [],
+        "variants": []
       }
     }
   ]

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
+from typing import Any, Iterable
 
 from .models import RuleApplicability, RuleDefinition, RuleRole
 
@@ -57,6 +59,10 @@ def load_reconciliation_items(path: str | Path | None = None) -> tuple[list[Rule
             legacy_rule_ids=tuple(
                 str(value) for value in implementation.get("legacy_rule_ids") or ()
             ),
+            variants=tuple(
+                dict(value) for value in implementation.get("variants") or ()
+                if isinstance(value, dict)
+            ),
         ))
     if len(definitions) != 161:
         raise ValueError(f"reconciliation_items 必须包含 161 项，实际 {len(definitions)}")
@@ -80,4 +86,54 @@ def load_reconciliation_items(path: str | Path | None = None) -> tuple[list[Rule
     return definitions, metadata
 
 
-__all__ = ["DEFAULT_ITEMS_PATH", "load_reconciliation_items"]
+def _normalized_operands(operands: Iterable[dict[str, Any]]) -> tuple:
+    return tuple((
+        str(item.get("concept") or ""),
+        str(Decimal(str(item.get("sign", 1)))),
+        bool(item.get("optional")),
+    ) for item in operands)
+
+
+def _variant_signature(data: dict[str, Any]) -> tuple:
+    return (
+        str(data.get("target") or ""),
+        _normalized_operands(data.get("operands") or []),
+        str(Decimal(str(data.get("tolerance", 0)))),
+        tuple(sorted(str(value) for value in data.get("scopes") or ())),
+        str(data.get("formula_display") or ""),
+    )
+
+
+def validate_executable_rules(definitions: Iterable[RuleDefinition],
+                              rules: Iterable[dict[str, Any]]) -> None:
+    by_reference = {definition.reference_id: definition for definition in definitions}
+    by_rule_id = {str(rule.get("id") or ""): rule for rule in rules}
+    expected_rule_ids = set()
+    for definition in definitions:
+        for variant in definition.variants:
+            rule_id = str(variant.get("rule_id") or "")
+            if not rule_id:
+                raise ValueError(f"{definition.reference_id} 存在空 variant rule_id")
+            expected_rule_ids.add(rule_id)
+            rule = by_rule_id.get(rule_id)
+            if rule is None:
+                raise ValueError(f"{definition.reference_id} 的 variant 缺少可执行规则：{rule_id}")
+            if str(rule.get("reference_id") or "") != definition.reference_id:
+                raise ValueError(f"规则 {rule_id} 的 reference_id 与 catalog 不一致")
+            if _variant_signature(variant) != _variant_signature(rule):
+                raise ValueError(f"规则 {rule_id} 与 reconciliation_items 的角色/公式不一致")
+    missing = set(by_rule_id) - expected_rule_ids
+    if missing:
+        raise ValueError("可执行规则未登记到 reconciliation_items：" + ", ".join(sorted(missing)))
+    for rule_id, rule in by_rule_id.items():
+        reference_id = str(rule.get("reference_id") or "")
+        definition = by_reference.get(reference_id)
+        if definition is None or definition.implementation_status != "implemented":
+            raise ValueError(f"规则 {rule_id} 指向未实现或不存在的 reference_id：{reference_id}")
+
+
+__all__ = [
+    "DEFAULT_ITEMS_PATH",
+    "load_reconciliation_items",
+    "validate_executable_rules",
+]

@@ -11,6 +11,7 @@ from audit_core.organizer.rules import (
     build_rule_ledger,
     load_reconciliation_items,
     summarize_rule_ledger,
+    validate_executable_rules,
 )
 from audit_core.contracts.results import ProcessingContext
 from application.evaluation_metrics import MetricEvaluator
@@ -71,6 +72,18 @@ class P3RuleRegistryTests(unittest.TestCase):
         self.assertIn("equity_movement", families)
         self.assertIn("management_discussion", families)
         self.assertIn("note_internal", families)
+
+    def test_executable_rules_must_match_catalog_variants(self):
+        from audit_core.organizer.relations import load_relation_rules
+        definitions, catalog = load_reconciliation_items()
+        rules, _ = load_relation_rules()
+        owners = catalog["legacy_rule_owners"]
+        for rule in rules:
+            rule["reference_id"] = owners[rule["id"]]
+        validate_executable_rules(definitions, rules)
+        rules[0]["target"] = "tampered-target"
+        with self.assertRaises(ValueError):
+            validate_executable_rules(definitions, rules)
 
     def test_legacy_relation_check_carries_reference_id_and_ledger_executes(self):
         facts = [

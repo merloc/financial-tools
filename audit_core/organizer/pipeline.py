@@ -23,6 +23,7 @@ from .rules import (
     build_rule_ledger,
     load_reconciliation_items,
     summarize_rule_ledger,
+    validate_executable_rules,
 )
 from observability.contracts import LogEmitter, emit_safely
 
@@ -91,6 +92,7 @@ class DataOrganizer:
             )
         for rule in self.rules:
             rule["reference_id"] = legacy_owners[str(rule["id"])]
+        validate_executable_rules(self.rule_items, self.rules)
         self.movement_threshold = movement_threshold
 
     def run(self, collection: FactCollection, *, task_id: str, source: dict[str, Any],

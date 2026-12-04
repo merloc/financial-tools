@@ -31,6 +31,7 @@ class RuleDefinition:
     implementation_status: str = "planned"
     implementation_family: str = "reference_template"
     legacy_rule_ids: tuple[str, ...] = ()
+    variants: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class RuleDefinition:
                 "status": self.implementation_status,
                 "family": self.implementation_family,
                 "legacy_rule_ids": list(self.legacy_rule_ids),
+                "variants": [dict(item) for item in self.variants],
             },
         }
 

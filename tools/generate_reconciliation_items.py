@@ -88,6 +88,21 @@ def build_catalog() -> dict:
                     "required": not bool(operand.get("optional")),
                 })
             legacy_ids = [str(item["id"]) for item in implementations]
+        variants = [{
+            "rule_id": str(item["id"]),
+            "target": str(item["target"]),
+            "operands": [
+                {
+                    "concept": str(operand["concept"]),
+                    "sign": str(operand.get("sign", 1)),
+                    "optional": bool(operand.get("optional")),
+                }
+                for operand in item.get("operands") or []
+            ],
+            "scopes": [str(value) for value in item.get("scopes") or []],
+            "tolerance": str(item.get("tolerance", 0)),
+            "formula_display": str(item.get("formula_display") or ""),
+        } for item in implementations]
         items.append({
             "reference_id": reference_id,
             "category": category,
@@ -107,6 +122,7 @@ def build_catalog() -> dict:
                     else FAMILY_BY_CATEGORY.get(category, "main_statement")
                 ),
                 "legacy_rule_ids": legacy_ids,
+                "variants": variants,
             },
         })
     ids = [item["reference_id"] for item in items]
@@ -114,7 +130,7 @@ def build_catalog() -> dict:
         raise ValueError(f"expected 161 unique reference ids, got {len(ids)} / {len(set(ids))}")
     return {
         "schema_version": 1,
-        "catalog_version": "2026.12.03",
+        "catalog_version": "2026.12.04",
         "description": "161 项范表参考目录；不含样本金额、固定页码或发行人分支",
         "items": items,
     }
