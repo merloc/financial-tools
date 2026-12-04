@@ -98,6 +98,11 @@ def _heading(line):
     if "年度" in text or "年报" in text or "年報" in text or "第十二节" in text:
         return None
     match = PARENT_HEADING.fullmatch(raw)
+    if match is None:
+        match = re.fullmatch(
+            r"(?:附注|附註)?(\d{1,2})([\u3400-\u9fff].*)",
+            text,
+        )
     if match:
         title = match.group(2).strip("：: ")
         title = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "", title).strip()
@@ -175,6 +180,9 @@ def _is_running_header(line, page):
     if re.match(
         r"^(?:附注|附註)?\s*\d{1,2}(?:\s*[.．、]\s*|\s+).*[\u3400-\u9fff]",
         raw,
+    ) or re.match(
+        r"^(?:附注|附註)?\d{1,2}[\u3400-\u9fff]",
+        text,
     ):
         return False
     if not any(marker in text for marker in (
