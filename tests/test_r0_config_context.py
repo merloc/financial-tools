@@ -5,7 +5,10 @@ from pathlib import Path
 
 from audit_core.config import ConfigError, config_digests, load_config, load_manifest
 from audit_core.contracts.document import TableGrid, TableGridRow
+from audit_core.contracts.results import UnifiedResultEnvelope
+from audit_core.extractor.facts import amount_cells_from_table
 from audit_core.extractor.context_rules import ContextRuleEngine
+from application.evaluation_metrics import MetricEvaluator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,6 +108,61 @@ class R0ContextRuleTests(unittest.TestCase):
         inference = self.engine.infer_statement(table, _Terminology(), industry="保险")
         self.assertEqual("资产负债表", inference["statement_type"])
         self.assertEqual("repeated_exact_row_semantics", inference["basis"])
+
+    def test_contextual_cells_are_not_reported_as_canonical_binding(self):
+        table = _table()
+        table.columns = []
+        table.rows = [TableGridRow(
+            index=0,
+            label="种植物保险",
+            cells=[type("Cell", (), {
+                "column": 0,
+                "raw_text": "100",
+                "normalized_value": 100,
+                "amount_kind": "explicit",
+                "confidence": 0.95,
+                "method": "pdf-text",
+                "label_source": "pdf-text",
+                "amount_source": "pdf-text",
+                "region_id": "",
+                "reasons": [],
+                "page": 10,
+                "bbox": [0, 0, 1, 1],
+            })()],
+        )]
+        cells, _ = amount_cells_from_table(table, _Terminology(), industry="保险")
+        self.assertEqual(1, len(cells))
+        self.assertEqual("contextual_role", cells[0].concept_kind)
+        self.assertEqual("contextual_only", cells[0].binding_kind)
+
+    def test_metrics_keep_canonical_and_contextual_fact_rates_separate(self):
+        envelope = UnifiedResultEnvelope(
+            source={"id": "source", "name": "sample.pdf"},
+            facts=[
+                {
+                    "id": "canonical", "concept_id": "bs-cash", "value": "1",
+                    "evidence": {"concept_kind": "canonical", "binding_kind": "complete"},
+                },
+                {
+                    "id": "context", "concept_id": "note-context-1", "value": "1",
+                    "evidence": {"concept_kind": "contextual_role", "binding_kind": "contextual_only"},
+                },
+                {
+                    "id": "unresolved", "concept_id": "unknown", "value": "1",
+                    "evidence": {"concept_kind": "unresolved", "binding_kind": "pending"},
+                },
+            ],
+            coverage={},
+        )
+        metrics = MetricEvaluator().file_metrics({
+            "diagnostics": {"input": {"sha256": "hash"}},
+            "generic_extraction": {"counts": {"amount_cells": 3}},
+        }, envelope)
+        self.assertEqual(3, metrics["total_fact_count"].value)
+        self.assertEqual(1, metrics["bound_fact_count"].value)
+        self.assertEqual(1, metrics["contextual_role_fact_count"].value)
+        self.assertEqual(1, metrics["unresolved_fact_count"].value)
+        self.assertAlmostEqual(1 / 3, metrics["canonical_binding_rate"].value, places=5)
 
 
 if __name__ == "__main__":

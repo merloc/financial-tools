@@ -280,6 +280,7 @@ class MetricEvaluator:
         organizer = _organizer(source, envelope)
         note = _note_diagnostics(source, envelope)
         checks = list(envelope.checks) if envelope else []
+        envelope_facts = [_dict(item) for item in envelope.facts] if envelope else []
         coverage_payload = _dict(envelope.coverage) if envelope else {}
         rule_summary = _dict(coverage_payload.get("reconciliation_summary"))
         rule_execution = _dict(rule_summary.get("execution_status_counts"))
@@ -374,6 +375,27 @@ class MetricEvaluator:
             and bool(str(cell.get("method") or "").strip())
             for cell in cells
         )
+        canonical_bound_facts = 0
+        contextual_role_facts = 0
+        unresolved_facts = 0
+        for raw_fact in envelope_facts:
+            evidence = _dict(raw_fact.get("evidence"))
+            concept_kind = str(evidence.get("concept_kind") or "")
+            concept_id = str(raw_fact.get("concept_id") or "")
+            if not concept_kind:
+                if concept_id.startswith(("note-context-", "note_raw:")):
+                    concept_kind = "contextual_role"
+                elif concept_id and concept_id != "unknown":
+                    concept_kind = "canonical"
+                else:
+                    concept_kind = "unresolved"
+            if concept_kind == "canonical":
+                canonical_bound_facts += 1
+            elif concept_kind == "contextual_role":
+                contextual_role_facts += 1
+            else:
+                unresolved_facts += 1
+        total_fact_count = len(envelope_facts)
 
         note_heads = _int(note.get("note_head_count"))
         note_tables = _int(note.get("note_table_count"))
@@ -457,6 +479,28 @@ class MetricEvaluator:
             "bound_rate": _rate("bound_rate", bound_cells, amount_cells),
             "pending_rate": _rate("pending_rate", pending_cells, amount_cells),
             "fact_count": _metric("fact_count", fact_count),
+            "total_fact_count": _metric(
+                "total_fact_count", total_fact_count,
+                status="ok" if envelope else "incomplete",
+            ),
+            "bound_fact_count": _metric(
+                "bound_fact_count", canonical_bound_facts,
+                status="ok" if envelope else "incomplete",
+            ),
+            "canonical_binding_rate": _rate(
+                "canonical_binding_rate", canonical_bound_facts, total_fact_count,
+            ),
+            "contextual_role_fact_count": _metric(
+                "contextual_role_fact_count", contextual_role_facts,
+                status="ok" if envelope else "incomplete",
+            ),
+            "contextual_role_rate": _rate(
+                "contextual_role_rate", contextual_role_facts, total_fact_count,
+            ),
+            "unresolved_fact_count": _metric(
+                "unresolved_fact_count", unresolved_facts,
+                status="ok" if envelope else "incomplete",
+            ),
             "facts_per_100_pages": _rate("facts_per_100_pages", fact_count * 100, pages or 0),
             "native_amount_token_count": _metric(
                 "native_amount_token_count", native_count,

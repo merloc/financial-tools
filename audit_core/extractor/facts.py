@@ -143,6 +143,7 @@ def _contextual_note_concept(table, row, duplicate_labels, parent_label=""):
         "id": binding.concept_id,
         "name": binding.concept_name,
         "basis": binding.basis,
+        "concept_kind": binding.concept_kind,
     }
 
 
@@ -224,6 +225,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             concept_id, concept_name, concept_match_basis, concept_reasons = _match_concept(
                 terminology, row.label, table.statement_type, industry, profile_hints
             )
+            concept_kind = "canonical" if concept_id else "unresolved"
             if not concept_id and not any(
                 reason in {"concept_ambiguous", "concept_candidate_review"}
                 for reason in concept_reasons
@@ -235,6 +237,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                     concept_id = contextual["id"]
                     concept_name = contextual["name"]
                     concept_match_basis = contextual["basis"]
+                    concept_kind = contextual.get("concept_kind") or "contextual_role"
                     concept_reasons = []
             reasons = list(grid_cell.reasons)
             if table.statement_type == "未知表格":
@@ -270,6 +273,11 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
             reasons = list(dict.fromkeys(reasons))
             value = grid_cell.normalized_value
             status = "bound" if not reasons else "review_required"
+            binding_kind = (
+                "complete" if status == "bound" and concept_kind == "canonical"
+                else "contextual_only" if concept_kind == "contextual_role"
+                else "pending"
+            )
             binding = _binding_detail(
                 label=row.label,
                 amount=value,
@@ -297,6 +305,8 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 role=(column.role if column and column.role.startswith("equity_component:") else "reported_amount"),
                 concept_id=concept_id, concept_name=concept_name,
                 concept_match_basis=concept_match_basis,
+                concept_kind=concept_kind,
+                binding_kind=binding_kind,
                 row_level=row.level, parent_row=row.parent_row,
                 parent_label=parent_label,
                 method=grid_cell.method or table.source_method,
@@ -320,6 +330,8 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "scope": column.scope if column else "unknown",
                         "header_status": column.status if column else "column_unbound",
                         "concept_match_basis": concept_match_basis,
+                        "concept_kind": concept_kind,
+                        "binding_kind": binding_kind,
                         "row_level": row.level,
                         "parent_row": row.parent_row,
                         "parent_label": parent_label,
@@ -436,6 +448,8 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "period": cell.period,
                 "concept_name": cell.concept_name,
                 "concept_match_basis": cell.concept_match_basis,
+                "concept_kind": cell.concept_kind,
+                "binding_kind": cell.binding_kind,
                 "row_level": cell.row_level,
                 "parent_row": cell.parent_row,
                 "parent_label": cell.parent_label,

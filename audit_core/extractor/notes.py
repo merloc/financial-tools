@@ -698,9 +698,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             row = row_by_index.get(cell.row)
             role = _note_role(row.label if row is not None else cell.label)
             concept_id, concept_name, basis = cell.concept_id, cell.concept_name, cell.concept_match_basis
+            concept_kind = cell.concept_kind
             if role in {"note_total", "note_subtotal"} and title_concept[0]:
                 concept_id, concept_name = title_concept[0], title_concept[1] or title_concept[0]
                 basis = "note_title"
+                concept_kind = "canonical"
             reasons = list(cell.reasons)
             if role in {"note_total", "note_subtotal"} and title_concept[0]:
                 reasons = [
@@ -720,6 +722,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     }
                 ]
                 basis = "raw_label"
+                concept_kind = "contextual_role"
             if not cell.period.get("year"):
                 reasons.append("period_unbound")
             if cell.scope in {"", "unknown"}:
@@ -737,6 +740,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             note_reference = str(table.evidence[0].get("note_reference") or "")
             note_identity = dict(table.evidence[0].get("note_identity") or {})
             period = _period_object(cell.period)
+            binding_kind = "complete" if concept_kind == "canonical" else "contextual_only"
             fact = AmountFact(
                 id=f"NFACT-{table.id}-{cell.row}-{cell.column}",
                 document_sha256=document_sha256,
@@ -777,6 +781,8 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "source_text": f"{cell.label} {cell.raw_amount}".strip(),
                     "page_method": table.source_method,
                     "concept_match_basis": basis,
+                    "concept_kind": concept_kind,
+                    "binding_kind": binding_kind,
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,
