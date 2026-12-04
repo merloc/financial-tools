@@ -19,6 +19,8 @@ def run_task(*, task_id: str, terminology: Any, tasks_dir: Path, version: str,
     log.emit("run.started")
     log.flush()
     stop_sampling = threading.Event()
+    log.emit("resource.sample", data={**sample_resources(tasks_dir), **log.status})
+    log.flush()
 
     def sample_loop() -> None:
         while not stop_sampling.is_set():

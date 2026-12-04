@@ -468,9 +468,8 @@ class BatchExportTests(unittest.TestCase):
                 "negative_cases.csv",
             ):
                 self.assertTrue((output / name).is_file(), name)
-            quality_rows = list(csv.DictReader(
-                (output / "reconciliation_quality.csv").open(encoding="utf-8-sig")
-            ))
+            with (output / "reconciliation_quality.csv").open(encoding="utf-8-sig") as stream:
+                quality_rows = list(csv.DictReader(stream))
             self.assertEqual("A11", quality_rows[0]["reference_id"])
             payload = json.loads(Path(json_artifact.path).read_text(encoding="utf-8"))
             self.assertEqual("run", payload["report"]["run_id"])
@@ -483,6 +482,7 @@ class BatchExportTests(unittest.TestCase):
             checks = list(workbook["检查项"].values)
             self.assertEqual("BS-1", checks[1][1])
             self.assertEqual("A11", list(workbook["规则台账"].values)[1][1])
+            workbook.close()
             self.assertIn("批量抽取验收报告", Path(markdown_artifact.path).read_text(encoding="utf-8"))
 
 
