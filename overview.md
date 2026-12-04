@@ -1,7 +1,8 @@
 # Overview
 
-这是整个代码的功能分区。本文按 2026-12-02 工作区中的生产代码盘点文件名、
-类和主要调用关系；`tests/`、构建产物、验收输出和运行日志不纳入功能类清单。
+这是当前生产代码的功能分区和架构边界说明。本文按 2026-12-04 工作区更新，
+覆盖 R0、R1.1-R1.6、OCR 波次、文档结构树、TableContext、规则台账和运行诊断。
+`tests/`、构建产物、验收输出和运行日志不纳入功能类清单。
 
 名词约定：
 
@@ -13,26 +14,37 @@
 - 一个类只在本节出现一次；跨层依赖统一列在“功能有交叉的部分”。
 - 本文描述当前代码事实；`observability/` 已是运行日志子系统。
 
-当前至少有两条生产调用链：Web 工作台链路和批量验收链路。它们共享同一套抽取、
-组织和 canonical 结果契约。
+当前至少有两条生产调用链：Web 工作台链路和批量验收链路。它们共享同一套任务
+处理装配、抽取、组织和 canonical 结果契约。
 
 ```text
 Web 工作台
-  app.py 加载 -> application/bootstrap.assemble_web() -> WebServices
+  app.py 模块装配 -> application/bootstrap.assemble_web() -> WebServices
   launcher.py / desktop.py -> LocalHTTPServer(app.Handler)
     -> TaskService / QueryService / ReviewService / ExtractionService / ExportService
     -> 后台 _run_processing() -> application/task_runner.run_task()
          -> ProcessingService.process() -> ProcessingCoordinator
-              -> extract_document()
-              -> GenericExtractionPipeline
-                   -> build_table_grids()
-                   -> extract_table_facts()
-                   -> build_sections()
-              -> extract_note_facts()
-              -> DataOrganizerProducer
-                   -> DataOrganizer
-                        -> FactBook
-                        -> relations / notes / movement / coverage / catalog
+              -> DocumentExtractionStage
+                   -> prepare_document()
+                        -> 目录 OCR / 页码锚点
+                        -> 稀疏预扫 / ScanRun
+                        -> OCR 四波次 / 批次执行
+                        -> provisional DocumentStructure
+                   -> GenericExtractionPipeline
+                        -> build_table_grids()
+                        -> apply_table_contexts()
+                        -> extract_table_facts()
+                        -> build_sections()
+              -> FactAssemblyStage
+                   -> extract_note_facts()
+                   -> apply_table_contexts()
+                   -> final DocumentStructure
+              -> AnalysisStage
+                   -> DataOrganizerProducer
+                        -> DataOrganizer
+                             -> FactBook context gate
+                             -> RuleExecutor / note links
+                             -> relations / notes / movement / coverage / catalog
               -> UnifiedResultEnvelope
                    -> TaskService
                         -> QueryService -> ViewModel -> Web
@@ -74,12 +86,18 @@ Web 工作台
 | 文件 | 类 | 功能与调用关系 |
 |---|---|---|
 | `application/audit_api.py` | 无类公共门面 | 暴露 `run_reconciliation`、`load_reconciliation_result`、`compare_reconciliation_results`、`export_reconciliation_result` 和 `inspect_capabilities`，由 `tools/batch_eval.py` 调用。 |
-| `application/bootstrap.py` | `AuditRuntime`、`WebServices` | 保存批次和 Web 服务装配结果；`assemble_task_processing()` 为两条链共用的任务与处理服务装配入口。 |
+| `application/bootstrap.py` | `AuditRuntime`、`WebServices` | 当前唯一应用组合根：`assemble_task_processing()` 装配共享任务处理链，`assemble_web()` 装配 Web 服务，`assemble_runtime()` 装配批次运行时，`assemble_batch()` 装配批次服务。 |
 | `application/runtime_factory.py` | 无类兼容入口 | `build_runtime()` 委托 `bootstrap.assemble_runtime()`，保持既有批次调用。 |
 | `application/batch_service.py` | `InventoryFile` | 保存单个输入文件的哈希、相对路径、扩展名、支持状态和重复路径，供批次清单和结果构建使用。 |
 | `application/batch_service.py` | `BatchService` | 扫描或接收输入、复用完成产物、逐文件调用生产处理链、隔离失败、计算指标、执行验收并写出批次运行产物。 |
 | `application/task_service.py` | `TaskService` | 管理任务 ID、工作文件、任务 JSON、索引和视图侧缓存，以及关闭、重跑、清理和子任务创建。 |
-| `application/processing_service.py` | `ProcessingService` | 保留兼容入口并注入依赖；`process()` 委托 `application/processing/` 下的协调器及抽取、事实、分析、持久化和进度组件。 |
+| `application/processing_service.py` | `ProcessingService` | 兼容门面和依赖注入入口；接收 `prepare_fn`、`generic_pipeline_factory`、`note_fact_producer`、`producer_factory` 等可替换组件，`process()` 委托 `ProcessingCoordinator`。 |
+| `application/processing/coordinator.py` | `ProcessingCoordinator` | 按任务和文件固定编排抽取、事实、分析、持久化和失败 envelope，不直接实现解析或规则。 |
+| `application/processing/extraction_stage.py` | `DocumentExtractionStage` | 调用准备函数、记录 OCR 计划诊断、运行 `GenericExtractionPipeline`，并把 provisional/final 结构快照写回 source。 |
+| `application/processing/note_stage.py` | `FactAssemblyStage` | 选择附注页码范围，调用附注事实 producer，合并主表/附注事实和 pending，并回写 final 结构树。 |
+| `application/processing/analysis_stage.py` | `AnalysisStage` | 通过注入的 producer factory 生成 canonical envelope，并只记录分析摘要。 |
+| `application/processing/persistence.py` | `ResultPersistenceStage`、`persist_envelope` | 保存任务 envelope、诊断和文件状态；不参与事实或规则计算。 |
+| `application/processing/progress.py` | `ProgressRecorder` | 统一更新任务进度、日志和保存边界。 |
 | `application/query_service.py` | `QueryService` | 从 `result_envelope` 构建任务、结果列表、详情、覆盖和复核视图；处理中任务可生成只读占位 envelope。 |
 | `application/review_service.py` | `ReviewService` | 校验并保存独立复核决定，把决定同步回 envelope，但不覆盖原始事实、证据或结论。 |
 | `application/extraction_service.py` | `ExtractionService` | 从 canonical 提取任务数据构建高级提取目录、记录列表、详情和人工确认视图。 |
@@ -125,8 +143,9 @@ LocalHTTPServer(app.Handler)
 | `audit_core/contracts/audit_api.py` | `ProgressEvent`、`MetricValue`、`AcceptanceResult`、`ReconciliationFileResult`、`ReconciliationRunResult` | 定义进度、指标、验收和批次结果；由 `BatchService`、公共 API 和 `BatchExporter` 共用。 |
 | `audit_core/contracts/audit_api.py` | `FileComparison`、`ReconciliationComparison` | 定义基线与候选的文件级和批次级比较结果。 |
 | `audit_core/contracts/audit_api.py` | `ExportRequest`、`ExportArtifact`、`AuditCapabilities`、`AuditApiError` | 定义导出、能力查询和稳定错误边界。 |
-| `audit_core/contracts/document.py` | `DocumentPage`、`GridLine`、`TableGridCell`、`TableGridRow`、`TableGridColumn`、`TableRegion`、`TableGrid` | 定义页面、视觉网格和表格区域，是读取层向抽取层传递的正式文档契约。 |
+| `audit_core/contracts/document.py` | `DocumentPage`、`GridLine`、`TableGridCell`、`TableGridRow`、`TableGridColumn`、`TableRegion`、`TableGrid` | 定义页面、视觉网格和表格区域；`DocumentPage` 带文本/标签/数字/结构来源分层，`TableGrid` 带节点、父节点、上下文路径和候选字段。 |
 | `audit_core/contracts/document.py` | `StatementSection`、`AmountCell`、`PendingAmount`、`GenericExtractionResult` | 定义报表章节、金额单元格、未解决金额和通用提取结果。 |
+| `audit_core/contracts/structure.py` | `DocumentStructure`、`StructureNode`、`TableContext`、`ScanRun` | 定义章节、主表、附注、续表、表格、扫描段和上下文的稳定契约；支持 provisional/final 状态和父子一致性校验。 |
 | `audit_core/contracts/results.py` | `UnifiedResultEnvelope` | 保存来源、报表目录、事实、检查、覆盖、诊断、复核和候选决定，是 canonical 结果唯一入口。 |
 | `audit_core/contracts/results.py` | `CheckResult`、`ReviewDecision` | 定义不可覆盖的检查结论和独立人工复核决定。 |
 | `audit_core/contracts/results.py` | `ProcessingContext`、`ResultProducer` | 定义结果生产者输入和 `produce()` 输出边界；`DataOrganizerProducer` 实现该协议。 |
@@ -141,12 +160,15 @@ document path / prepared pages
   -> extract_document()
   -> PreparedDocument
        -> pages / navigation / candidate regions / coverage
-       -> OCR graph / geometry / quality report
+       -> TOC anchors / sparse probes / scan runs
+       -> OCR task graphs / wave budget / result cache
+       -> provisional DocumentStructure
   -> GenericExtractionPipeline
        -> build_table_grids()
+       -> apply_table_contexts()
        -> extract_table_facts()
        -> build_sections()
-  -> tables / amount cells / facts / pending
+  -> tables / amount cells / facts / pending / final structure snapshot
 ```
 
 ### 文档读取、准备与 OCR
@@ -154,7 +176,7 @@ document path / prepared pages
 | 文件 | 类 | 功能与调用关系 |
 |---|---|---|
 | `audit_core/extraction/document.py` | 无类读取实现 | 解析 PDF、DOCX 和 DOC，提取文本、词坐标、图片区域、视觉表格线索和页面方法，并处理基础 OCR 调用；由 `extract_document()` 和运行时准备调用。 |
-| `audit_core/extraction/preparation.py` | `PreparedDocument` | 保存页面、导航、候选区域、覆盖率、OCR 计划、页面几何、质量报告和准备阶段耗时；由 `prepare_document()` 返回给 `GenericExtractionPipeline`。 |
+| `audit_core/extraction/preparation.py` | `PreparedDocument` | 保存页面、导航、候选区域、覆盖率、OCR 计划、页面几何、质量报告、扫描段、结构树和阶段耗时；负责 R1 目录/锚点/稀疏探测/波次/R1 开关编排。 |
 | `audit_core/extractor/context_rules.py` | `ContextRuleEngine` | 从 `context_rules.json` 解释报表推断、局部角色和非概念标签；抽取代码不再维护标签专用上下文分支。 |
 | `audit_core/config.py` | 无类配置网关 | 通过 `config_manifest.json` 校验配置路径、schema 和 digest；生产 loader 拒绝未登记或 candidate 配置。 |
 | `audit_core/extraction/coverage.py` | `PageCoverage` | 保存页面字符、金额、数字行、表格区域、图片占比、状态和证据，用于判断是否需要 OCR。 |
@@ -176,14 +198,20 @@ document path / prepared pages
 | `audit_core/extraction/ocr_tasks.py` | `TableAmountCandidateClassifier` | 根据覆盖率、表头、金额行、数字列、视觉证据和说明文本判断页面是否需要 OCR。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrTargetPlanner` | 合并导航、覆盖率和图片目标，选择表带、金额列或表头带区域，标记 P0/P1/P2 优先级并规划有限扩围；原生文字充分页保留明确跳过原因。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrBatchScheduler` | 按成本拆分批次、去重目标并保持目标 ID 与结果一一映射。 |
+| `audit_core/extraction/ocr_probe_planner.py` | 无类规划器 | 从目录目标范围生成 `1/2/3/5/8` 稀疏探测页，受最大间隔和章节目标上限约束。 |
+| `audit_core/extraction/scan_runs.py` | `detect_scan_runs()` | 仅依据页级覆盖率识别连续扫描段，保留章节、前后原生边界和页面证据，不启动 OCR。 |
+| `audit_core/extraction/ocr_waves.py` | `OcrWaveBudget` | 约束 `toc / bootstrap / scan_run / numeric` 四个常规逻辑波次，并给任务图和批次打波次标记。 |
 | `audit_core/extraction/ocr_planner.py` | `OcrRequest` | 保留旧 OCR 请求契约，作为统一任务图的兼容入口。 |
-| `audit_core/extraction/ocr_executor.py` | 无类执行器 | 把多个 OCR 目标渲染成 TIFF 批次，调用 Tesseract TSV，解析结果并隔离批次失败。 |
+| `audit_core/extraction/ocr_executor.py` | 无类执行器 | 把多个 OCR 目标渲染成 TIFF 批次，调用 Tesseract TSV，解析结果并隔离批次失败；按文件指纹和目标参数缓存成功结果，跨波次整页覆盖后跳过重复区域 OCR。 |
+| `audit_core/extraction/r1_acceptance.py` | `compare_r1_runs()` | 对比旧链和 R1 链的事实数、检查数、附注事实数、OCR 启动数、结构状态和高置信错误门。 |
 
 ### 通用表格与事实抽取
 
 | 文件 | 类 | 功能与调用关系 |
 |---|---|---|
 | `audit_core/extractor/pipeline.py` | `GenericExtractionPipeline` | 串联表格网格、金额事实和报表章节，输出 `GenericExtractionResult` 和诊断；不生成勾稽结论。 |
+| `audit_core/extractor/structure_tree.py` | `build_provisional_structure()` | 将目录目标和扫描段投影为 provisional 文档树，不生成事实。 |
+| `audit_core/extractor/table_context.py` | `apply_table_contexts()` | 将主表、附注、续表和未知表绑定到 final 结构节点；续表继承父表 scope/currency/unit/period 和 context_path。 |
 | `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息，由表格恢复过程和提取诊断使用。 |
 | `audit_core/extractor/notes.py` | `NoteHead` | 保存附注标题、编号、范围、页和候选表格信息，由附注事实生产调用。 |
 | `audit_core/extractor/grammar.py` | `GrammarError` | 表示通用表头语法无效；由 `load_grammar()`、表头识别和测试使用。 |
@@ -191,7 +219,7 @@ document path / prepared pages
 | `audit_core/extractor/headers.py` | 无类实现 | 识别表题、报表类型、期间、口径、币种和单位，并绑定到列。 |
 | `audit_core/extractor/sections.py` | 无类实现 | 根据表头、期间和页面延续关系构建报表章节。 |
 | `audit_core/extractor/reader.py` | 无类实现 | 把原始页面、准备结果或文档输入统一转换为页面对象。 |
-| `audit_core/extractor/notes.py` | 无类实现 | 发现附注标题、附注表格和附注事实，输出未解决证据和链接诊断。 |
+| `audit_core/extractor/notes.py` | 无类实现 | 发现附注标题、附注表格和附注事实；相邻页行标签重合时建立保守续表，输出未解决证据和链接诊断。 |
 
 ### 抽取 Provider
 
@@ -229,8 +257,9 @@ FactCollection
 | `audit_core/facts.py` | `CandidateDecision` | 记录事实候选选择、拒绝和约束证据。 |
 | `audit_core/organizer/fact_book.py` | `FactKey` | 定义事实唯一键。 |
 | `audit_core/organizer/fact_book.py` | `FactSelection` | 保存一次事实选择及候选集合。 |
-| `audit_core/organizer/fact_book.py` | `FactBook` | 建立事实索引、唯一事实选择、冲突和候选决策，供规则执行。 |
-| `audit_core/organizer/pipeline.py` | `DataOrganizer` | 固定编排目录、关系、附注、内部加总、同比、范表规则台账、覆盖和 envelope 构建；为 legacy 规则注入范表编号。 |
+| `audit_core/organizer/fact_book.py` | `FactBook` | 建立事实索引、唯一事实选择、冲突和候选决策；对携带 R1 字段的未知/不完整上下文事实执行可配置 gate，旧事实保持兼容。 |
+| `audit_core/organizer/note_links.py` | `build_note_link_ledger()` | 按注号、科目、口径、期间、币种和单位生成 linked/conflict/data_missing 台账，不使用金额筛选。 |
+| `audit_core/organizer/pipeline.py` | `DataOrganizer` | 固定编排目录、关系、附注、内部加总、同比、范表规则台账、覆盖和 envelope 构建；记录上下文阻断和注号链接状态。 |
 | `audit_core/organizer/producer.py` | `DataOrganizerProducer` | 实现 `ResultProducer`，把事实集合交给 `DataOrganizer` 并返回 canonical envelope。 |
 | `audit_core/organizer/relations.py` | 无类规则执行器 | 加载通用关系规则，解析操作数、计算差异、生成证据和候选决策。 |
 | `audit_core/organizer/notes.py` | 无类规则执行器 | 核对主表与附注金额以及附注内部小计关系。 |
@@ -278,7 +307,7 @@ FactCollection
 |---|---|
 | `config/generic_table_grammar.json` | 通用表头、表题和列语法。 |
 | `config/config_manifest.json` | 运行时配置白名单、schema 和必填状态。 |
-| `config/context_rules.json` | 报表推断、非概念过滤和附注局部角色声明。 |
+| `config/context_rules.json` | 报表推断、非概念过滤、附注局部角色和 FactBook 上下文门声明。 |
 | `config/generic_relation_rules.json` | 主表和附注通用关系规则。 |
 | `config/reconciliation_items.json` | 161 项机器可读范表参考目录；不含样本金额、固定页码和发行人分支。 |
 | `config/iteration_policy.json` | 迭代预算、停滞阈值、风险等级和必需指标。 |
@@ -288,7 +317,7 @@ FactCollection
 | `config/terminology.default.json` | 只读默认术语知识库。 |
 | `config/terminology.overrides.example.json` | 用户术语覆盖层示例。 |
 | `config/report_profiles.json` | 发行人别名、币种和金额单位默认值。 |
-| `config/extraction_policy.json` | OCR、候选分类、区域和预算策略。 |
+| `config/extraction_policy.json` | OCR、候选分类、扫描段探测、四波次预算、批次档位、缓存和 R1 功能开关。 |
 | `config/batch_acceptance.example.json` | 批次验收规则示例。 |
 | `config/reconciliation_acceptance.json` | 六文件黄金集 SHA-256、最低检查数、必备概念和负向用例阈值。 |
 | `report_profiles.py` | 加载发行人 profile，执行公司和年度检测并提供金额默认值。 |
@@ -310,6 +339,65 @@ FactCollection
 
 独立日志系统位于顶层 `observability/`，由工厂创建有界会话及 JSONL、文本、错误和指标接收器。
 
+## 功能分区审计
+
+当前功能分区整体清晰，推荐评级为 **8.5 / 10**。
+
+清晰的部分：
+
+1. `audit_core/contracts` 只定义数据结构和协议，不读取文件、不装配服务；
+2. `audit_core/extraction` 负责读取、目录、扫描段、OCR 和页面证据；
+3. `audit_core/extractor` 负责表格、结构树、TableContext 和事实投影；
+4. `audit_core/organizer` 只消费事实、规则和上下文，不读取 PDF；
+5. `application/processing` 固定阶段顺序，不实现 OCR 或勾稽规则；
+6. `presentation`、`web` 和 `observability` 与领域抽取层保持单向依赖；
+7. 架构测试已经覆盖禁止依赖、公共 API、浏览器模块和规则单一入口。
+
+仍需关注的边界问题：
+
+| 优先级 | 问题 | 当前表现 | 建议 |
+| --- | --- | --- | --- |
+| 中 | R1 功能开关在多个层分别读取 | preparation、pipeline、notes、organizer 各自读取 extraction/context 配置 | 组合根一次性生成 `RuntimeFeaturePolicy` 快照并向下注入 |
+| 中 | `ProcessingCoordinator` 依赖动态服务对象 | 构造参数为 `Any`，大量属性通过 `__getattr__` 转发 | 定义只读 `ProcessingComponents` 协议，缩小动态属性面 |
+| 中低 | `ProcessingService` 职责偏宽 | 兼容门面、运行时诊断、文件诊断、元数据和投影函数同文件 | 拆出 runtime probe、file metadata、projection 三个模块 |
+| 低 | `app.py` 使用模块级全局服务 | `WEB_SERVICES`、`TERMINOLOGY`、路径和锁在导入时装配 | 提供 `create_app_services(paths)`，HTTP 模块只持有实例 |
+
+## 工厂化评估
+
+当前工厂化程度为 **中高，推荐评级 7 / 10**。
+
+已经具备：
+
+1. `application/bootstrap.py` 是 Web、批次和共享任务处理的唯一组合根；
+2. `assemble_web()`、`assemble_runtime()`、`assemble_task_processing()` 和
+   `assemble_batch()` 明确区分不同运行形态；
+3. `ProcessingService` 允许注入准备函数、通用抽取 pipeline、附注 producer 和
+   organizer producer；
+4. `ProviderRegistry` 和 `LoggingFactory` 已有独立构建入口；
+5. `runtime_factory.build_runtime()` 保持批量兼容，不复制装配逻辑；
+6. 规则执行和上下文规则分别有单一执行入口。
+
+尚未达到完整工厂化的部分：
+
+1. `ProcessingService` 构造函数仍默认直接实例化具体 pipeline、producer 和阶段对象；
+2. `bootstrap.assemble_web()` 直接创建全部应用服务，没有按服务拆成小型 builder；
+3. `app.py` 在模块导入时创建全局 `WEB_SERVICES`，多工作区和进程内测试依赖重新装配；
+4. `DataOrganizer` 自行加载上下文与 R1 特征开关，没有接收组合根统一的配置快照；
+5. 没有统一的服务生命周期对象，Web、批量和诊断路径通过不同对象形状复用服务。
+
+推荐演进顺序：
+
+```text
+RuntimeFeaturePolicy 快照
+  -> ProcessingComponents dataclass/factory
+  -> ProcessingCoordinator 只依赖显式协议
+  -> WebServices / AuditRuntime 复用同一组件工厂
+  -> app.py 改为实例化应用上下文
+```
+
+不建议引入通用容器或自动依赖注入框架。当前规模下，显式 dataclass 工厂比隐式容器
+更容易测试和审计。
+
 ## 功能有交叉的部分
 
 以下是需要特别关注归属和调用边界的交叉点：
@@ -321,12 +409,16 @@ FactCollection
 | canonical 结果 | `application/processing_service.py`、`audit_core/organizer/producer.py`、`audit_core/contracts/results.py` | `ProcessingService` 只保存 `UnifiedResultEnvelope`；查询、复核、导出和验收都从 envelope 读取。 |
 | 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/pipeline.py` | 读取层生成页面和准备结果，通用抽取器生成表格、金额单元格和事实。 |
 | OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
+| R1 目录到结构树 | `navigation.py`、`ocr_probe_planner.py`、`scan_runs.py`、`structure_tree.py`、`table_context.py` | 目录/页码/锚点先恢复主表范围，稀疏探测与覆盖率识别扫描段，随后建立 provisional/final 结构树并绑定 TableContext。 |
+| OCR 波次与开关 | `ocr_probe_planner.py`、`ocr_waves.py`、`ocr_tasks.py`、`ocr_executor.py`、`preparation.py` | 目录、bootstrap、扫描段补全和数字复核最多四个常规逻辑波次；同波先规划、去重和拆批，跨波复用缓存，不逐页即时启动。 |
 | 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py`、`organizer/rules/*` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论；范表注册表与台账解释规则是否实现、适用、执行或缺证据。P2 的附注局部概念不绕过组织器证据门槛。 |
+| 上下文事实门 | `table_context.py`、`facts.py`、`FactBook`、`context_rules.json` | 携带 R1 上下文的未知/不完整事实不得进入正式规则；没有 R1 字段的旧事实继续走兼容路径；门禁可在回滚时关闭。 |
+| 附注链接 | `extractor/notes.py`、`organizer/note_links.py`、`organizer/notes.py` | 抽取阶段保留注号、标题和续表证据；组织器生成可重放链接台账并区分 linked/conflict/data_missing。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
 | 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
 | 日志与诊断 | `observability/`、`application/diagnostic_service.py` | Web 和批次共享事件契约；诊断优先读取日志索引及质量快照，结果详情仍来自 envelope。 |
-| 应用组合根 | `application/bootstrap.py`、`application/runtime_factory.py` | Web 与批次共享处理服务装配；批次兼容入口委托 bootstrap。 |
+| 应用组合根 | `application/bootstrap.py`、`application/runtime_factory.py`、`ProcessingService` | Web 与批次共享处理服务装配；处理组件可注入但仍有默认具体实现，详见“工厂化评估”。 |
 
 ## 未列出部分
 
@@ -354,6 +446,11 @@ FactCollection
 5. `ProcessingService.process()` 保留兼容委托，阶段逻辑位于 `application/processing/`。
 6. `presentation/` 没有指向 application 的导入，架构门禁零例外。
 7. `observability/` 为 Web 和批次提供独立会话、结构化事件和故障隔离。
+8. R1 已拆分为目录/锚点、扫描段、probe、OCR 波次、结构树、TableContext 和
+   注号链接模块，抽取层不依赖 organizer。
+9. R1 主链具备功能开关、双跑比较、上下文事实门和回滚入口；
+   新华 2024 真实烟测已恢复到 located、final 和附注续表。
+10. 功能分区评级 8.5/10，工厂化评级 7/10；主要剩余问题是配置快照和显式组件工厂。
 
 ## 演进边界
 
@@ -372,29 +469,30 @@ I3 的整轮输出固定包含黄金集事实召回、绑定事实率、已实�
 `STOPPED_STAGNANT`、`ROLLED_BACK`、`BLOCKED` 或 `BUDGET_EXHAUSTED` 结束；
 只有 `COMPLETED_VERIFIED` 表示全部通过，其余状态必须保留残留缺口。
 
-后续建议新增的配置边界是：
+已接入的配置边界：
 
-- `config/context_rules.json`：声明表题、父行、期间和局部角色上下文；
+- `config/context_rules.json`：声明表题、父行、期间、局部角色和 FactBook 上下文门；
 - `config/iteration_policy.json`：声明候选风险、自动提升和停止门；
-- `config/iteration_backlog.json`：保存下一轮候选、状态和阻断原因。
+- `config/iteration_backlog.json`：保存下一轮候选、状态和阻断原因；
+- `config/extraction_policy.json`：声明 OCR、扫描探测、波次、批次、缓存和 R1 开关。
 
-这些配置已接入 R0。`audit_core/config.py` 通过 `config/config_manifest.json` 校验和
-加载；上下文由 `audit_core/extractor/context_rules.py` 唯一解释；规则由
+`audit_core/config.py` 通过 `config/config_manifest.json` 校验和加载；上下文由
+`audit_core/extractor/context_rules.py` 唯一解释；规则由
 `audit_core/organizer/rules/executor.py` 唯一执行；冻结事实迭代只通过
 `application/iteration_api.py`。
-
-正式配置迭代前还必须完成 `R0-迭代前架构加固方案.md`：建立配置总网关、上下文规则
-解释器、统一规则执行器和 application 迭代门面，隔离 canonical/contextual 指标，
-并把完整 ledger 从 envelope 摘要中分层。R0 验收前不得启动 I001。
 
 R0 已于 2026-12-04 验收通过。完整规则角色和证据台账写入独立
 `rule_ledger.json` artifact；envelope 只保留紧凑状态、引用和哈希。
 
-I001 实施中确认当前扁平页面/表格链仍缺少事实前文档结构层。R1 已拆分为总路线和
-`R1.1` 至 `R1.6` 六个分方案：先用目录页码和主表锚点进行低成本定位，再通过稀疏预扫
-识别连续扫描段，扫描段补全后建立主表、附注标题、表格和续表的父子树，最后把带
-`context_path` 的事实送入 FactBook。
+R1.1-R1.6 代码已于 2026-12-04 完成。R1.4 把 OCR 收敛为最多四个常规逻辑波次：
+目录恢复、锚点与稀疏探测、扫描段补全、数字定向复核；每波先规划、去重和拆批，再批量
+启动 Tesseract，禁止逐页发现后立即启动 OCR。
 
-R1.4 把 OCR 组织为最多四个常规逻辑波次：目录恢复、锚点与稀疏探测、扫描段补全、
-数字定向复核。每波先规划、去重和拆批，再批量启动 Tesseract，禁止逐页发现后立即启动
-OCR。R1 完成前 I001 保持 deferred。
+新华 2024 真实烟测已恢复到 `located`、`final` 和附注续表，但 19 文件双跑、正式检查
+数、高置信错误人工复核和客户机内存门尚未完成。因此当前状态是：
+
+```text
+R1 代码完成
+I001 继续 blocked
+下一数据门：R1.6-19file-regression
+```
