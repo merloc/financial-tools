@@ -11,6 +11,7 @@ from .grid import build_table_grids
 from .reader import coerce_pages
 from .sections import build_sections
 from .structure_tree import build_document_structure, structure_summary
+from .table_catalog import build_table_catalog
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from observability.contracts import LogEmitter, emit_safely
 
@@ -127,6 +128,7 @@ class GenericExtractionPipeline:
                 "ocr_process_starts": int((ocr_plan.get("execution") or {}).get("process_starts") or 0),
             },
             "grid": grid_diagnostics,
+            "table_catalog": build_table_catalog(tables),
             "document_structure": structure_summary(structure),
             "tables": len(tables),
             "sections": len(sections),

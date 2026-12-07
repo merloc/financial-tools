@@ -1,0 +1,390 @@
+import json
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from application.evaluation_metrics import MetricEvaluator
+from application.batch_service import _write_file_artifacts
+from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.contracts.audit_api import ReconciliationFileResult
+from audit_core.contracts.document import (
+    TableGrid,
+    TableGridCell,
+    TableGridColumn,
+    TableGridRow,
+)
+from audit_core.extractor.table_catalog import build_table_catalog
+from audit_core.organizer import DataOrganizerProducer
+from audit_core.organizer.fact_book import FactBook
+from audit_core.organizer.table_relations import evaluate_table_relations
+from audit_core.contracts.results import CheckResult, ProcessingContext
+
+
+def _fact(
+    concept,
+    value,
+    *,
+    fact_id,
+    table_id,
+    statement="资产负债表",
+    scope="合并",
+    currency="人民币",
+    unit="百万元",
+    row=0,
+    column=1,
+    row_role="item",
+    row_level=0,
+    parent_row=None,
+    source_type="GENERIC_TABLE",
+    measure_role="reported_amount",
+    note_reference="",
+    label=None,
+    components=(),
+    period_year="2025",
+    table_title="测试表",
+):
+    period = Period(
+        "as_of" if statement in {"资产负债表", "附注"} else "flow",
+        as_of=f"{period_year}-12-31" if statement in {"资产负债表", "附注"} else "",
+        start_date=f"{period_year}-01-01" if statement not in {"资产负债表", "附注"} else "",
+        end_date=f"{period_year}-12-31",
+    )
+    evidence = {
+        "raw_label": label or concept,
+        "standard_label": label or concept,
+        "statement_type": statement,
+        "table_id": table_id,
+        "table_title": table_title,
+        "row_index": row,
+        "column_index": column,
+        "column_headers": [f"{period_year}年"],
+        "note_reference": note_reference,
+        "row_role": row_role,
+        "row_level": row_level,
+        "parent_row": parent_row,
+        "component_fact_ids": list(components),
+    }
+    return AmountFact(
+        id=fact_id,
+        document_sha256="hash",
+        raw_amount=str(value),
+        value=Decimal(str(value)),
+        page=10 if table_id.startswith("MAIN") else 20,
+        location=f"{table_id}:{row}:{column}",
+        entity="issuer",
+        scope=scope,
+        concept_id=concept,
+        period=period,
+        measure_role=measure_role,
+        currency=currency,
+        unit=unit,
+        source_type=source_type,
+        source_path=(table_id, f"row:{row}", f"column:{column}"),
+        method="pdf-text",
+        confidence=0.9,
+        evidence=evidence,
+    )
+
+
+class R2TableRelationTests(unittest.TestCase):
+    def test_table_catalog_keeps_unbound_main_table_and_note_reference_rows(self):
+        table = TableGrid(
+            id="MAIN-BS",
+            page=20,
+            title="合并资产负债表",
+            statement_type="资产负债表",
+            scope="合并",
+            currency="人民币",
+            unit="百万元",
+            context_kind="main_statement",
+            status="structure_recovered",
+            columns=[
+                TableGridColumn(index=0, role="note_reference"),
+                TableGridColumn(
+                    index=1,
+                    role="as_of",
+                    period={"year": "2025", "kind": "as_of"},
+                    scope="合并",
+                    currency="人民币",
+                    unit="百万元",
+                ),
+            ],
+            rows=[
+                TableGridRow(
+                    index=0,
+                    label="货币资金",
+                    cells=[
+                        TableGridCell(row=0, column=0, raw_text="6"),
+                        TableGridCell(row=0, column=1, raw_text="100"),
+                    ],
+                ),
+            ],
+            evidence=[{"page": 20}],
+        )
+
+        catalog = build_table_catalog([table])
+
+        self.assertEqual(1, len(catalog))
+        self.assertEqual("MAIN-BS", catalog[0]["table_id"])
+        self.assertEqual(1, catalog[0]["note_reference_row_count"])
+        self.assertEqual(["2025"], catalog[0]["periods"])
+
+    def test_table_catalog_records_main_table_without_bound_facts(self):
+        catalog = [{
+            "table_id": "MAIN-CF",
+            "page": 30,
+            "title": "合并现金流量表",
+            "statement_type": "现金流量表",
+            "scope": "合并",
+            "currency": "人民币",
+            "unit": "百万元",
+            "context_kind": "main_statement",
+            "note_reference": "",
+            "note_title": "",
+            "context_path": ["财务报告", "合并现金流量表"],
+            "row_count": 12,
+            "column_count": 3,
+            "periods": ["2025"],
+            "note_reference_row_count": 4,
+            "status": "structure_recovered",
+            "confidence": 0.9,
+            "reasons": [],
+            "evidence_pages": [30],
+        }]
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([], diagnostics={"table_catalog": catalog})),
+            source_id="src",
+            source_name="sample.pdf",
+        )
+
+        self.assertEqual(1, report.summary["main_table_count"])
+        self.assertEqual(1, report.summary["verified_main_table_count"])
+        self.assertEqual(0, report.main_statement_tables[0]["fact_count"])
+        self.assertEqual(12, report.main_statement_tables[0]["row_count"])
+        self.assertEqual(4, report.main_statement_tables[0]["note_reference_row_count"])
+
+    def test_main_note_and_table_sum_ledgers_are_built_from_evidence(self):
+        main_detail_a = _fact(
+            "bs-current-assets-cash", 60, fact_id="main-a", table_id="MAIN-BS",
+            row=0, label="货币资金",
+        )
+        main_detail_b = _fact(
+            "bs-current-assets-inventory", 40, fact_id="main-b", table_id="MAIN-BS",
+            row=1, label="存货",
+        )
+        main_total = _fact(
+            "bs-current-assets-total", 100, fact_id="main-total", table_id="MAIN-BS",
+            row=2, row_role="total", note_reference="6", label="流动资产合计",
+            components=(main_detail_a.id, main_detail_b.id),
+        )
+        note_detail_a = _fact(
+            "note-cash", 60, fact_id="note-a", table_id="NOTE-6", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_detail", note_reference="6",
+            row=0, label="货币资金",
+        )
+        note_detail_b = _fact(
+            "note-inventory", 40, fact_id="note-b", table_id="NOTE-6", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_detail", note_reference="6",
+            row=1, label="存货",
+        )
+        note_total = _fact(
+            "bs-current-assets-total", 100, fact_id="note-total", table_id="NOTE-6",
+            statement="附注", source_type="CITED_NOTE", measure_role="note_total",
+            note_reference="6", row=2, row_role="total", label="合计",
+            components=(note_detail_a.id, note_detail_b.id),
+            table_title="流动资产合计",
+        )
+        book = FactBook(FactCollection([
+            main_detail_a, main_detail_b, main_total,
+            note_detail_a, note_detail_b, note_total,
+        ]))
+
+        report = evaluate_table_relations(book, source_id="src", source_name="sample.pdf")
+
+        self.assertEqual(1, report.summary["main_table_count"])
+        self.assertEqual(1, report.summary["main_note_reference_count"])
+        self.assertEqual(1, report.summary["main_note_resolved_count"])
+        self.assertEqual(1, report.summary["main_note_checked_count"])
+        self.assertEqual(1, report.summary["main_note_passed_count"])
+        self.assertEqual(1, report.summary["note_sum_candidate_count"])
+        self.assertEqual("passed", report.note_internal_sum_checks[0]["status"])
+        self.assertEqual("resolved", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual("passed", report.main_note_usage_ledger[0]["comparison_status"])
+        main_summary = next(
+            row for row in report.table_verification_summary
+            if row["table_role"] == "main_statement"
+        )
+        self.assertEqual(1, main_summary["total_passed_count"])
+        self.assertEqual(1, main_summary["main_note_resolved_count"])
+
+    def test_duplicate_note_totals_remain_ambiguous_without_amount_selection(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            row=0, note_reference="9", label="货币资金",
+        )
+        note_a = _fact(
+            "bs-cash", 100, fact_id="note-a", table_id="NOTE-9A", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_total", note_reference="9",
+            row=0, row_role="total", label="合计", table_title="货币资金",
+        )
+        note_b = _fact(
+            "bs-cash", 999, fact_id="note-b", table_id="NOTE-9B", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_total", note_reference="9",
+            row=0, row_role="total", label="合计", table_title="货币资金",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note_a, note_b])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual("ambiguous", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual([], report.main_note_checks)
+        self.assertEqual(2, len(report.main_note_usage_ledger[0]["candidate_fact_ids"]))
+        self.assertEqual("multiple_note_candidates",
+                         report.main_note_usage_ledger[0]["missing_reasons"][0])
+
+    def test_prebound_link_with_different_note_title_is_only_candidate(self):
+        main = _fact(
+            "bs-deferred-tax-assets", 20996, fact_id="main", table_id="MAIN-BS",
+            row=0, note_reference="24", label="递延所得税资产",
+        )
+        note = _fact(
+            "bs-deferred-tax-assets", 1183, fact_id="note", table_id="NOTE-24",
+            statement="附注", source_type="CITED_NOTE", measure_role="note_total",
+            note_reference="24", row=0, row_role="total", label="合计",
+            table_title="未确认递延所得税资产的可抵扣亏损",
+        )
+        note.evidence["note_links"] = [{"main_fact_id": main.id}]
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual("candidate", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual("note_title_mismatch",
+                         report.main_note_usage_ledger[0]["missing_reasons"][0])
+        self.assertEqual([], report.main_note_checks)
+
+    def test_registered_relation_check_is_projected_as_table_total_evidence(self):
+        total = _fact(
+            "bs-assets-total", 100, fact_id="total", table_id="MAIN-BS",
+            row=2, row_role="total", label="资产总计",
+        )
+        component_a = _fact(
+            "bs-current-assets", 60, fact_id="a", table_id="MAIN-BS",
+            row=0, label="流动资产",
+        )
+        component_b = _fact(
+            "bs-non-current-assets", 40, fact_id="b", table_id="MAIN-BS",
+            row=1, label="非流动资产",
+        )
+        check = CheckResult(
+            key="src:check",
+            kind="numeric_reconciliation",
+            source_id="src",
+            source_name="sample.pdf",
+            formula="流动资产 + 非流动资产",
+            calculated="100",
+            disclosed="100",
+            difference="0",
+            conclusion="一致",
+            evidence=[
+                {"fact_id": total.id, "role": "target", "page": 10},
+                {"fact_id": component_a.id, "role": "operand:bs-current-assets", "page": 10},
+                {"fact_id": component_b.id, "role": "operand:bs-non-current-assets", "page": 10},
+            ],
+            metadata={"tolerance": "1"},
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([total, component_a, component_b])),
+            source_id="src",
+            source_name="sample.pdf",
+            relation_checks=[check],
+        )
+
+        self.assertEqual(1, report.summary["table_total_checked_count"])
+        self.assertEqual(1, report.summary["table_total_passed_count"])
+        self.assertEqual("registered_relation",
+                         report.table_total_checks[0]["formula_source"])
+        self.assertEqual(
+            {component_a.id, component_b.id},
+            set(report.table_total_checks[0]["component_fact_ids"]),
+        )
+
+    def test_data_organizer_exposes_r2_report_without_changing_checks(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            row=0, note_reference="9", label="货币资金",
+        )
+        producer = DataOrganizerProducer()
+        envelope = producer.produce(ProcessingContext(
+            task_id="task",
+            source={"id": "src", "name": "sample.pdf", "status": "done"},
+            stage="reconciliation",
+            fact_collection=FactCollection([main]),
+        ))
+
+        report = envelope.diagnostics["organizer"]["table_relations"]
+        self.assertEqual(1, report["summary"]["main_note_reference_count"])
+        self.assertEqual(
+            1,
+            envelope.coverage["table_relations"]["main_note_reference_count"],
+        )
+        self.assertTrue(any(
+            row["kind"] == "main_note_usage"
+            for row in report["relation_gap_ledger"]
+        ))
+        metrics = MetricEvaluator().file_metrics(
+            {
+                "diagnostics": {
+                    "input": {"sha256": "hash"},
+                    "organizer": envelope.diagnostics["organizer"],
+                },
+            },
+            envelope,
+        )
+        self.assertEqual(1, metrics["main_note_reference_count"].value)
+        self.assertEqual(0, metrics["main_note_resolved_count"].value)
+
+    def test_batch_artifacts_include_table_relation_ledgers(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            row=0, note_reference="9", label="货币资金",
+        )
+        envelope = DataOrganizerProducer().produce(ProcessingContext(
+            task_id="task",
+            source={"id": "src", "name": "sample.pdf", "status": "done"},
+            stage="reconciliation",
+            fact_collection=FactCollection([main]),
+        ))
+        result = ReconciliationFileResult(
+            source_id="src",
+            sha256="hash",
+            relative_path="sample.pdf",
+            status="done",
+            envelope=envelope,
+            diagnostics={"organizer": envelope.diagnostics["organizer"]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts = _write_file_artifacts(
+                artifact_root=root,
+                relative_path=result.relative_path,
+                file_result=result,
+                task={"files": [{"id": "src", "artifacts": {}}]},
+                run_fingerprint="fingerprint",
+            )
+            self.assertIn("main_note_usage", artifacts)
+            self.assertTrue((root / "main_note_usage_ledger.csv").is_file())
+            self.assertTrue((root / "table_total_checks.csv").is_file())
+            summary = json.loads((root / "r2_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(1, summary["main_note_reference_count"])
+
+
+if __name__ == "__main__":
+    unittest.main()

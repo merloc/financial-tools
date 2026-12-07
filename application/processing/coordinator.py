@@ -74,7 +74,9 @@ class ProcessingCoordinator:
                 collection = self.fact_stage.run(
                     source=source, extracted=extracted, extraction_mode=extraction_mode,
                     terminology=terminology, note_rules=note_rules,
-                    presentation_rules=presentation_rules, timings=timings, progress=update_progress)
+                    presentation_rules=presentation_rules, timings=timings,
+                    progress=update_progress,
+                    document_path=self.files_dir / source["stored"])
                 stage_started = perf_counter()
                 envelope = self.analysis_stage.run(
                     task=task, source=source, collection=collection, generic=extracted.generic,

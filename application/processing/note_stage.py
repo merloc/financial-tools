@@ -1,73 +1,43 @@
 """Note-fact production and FactCollection assembly."""
 from __future__ import annotations
 
+from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable
 
 from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
+from audit_core.extraction.note_refinement import refine_note_ocr_pages
+from audit_core.extractor.note_locator import NotePageDiscovery, resolve_note_pages
 from audit_core.facts import FactCollection
 from .extraction_stage import ExtractionOutput
 
 
-def _navigation_note_range(navigation: dict[str, Any] | None) -> dict[str, Any]:
-    note_targets = [
-        target for target in (navigation or {}).get("targets") or []
-        if str(target.get("name") or "") == "附注"
-    ]
-    trusted_targets = [
-        target for target in note_targets
-        if str(target.get("mapping_method") or "") != "generic_table_section"
-        and str(target.get("status") or "fallback") in {"verified", "fallback"}
-    ]
-    pages = sorted({
-        int(number)
-        for target in trusted_targets
-        for number in target.get("pages") or []
-        if number is not None
-    })
-    if pages:
-        statuses = {str(target.get("status") or "fallback") for target in trusted_targets}
-        methods = {str(target.get("mapping_method") or "") for target in trusted_targets}
-        return {
-            "pages": pages,
-            "status": "verified" if statuses == {"verified"} else "fallback",
-            "mapping_method": methods.pop() if len(methods) == 1 else "mixed",
-            "fallback_reason": "",
-        }
-    reason = (
-        "navigation_note_range_unverified"
-        if note_targets else "navigation_note_range_unavailable"
-    )
-    return {
-        "pages": [],
-        "status": "unverified" if note_targets else "not_found",
-        "mapping_method": "",
-        "fallback_reason": reason,
-    }
-
-
 def _attach_range_diagnostic(
     diagnostics: dict[str, Any],
-    navigation_range: dict[str, Any],
+    discovery: NotePageDiscovery,
 ) -> dict[str, Any]:
     producer_range = dict(diagnostics.get("range") or {})
-    declared_pages = len(navigation_range["pages"])
+    declared_pages = len(discovery.pages)
     if declared_pages:
         producer_range.update({
-            "range_source": "navigation",
+            "range_source": discovery.range_source,
             "declared_pages": declared_pages,
-            "declared_page_numbers": list(navigation_range["pages"]),
-            "navigation_status": navigation_range["status"],
-            "mapping_method": navigation_range["mapping_method"],
-            "fallback": False,
-            "fallback_reason": "",
+            "declared_page_numbers": list(discovery.pages),
+            "navigation_status": discovery.status,
+            "mapping_method": discovery.mapping_method,
+            "fallback": discovery.fallback,
+            "fallback_reason": discovery.fallback_reason,
         })
     else:
         producer_range.update({
             "range_source": str(producer_range.get("range_source") or "text_fallback"),
             "fallback": True,
-            "fallback_reason": navigation_range["fallback_reason"],
+            "fallback_reason": discovery.fallback_reason,
         })
+    producer_range["locator_status"] = discovery.status
+    producer_range["required_references"] = list(discovery.required_references)
+    producer_range["resolved_references"] = list(discovery.resolved_references)
+    producer_range["missing_references"] = list(discovery.missing_references)
     diagnostics["range"] = producer_range
     return producer_range
 
@@ -113,12 +83,18 @@ def _evidence_projection(extracted: ExtractionOutput, note_diagnostics: dict[str
 
 
 class FactAssemblyStage:
-    def __init__(self, note_fact_producer: Callable) -> None:
+    def __init__(
+        self,
+        note_fact_producer: Callable,
+        note_ocr_refiner: Callable[..., dict[str, Any]] | None = None,
+    ) -> None:
         self.note_fact_producer = note_fact_producer
+        self.note_ocr_refiner = note_ocr_refiner or refine_note_ocr_pages
 
     def run(self, *, source: dict[str, Any], extracted: ExtractionOutput,
             extraction_mode: bool, terminology: Any, note_rules: Any,
-            presentation_rules: Any, timings: dict[str, float], progress: Callable) -> FactCollection:
+            presentation_rules: Any, timings: dict[str, float], progress: Callable,
+            document_path: str | Path | None = None) -> FactCollection:
         generic = extracted.generic
         main_facts = [fact for fact in generic.facts
                       if str(fact.evidence.get("statement_type") or "") not in {"附注"}]
@@ -126,7 +102,43 @@ class FactAssemblyStage:
         note_fact_diagnostics: dict[str, Any] = {}
         if not extraction_mode:
             started = perf_counter()
-            navigation_range = _navigation_note_range(source.get("navigation"))
+            discovery = resolve_note_pages(
+                pages=extracted.pages,
+                main_facts=main_facts,
+                navigation=source.get("navigation"),
+            )
+            if document_path is not None and discovery.pages:
+                stage = perf_counter()
+                resolved_references = set(discovery.resolved_references)
+                heading_pages = [
+                    min(values)
+                    for reference, values in discovery.heading_pages.items()
+                    if reference in resolved_references and values
+                ]
+                try:
+                    ocr_refinement = self.note_ocr_refiner(
+                        document_path,
+                        extracted.pages,
+                        note_pages=discovery.pages,
+                        heading_pages=heading_pages,
+                    )
+                except Exception as exc:
+                    ocr_refinement = {
+                        "status": "failed",
+                        "error": str(exc)[:500],
+                        "selected_pages": [],
+                        "target_count": 0,
+                    }
+                timings["note_ocr_refinement_seconds"] = round(
+                    perf_counter() - stage, 3,
+                )
+                source["diagnostics"]["note_ocr_refinement"] = ocr_refinement
+                discovery = resolve_note_pages(
+                    pages=extracted.pages,
+                    main_facts=main_facts,
+                    navigation=source.get("navigation"),
+                )
+            source["diagnostics"]["note_page_locator"] = discovery.to_dict()
             producer_kwargs = {
                 "pages": extracted.pages,
                 "source": source,
@@ -136,12 +148,12 @@ class FactAssemblyStage:
                 "note_rules": note_rules,
                 "presentation_rules": presentation_rules,
             }
-            if navigation_range["pages"]:
-                producer_kwargs["note_page_numbers"] = navigation_range["pages"]
+            if discovery.pages:
+                producer_kwargs["note_page_numbers"] = discovery.pages
             else:
                 producer_kwargs["note_page_numbers"] = None
             note_facts, note_fact_diagnostics = self.note_fact_producer(**producer_kwargs)
-            _attach_range_diagnostic(note_fact_diagnostics, navigation_range)
+            _attach_range_diagnostic(note_fact_diagnostics, discovery)
             timings["note_fact_production_seconds"] = round(perf_counter() - started, 3)
             source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
             progress(88, "note_facts", "附注事实生产完成", force=True)

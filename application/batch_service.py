@@ -266,6 +266,50 @@ def _write_csv(path: Path, headers: list[str], rows: Iterable[Iterable[Any]]) ->
             writer.writerow(["" if value is None else value for value in row])
 
 
+def _write_relation_rows(
+    path: Path,
+    rows: Iterable[dict[str, Any]],
+    preferred_headers: Iterable[str] = (),
+) -> None:
+    materialized = [dict(row) for row in rows]
+    headers = list(preferred_headers)
+    seen = set(headers)
+    for row in materialized:
+        for key in row:
+            if key not in seen:
+                headers.append(key)
+                seen.add(key)
+    _write_csv(path, headers, ([row.get(header) for header in headers] for row in materialized))
+
+
+def _write_table_relation_artifacts(
+    artifact_root: Path,
+    report: dict[str, Any],
+    relative_root: str,
+) -> dict[str, str]:
+    definitions = (
+        ("table_inventory", "table_inventory.csv", "table_verification_summary"),
+        ("main_statement_tables", "main_statement_tables.csv", "main_statement_tables"),
+        ("main_note_usage", "main_note_usage_ledger.csv", "main_note_usage_ledger"),
+        ("table_total_checks", "table_total_checks.csv", "table_total_checks"),
+        ("main_note_checks", "main_note_checks.csv", "main_note_checks"),
+        ("note_internal_sum_checks", "note_internal_sum_checks.csv", "note_internal_sum_checks"),
+        ("table_verification_summary", "table_verification_summary.csv", "table_verification_summary"),
+        ("relation_gap_ledger", "relation_gap_ledger.csv", "relation_gap_ledger"),
+    )
+    artifacts: dict[str, str] = {}
+    for key, filename, report_key in definitions:
+        target = artifact_root / filename
+        _write_relation_rows(target, report.get(report_key) or [])
+        artifacts[key] = f"{relative_root}/{filename}" if relative_root else str(target)
+    summary_path = artifact_root / "r2_summary.json"
+    _atomic_json(summary_path, dict(report.get("summary") or {}))
+    artifacts["r2_summary"] = (
+        f"{relative_root}/r2_summary.json" if relative_root else str(summary_path)
+    )
+    return artifacts
+
+
 def _write_file_artifacts(
     *,
     artifact_root: Path,
@@ -344,6 +388,14 @@ def _write_file_artifacts(
         [[_json_compact(item)] for item in pending],
     )
     artifacts["pending"] = f"{relative_root}/pending.csv" if relative_root else str(pending_path)
+    table_relations = (
+        (file_result.diagnostics.get("organizer") or {}).get("table_relations")
+        if isinstance(file_result.diagnostics.get("organizer"), dict) else None
+    )
+    if isinstance(table_relations, dict):
+        artifacts.update(_write_table_relation_artifacts(
+            artifact_root, table_relations, relative_root,
+        ))
     return artifacts
 
 
@@ -962,7 +1014,14 @@ class BatchService:
             reports / "file_results.csv",
             ["sha256", "relative_path", "status", "company", "year", "page_count",
              "duration_seconds", "fact_count", "check_count", "bound_rate",
-             "note_link_gap_count", "acceptance_status", "error"],
+             "note_link_gap_count", "main_table_count",
+             "verified_main_table_count", "main_note_reference_count",
+             "main_note_resolved_count", "main_note_missing_count",
+             "table_total_checked_count", "table_total_passed_count",
+             "table_total_failed_count", "table_total_not_verifiable_count",
+             "note_sum_checked_count", "note_sum_passed_count",
+             "note_sum_failed_count", "note_sum_not_verifiable_count",
+             "acceptance_status", "error"],
             [[
                 item.sha256, item.relative_path, item.status, item.company, item.year,
                 item.page_count, item.duration_seconds,
@@ -970,6 +1029,19 @@ class BatchService:
                 item.metrics.get("check_count").value if item.metrics.get("check_count") else None,
                 item.metrics.get("bound_rate").value if item.metrics.get("bound_rate") else None,
                 item.metrics.get("note_link_gap_count").value if item.metrics.get("note_link_gap_count") else None,
+                item.metrics.get("main_table_count").value if item.metrics.get("main_table_count") else None,
+                item.metrics.get("verified_main_table_count").value if item.metrics.get("verified_main_table_count") else None,
+                item.metrics.get("main_note_reference_count").value if item.metrics.get("main_note_reference_count") else None,
+                item.metrics.get("main_note_resolved_count").value if item.metrics.get("main_note_resolved_count") else None,
+                item.metrics.get("main_note_missing_count").value if item.metrics.get("main_note_missing_count") else None,
+                item.metrics.get("table_total_checked_count").value if item.metrics.get("table_total_checked_count") else None,
+                item.metrics.get("table_total_passed_count").value if item.metrics.get("table_total_passed_count") else None,
+                item.metrics.get("table_total_failed_count").value if item.metrics.get("table_total_failed_count") else None,
+                item.metrics.get("table_total_not_verifiable_count").value if item.metrics.get("table_total_not_verifiable_count") else None,
+                item.metrics.get("note_sum_checked_count").value if item.metrics.get("note_sum_checked_count") else None,
+                item.metrics.get("note_sum_passed_count").value if item.metrics.get("note_sum_passed_count") else None,
+                item.metrics.get("note_sum_failed_count").value if item.metrics.get("note_sum_failed_count") else None,
+                item.metrics.get("note_sum_not_verifiable_count").value if item.metrics.get("note_sum_not_verifiable_count") else None,
                 item.acceptance.status if item.acceptance else "not_evaluated",
                 item.error,
             ] for item in result.files],

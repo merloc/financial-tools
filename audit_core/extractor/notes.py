@@ -801,6 +801,8 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "column_index": cell.column,
                     "column_headers": list(table.columns[cell.column].header_texts)
                     if 0 <= cell.column < len(table.columns) else [],
+                    "column_role": table.columns[cell.column].role
+                    if 0 <= cell.column < len(table.columns) else "",
                     "period": cell.period,
                     "restatement": str(cell.period.get("restatement") or "unknown"),
                     "note_reference": note_reference,
@@ -815,6 +817,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "concept_match_basis": basis,
                     "concept_kind": concept_kind,
                     "binding_kind": binding_kind,
+                    "row_role": row.role if row is not None else "item",
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,

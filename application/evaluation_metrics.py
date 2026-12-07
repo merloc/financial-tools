@@ -279,6 +279,8 @@ class MetricEvaluator:
         cells = _cells(source)
         organizer = _organizer(source, envelope)
         note = _note_diagnostics(source, envelope)
+        table_relations = _dict(organizer.get("table_relations"))
+        table_summary = _dict(table_relations.get("summary"))
         checks = list(envelope.checks) if envelope else []
         envelope_facts = [_dict(item) for item in envelope.facts] if envelope else []
         coverage_payload = _dict(envelope.coverage) if envelope else {}
@@ -433,6 +435,17 @@ class MetricEvaluator:
             and (organizer or envelope is not None)
         )
         fingerprint = stable_result_fingerprint(envelope)
+        table_metric_status = "ok" if table_summary else "incomplete"
+
+        def table_metric(name: str, *, numerator: int | None = None,
+                         denominator: int | None = None) -> MetricValue:
+            return _metric(
+                name,
+                table_summary.get(name),
+                numerator=numerator,
+                denominator=denominator,
+                status=table_metric_status,
+            )
 
         duration = _duration(source)
         result: dict[str, MetricValue] = {
@@ -635,6 +648,63 @@ class MetricEvaluator:
             "check_density": _rate("check_density", check_count, pages or 0),
             "note_check_coverage": _rate(
                 "note_check_coverage", note_checks, note_checks + note_gap,
+            ),
+            "main_table_count": table_metric("main_table_count"),
+            "verified_main_table_count": table_metric("verified_main_table_count"),
+            "main_table_identity_rate": table_metric(
+                "main_table_identity_rate",
+                numerator=_int(table_summary.get("verified_main_table_count")),
+                denominator=_int(table_summary.get("main_table_count")),
+            ),
+            "main_note_reference_count": table_metric("main_note_reference_count"),
+            "main_note_resolved_count": table_metric("main_note_resolved_count"),
+            "main_note_missing_count": table_metric("main_note_missing_count"),
+            "main_note_resolution_rate": table_metric(
+                "main_note_resolution_rate",
+                numerator=_int(table_summary.get("main_note_resolved_count")),
+                denominator=_int(table_summary.get("main_note_reference_count")),
+            ),
+            "main_note_checked_count": table_metric("main_note_checked_count"),
+            "main_note_passed_count": table_metric("main_note_passed_count"),
+            "main_note_failed_count": table_metric("main_note_failed_count"),
+            "main_note_pass_rate": table_metric(
+                "main_note_pass_rate",
+                numerator=_int(table_summary.get("main_note_passed_count")),
+                denominator=_int(table_summary.get("main_note_checked_count")),
+            ),
+            "table_total_candidate_count": table_metric("table_total_candidate_count"),
+            "table_total_checked_count": table_metric("table_total_checked_count"),
+            "table_total_passed_count": table_metric("table_total_passed_count"),
+            "table_total_failed_count": table_metric("table_total_failed_count"),
+            "table_total_not_verifiable_count": table_metric(
+                "table_total_not_verifiable_count",
+            ),
+            "table_total_check_coverage": table_metric(
+                "table_total_check_coverage",
+                numerator=_int(table_summary.get("table_total_checked_count")),
+                denominator=_int(table_summary.get("table_total_candidate_count")),
+            ),
+            "table_total_pass_rate": table_metric(
+                "table_total_pass_rate",
+                numerator=_int(table_summary.get("table_total_passed_count")),
+                denominator=_int(table_summary.get("table_total_checked_count")),
+            ),
+            "note_sum_candidate_count": table_metric("note_sum_candidate_count"),
+            "note_sum_checked_count": table_metric("note_sum_checked_count"),
+            "note_sum_passed_count": table_metric("note_sum_passed_count"),
+            "note_sum_failed_count": table_metric("note_sum_failed_count"),
+            "note_sum_not_verifiable_count": table_metric(
+                "note_sum_not_verifiable_count",
+            ),
+            "note_sum_check_coverage": table_metric(
+                "note_sum_check_coverage",
+                numerator=_int(table_summary.get("note_sum_checked_count")),
+                denominator=_int(table_summary.get("note_sum_candidate_count")),
+            ),
+            "note_sum_pass_rate": table_metric(
+                "note_sum_pass_rate",
+                numerator=_int(table_summary.get("note_sum_passed_count")),
+                denominator=_int(table_summary.get("note_sum_checked_count")),
             ),
             "schema_valid": _metric("schema_valid", schema_valid),
             "artifact_complete": _metric("artifact_complete", artifact_complete),

@@ -24,6 +24,18 @@ EXTRACTION_METRICS = (
     "unit_unbound_rate", "binding_candidate_worklist_count",
     "ocr_required_target_count", "ocr_required_execution_rate",
     "ocr_required_acceptance_rate", "ocr_required_error_count",
+    "main_table_count", "verified_main_table_count", "main_table_identity_rate",
+    "main_note_reference_count", "main_note_resolved_count",
+    "main_note_missing_count", "main_note_resolution_rate",
+    "main_note_checked_count", "main_note_passed_count",
+    "main_note_failed_count", "main_note_pass_rate",
+    "table_total_candidate_count", "table_total_checked_count",
+    "table_total_passed_count", "table_total_failed_count",
+    "table_total_not_verifiable_count", "table_total_check_coverage",
+    "table_total_pass_rate", "note_sum_candidate_count",
+    "note_sum_checked_count", "note_sum_passed_count",
+    "note_sum_failed_count", "note_sum_not_verifiable_count",
+    "note_sum_check_coverage", "note_sum_pass_rate",
 )
 
 
@@ -93,6 +105,7 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
     rule_rows = []
     negative_rows = []
     comparisons = []
+    r2_rows = []
     total_checks = 0
     for name, source in _iter_sources(index):
         envelope_payload = dict(source.get("result_envelope") or {})
@@ -117,6 +130,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             (envelope_payload.get("diagnostics") or {}).get("organizer") or {}
         )
         new_organizer = dict(envelope.diagnostics.get("organizer") or {})
+        table_relations = dict(new_organizer.get("table_relations") or {})
+        table_summary = dict(table_relations.get("summary") or {})
         ledger = list(envelope.coverage.get("reconciliation_items") or [])
         for item in ledger:
             rule_rows.append([
@@ -142,7 +157,47 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
                 ((envelope.coverage.get("reconciliation_summary") or {})
                  .get("execution_status_counts") or {}).get("executed") or 0
             ),
+            "main_table_count": int(table_summary.get("main_table_count") or 0),
+            "verified_main_table_count": int(
+                table_summary.get("verified_main_table_count") or 0
+            ),
+            "main_note_reference_count": int(
+                table_summary.get("main_note_reference_count") or 0
+            ),
+            "main_note_resolved_count": int(
+                table_summary.get("main_note_resolved_count") or 0
+            ),
+            "table_total_checked_count": int(
+                table_summary.get("table_total_checked_count") or 0
+            ),
+            "table_total_passed_count": int(
+                table_summary.get("table_total_passed_count") or 0
+            ),
+            "table_total_failed_count": int(
+                table_summary.get("table_total_failed_count") or 0
+            ),
+            "table_total_not_verifiable_count": int(
+                table_summary.get("table_total_not_verifiable_count") or 0
+            ),
         })
+        r2_rows.append([
+            name,
+            table_summary.get("main_table_count", 0),
+            table_summary.get("verified_main_table_count", 0),
+            table_summary.get("main_note_reference_count", 0),
+            table_summary.get("main_note_resolved_count", 0),
+            table_summary.get("main_note_missing_count", 0),
+            table_summary.get("table_total_candidate_count", 0),
+            table_summary.get("table_total_checked_count", 0),
+            table_summary.get("table_total_passed_count", 0),
+            table_summary.get("table_total_failed_count", 0),
+            table_summary.get("table_total_not_verifiable_count", 0),
+            table_summary.get("note_sum_candidate_count", 0),
+            table_summary.get("note_sum_checked_count", 0),
+            table_summary.get("note_sum_passed_count", 0),
+            table_summary.get("note_sum_failed_count", 0),
+            table_summary.get("note_sum_not_verifiable_count", 0),
+        ])
         del envelope, collection, envelope_payload, source
         gc.collect()
 
@@ -168,6 +223,21 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         writer = csv.writer(stream)
         writer.writerow(["relative_path", "reference_id", "category", "status", "reasons"])
         writer.writerows(negative_rows)
+    with (output_dir / "r2_table_relations.csv").open(
+        "w", encoding="utf-8-sig", newline="",
+    ) as stream:
+        writer = csv.writer(stream)
+        writer.writerow([
+            "relative_path", "main_table_count", "verified_main_table_count",
+            "main_note_reference_count", "main_note_resolved_count",
+            "main_note_missing_count", "table_total_candidate_count",
+            "table_total_checked_count", "table_total_passed_count",
+            "table_total_failed_count", "table_total_not_verifiable_count",
+            "note_sum_candidate_count", "note_sum_checked_count",
+            "note_sum_passed_count", "note_sum_failed_count",
+            "note_sum_not_verifiable_count",
+        ])
+        writer.writerows(r2_rows)
 
     summary = {
         "schema_version": 1,
@@ -175,6 +245,7 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         "total_checks": total_checks,
         "rule_rows": len(rule_rows),
         "negative_cases": len(negative_rows),
+        "r2_table_relations": len(r2_rows),
         "comparisons": comparisons,
     }
     (output_dir / "batch_summary.json").write_text(
@@ -189,15 +260,16 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         f"- 规则台账行：{len(rule_rows)}",
         f"- 负向/复核用例：{len(negative_rows)}",
         "",
-        "| 文件 | 检查前 | 检查后 | 注号缺口前 | 注号缺口后 | 关系缺口前 | 关系缺口后 | 规则已执行 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 文件 | 检查前 | 检查后 | 主表 | 主表已验证 | 主表注号 | 注号已解析 | 表合计已验证 | 表合计通过 | 注号缺口前 | 注号缺口后 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in comparisons:
         lines.append(
             f"| {item['file']} | {item['checks_before']} | {item['checks_after']} | "
-            f"{item['note_gap_before']} | {item['note_gap_after']} | "
-            f"{item['relation_gap_before']} | {item['relation_gap_after']} | "
-            f"{item['rule_executed']} |"
+            f"{item['main_table_count']} | {item['verified_main_table_count']} | "
+            f"{item['main_note_reference_count']} | {item['main_note_resolved_count']} | "
+            f"{item['table_total_checked_count']} | {item['table_total_passed_count']} | "
+            f"{item['note_gap_before']} | {item['note_gap_after']} |"
         )
     (output_dir / "reconciliation_compare.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8",

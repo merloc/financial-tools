@@ -416,6 +416,19 @@ def _write_csv_files(
                 "unit_unbound_rate", "binding_candidate_worklist_count",
                 "ocr_required_target_count", "ocr_required_execution_rate",
                 "ocr_required_acceptance_rate", "ocr_required_error_count",
+                "main_table_count", "verified_main_table_count",
+                "main_table_identity_rate", "main_note_reference_count",
+                "main_note_resolved_count", "main_note_missing_count",
+                "main_note_resolution_rate", "main_note_checked_count",
+                "main_note_passed_count", "main_note_failed_count",
+                "main_note_pass_rate", "table_total_candidate_count",
+                "table_total_checked_count", "table_total_passed_count",
+                "table_total_failed_count", "table_total_not_verifiable_count",
+                "table_total_check_coverage", "table_total_pass_rate",
+                "note_sum_candidate_count", "note_sum_checked_count",
+                "note_sum_passed_count", "note_sum_failed_count",
+                "note_sum_not_verifiable_count", "note_sum_check_coverage",
+                "note_sum_pass_rate",
             )
             writer.writerow(["sha256", "relative_path", *metrics])
             for file in view.files:

@@ -18,6 +18,7 @@ from .catalog import build_catalog
 from .coverage import build_coverage
 from .fact_book import FactBook
 from .relations import load_relation_rules
+from .table_relations import evaluate_table_relations
 from .rules import (
     RuleExecutor,
     build_rule_ledger,
@@ -138,6 +139,11 @@ class DataOrganizer:
             note_gaps = []
         catalog = build_catalog(collection.facts, checks=checks)
         coverage = build_coverage(collection, catalog, checks)
+        table_relations = evaluate_table_relations(
+            book, source_id=source_id, source_name=source_name,
+            relation_checks=checks,
+        )
+        coverage["table_relations"] = dict(table_relations.summary)
         compact_ledger = compact_rule_ledger(rule_ledger)
         coverage["reconciliation_items"] = compact_ledger
         coverage["reconciliation_summary"] = rule_ledger_summary
@@ -183,6 +189,7 @@ class DataOrganizer:
                 item for item in compact_ledger
                 if item.get("execution_status") != "executed"
             ],
+            "table_relations": table_relations.to_dict(),
             "boundary": "FACT_ONLY; no PDF, OCR or extraction record was read",
         }
         final_diagnostics = dict(diagnostics if diagnostics is not None else collection.diagnostics)

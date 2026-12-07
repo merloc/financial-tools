@@ -42,6 +42,11 @@ from .results import (
     UnifiedResultEnvelope,
     section_for_kind,
 )
+from .table_relations import (
+    TABLE_RELATION_SCHEMA_VERSION,
+    TableFamily,
+    TableRelationReport,
+)
 
 __all__ = [
     "AcceptanceOptions", "AcceptanceResult", "AuditApiError", "AuditCapabilities",
@@ -53,4 +58,5 @@ __all__ = [
     "ReconciliationComparison", "ReconciliationFileResult", "ReconciliationRunRequest",
     "ReconciliationRunResult", "StatementSection", "TableGrid", "TableGridCell", "TableGridColumn",
     "TableGridRow", "TableRegion", "UnifiedResultEnvelope", "section_for_kind",
+    "TABLE_RELATION_SCHEMA_VERSION", "TableFamily", "TableRelationReport",
 ]

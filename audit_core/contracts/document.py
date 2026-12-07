@@ -359,6 +359,7 @@ class AmountCell:
     concept_match_basis: str = ""
     concept_kind: str = "unresolved"
     binding_kind: str = "pending"
+    row_role: str = "item"
     row_level: int = 0
     parent_row: int | None = None
     parent_label: str = ""
@@ -399,6 +400,7 @@ class AmountCell:
             concept_match_basis=str(data.get("concept_match_basis") or ""),
             concept_kind=str(data.get("concept_kind") or "unresolved"),
             binding_kind=str(data.get("binding_kind") or "pending"),
+            row_role=str(data.get("row_role") or "item"),
             row_level=int(data.get("row_level") or 0),
             parent_row=data.get("parent_row"),
             parent_label=str(data.get("parent_label") or ""),

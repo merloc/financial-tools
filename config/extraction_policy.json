@@ -68,6 +68,10 @@
     "max_inflight_batches": 2,
     "single_page_fallback": true
   },
+  "note_refinement": {
+    "enabled": true,
+    "max_pages_per_pass": 24
+  },
   "geometry_cache": {
     "enabled": true,
     "max_pages": 512,

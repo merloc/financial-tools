@@ -315,6 +315,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 concept_match_basis=concept_match_basis,
                 concept_kind=concept_kind,
                 binding_kind=binding_kind,
+                row_role=row.role,
                 row_level=row.level, parent_row=row.parent_row,
                 parent_label=parent_label,
                 method=grid_cell.method or table.source_method,
@@ -348,6 +349,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "concept_match_basis": concept_match_basis,
                         "concept_kind": concept_kind,
                         "binding_kind": binding_kind,
+                        "row_role": cell.row_role,
                         "row_level": row.level,
                         "parent_row": row.parent_row,
                         "parent_label": parent_label,
@@ -460,6 +462,8 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "column_index": cell.column,
                 "column_headers": list(table.columns[cell.column].header_texts)
                 if table and 0 <= cell.column < len(table.columns) else [],
+                "column_role": table.columns[cell.column].role
+                if table and 0 <= cell.column < len(table.columns) else "",
                 "restatement": str((cell.period or {}).get("restatement") or "unknown"),
                 "note_reference": note_reference,
                 "bbox": cell.bbox,
@@ -474,6 +478,7 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "concept_match_basis": cell.concept_match_basis,
                 "concept_kind": cell.concept_kind,
                 "binding_kind": cell.binding_kind,
+                "row_role": cell.row_role,
                 "row_level": cell.row_level,
                 "parent_row": cell.parent_row,
                 "parent_label": cell.parent_label,
