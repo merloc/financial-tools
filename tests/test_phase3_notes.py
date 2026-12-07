@@ -153,6 +153,57 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertTrue(all(item.concept_id == "bs-other-assets" for item in totals))
         self.assertEqual(1, diagnostics["linked_main_fact_count"])
 
+    def test_parent_only_main_fact_does_not_bind_child_note_by_parent_concept(self):
+        page = DocumentPage(
+            page_number=10,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2024年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十一、合并财务报表项目附注", 250, 70, 300, 16),
+                _word("4.未确认递延所得税资产的可抵扣亏损分析", 70, 100, 360, 16),
+                _word("2024年12月31日", 480, 130, 120, 14),
+                _word("2023年12月31日", 630, 130, 120, 14),
+                _word("合并", 480, 155, 60, 14),
+                _word("可抵扣亏损", 70, 190, 120, 14),
+                _word("989", 480, 190, 70, 14),
+                _word("839", 630, 190, 70, 14),
+                _word("合计", 70, 225, 60, 14),
+                _word("989", 480, 225, 70, 14),
+                _word("839", 630, 225, 70, 14),
+            ],
+        )
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-deferred-tax-assets",
+            evidence={
+                **original.evidence,
+                "note_reference": "11",
+                "note_child_reference": "",
+                "raw_label": "递延所得税资产",
+                "standard_label": "递延所得税资产",
+            },
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[10],
+            main_facts=[main],
+            meta={"company": "test", "profile_currency": "人民币", "profile_unit": "百万元"},
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        totals = [item for item in facts if item.measure_role == "note_total"]
+        self.assertEqual(2, len(totals))
+        self.assertFalse(any(item.concept_id == "bs-deferred-tax-assets" for item in totals))
+        self.assertFalse(any(item.evidence.get("note_links") for item in totals))
+        self.assertEqual(0, diagnostics["linked_main_fact_count"])
+
     def test_child_heading_and_next_page_continuation_are_explicit(self):
         first = _note_page(10)
         child_page = DocumentPage(
