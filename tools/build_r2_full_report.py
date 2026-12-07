@@ -312,6 +312,7 @@ def _markdown(
     *,
     title: str,
     code_baseline: str,
+    current_label: str,
     previous_label: str,
 ) -> str:
     total_checks = sum(_number(row["check_count"]) for row in rows)
@@ -388,12 +389,11 @@ def _markdown(
         "- 运行方式：8 + 8 + 3 三批次真实 PDF 重跑，全部启用 OCR",
         "- 关系口径：按主表显式注号在附注族中找到对应编号即计入已关联；金额对应另由 "
         "`comparison_status` 表示",
-        "- 数据说明：本报告首次全量运行后，父子注号 `10(1)` 解析已修正；下一轮全量运行"
-        "需刷新关联计数。",
+        "- 数据说明：本报告读取本次真实运行日志和事实快照；历史版本对比不重放旧运行。",
         "",
         "## 总体结果",
         "",
-        "| 指标 | R1 基线 | R2 全量 | 变化 |",
+        f"| 指标 | R1 基线 | {current_label} | 变化 |",
         "| --- | ---: | ---: | ---: |",
         f"| 文件完成 | 19 | {len(rows)} | 0 |",
         f"| 正式检查 | {baseline_checks:.0f} | {total_checks:.0f} | "
@@ -410,7 +410,7 @@ def _markdown(
         f"| 已找到附注号 | 未记录 | {total_note_resolved:.0f} | 新增显式统计 |",
         f"| 未唯一确定附注号 | 未记录 | {total_note_ambiguous:.0f} | 新增显式统计 |",
         f"| 未找到附注号 | 未记录 | {total_note_missing:.0f} | 新增显式统计 |",
-        f"| 总耗时 | 未统一比较 | {total_duration:.1f} 秒 | 本次真实重跑 |",
+        f"| 文件处理耗时合计 | 未统一比较 | {total_duration:.1f} 秒 | 本次真实重跑 |",
         "",
         "## 关键结论",
         "",
@@ -445,7 +445,7 @@ def _markdown(
         f"事实提升文件：{len(previous_improved_facts)} 个；"
         f"事实回退文件：{len(previous_regressed_facts)} 个。",
         "",
-        "## 提升与回退",
+        "## 相对 R1 基线的提升与回退",
         "",
         f"- 检查提升文件：{len(improved_checks)} 个；"
         f"检查合计变化 {total_checks - baseline_checks:+.0f}。",
@@ -610,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markdown", required=True)
     parser.add_argument("--title", default="19 份年报全量分析报告")
     parser.add_argument("--code-baseline", default="当前 loop")
+    parser.add_argument("--current-label", default="当前版本")
     parser.add_argument("--previous-report")
     parser.add_argument("--previous-label", default="上一版")
     parser.add_argument("--replay-relations", action="store_true")
@@ -670,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
         rows, reports,
         title=args.title,
         code_baseline=args.code_baseline,
+        current_label=args.current_label,
         previous_label=args.previous_label,
     )
     markdown_path = Path(args.markdown)
