@@ -675,15 +675,38 @@ def _term(terminology, label):
     )
 
 
-def _main_fallback(main_facts, note_reference, scope):
-    candidates = {
+def _main_fallback(main_facts, note_reference, scope, child_reference=""):
+    target_reference = (
+        parse_reference(note_reference)[0],
+        parse_reference(child_reference)[0] or parse_reference(note_reference)[1],
+    )
+    exact_candidates = {
         (fact.concept_id, str(fact.evidence.get("standard_label") or ""))
         for fact in main_facts
-        if parse_reference(fact.evidence.get("note_reference"))[0] == note_reference
+        if (
+            parse_reference(fact.evidence.get("note_reference"))[0],
+            parse_reference(fact.evidence.get("note_reference"))[1]
+            or parse_reference(fact.evidence.get("note_child_reference"))[0],
+        ) == target_reference
         and str(fact.scope or "unknown") == scope
         and fact.concept_id
     }
-    return next(iter(candidates)) if len(candidates) == 1 else ("", "")
+    if exact_candidates:
+        return (
+            next(iter(exact_candidates))
+            if len(exact_candidates) == 1 else ("", "")
+        )
+    if target_reference[1]:
+        return "", ""
+    parent_candidates = {
+        (fact.concept_id, str(fact.evidence.get("standard_label") or ""))
+        for fact in main_facts
+        if parse_reference(fact.evidence.get("note_reference"))[0]
+        == target_reference[0]
+        and str(fact.scope or "unknown") == scope
+        and fact.concept_id
+    }
+    return next(iter(parent_candidates)) if len(parent_candidates) == 1 else ("", "")
 
 
 def _note_role(label):
@@ -835,7 +858,10 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         title_concept = next(iter(title_ids)) if len(title_ids) == 1 else ("", "")
         if not title_concept[0]:
             title_concept = _main_fallback(
-                main_facts, str(table.evidence[0].get("note_reference") or ""), table.scope
+                main_facts,
+                str(table.evidence[0].get("note_reference") or ""),
+                table.scope,
+                str(table.evidence[0].get("note_child_reference") or ""),
             )
         title_concepts[table.id] = title_concept
         row_by_index = {row.index: row for row in table.rows}

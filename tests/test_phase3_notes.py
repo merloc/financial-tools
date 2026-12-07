@@ -1,5 +1,6 @@
 import ast
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -103,6 +104,54 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         )
         self.assertTrue(all(fact.evidence["page_method"] for fact in facts))
         self.assertTrue(all(fact.evidence["region_id"] for fact in facts))
+
+    def test_note_title_fallback_uses_full_parent_child_reference(self):
+        page = DocumentPage(
+            page_number=10,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2024年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十一、合并财务报表项目附注", 250, 70, 300, 16),
+                _word("1.待摊费用", 70, 100, 150, 16),
+                _word("2024年12月31日", 480, 130, 120, 14),
+                _word("2023年12月31日", 630, 130, 120, 14),
+                _word("合并", 480, 155, 60, 14),
+                _word("其他", 70, 190, 80, 14),
+                _word("81,600", 480, 190, 70, 14),
+                _word("103,718", 630, 190, 70, 14),
+                _word("合计", 70, 225, 60, 14),
+                _word("86,519", 480, 225, 70, 14),
+                _word("150,520", 630, 225, 70, 14),
+            ],
+        )
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-other-assets",
+            evidence={
+                **original.evidence,
+                "raw_label": "待摊费用",
+                "standard_label": "待摊费用",
+            },
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[10],
+            main_facts=[main],
+            meta={"company": "test", "profile_currency": "人民币", "profile_unit": "百万元"},
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        totals = [item for item in facts if item.measure_role == "note_total"]
+        self.assertEqual(2, len(totals))
+        self.assertTrue(all(item.concept_id == "bs-other-assets" for item in totals))
+        self.assertEqual(1, diagnostics["linked_main_fact_count"])
 
     def test_child_heading_and_next_page_continuation_are_explicit(self):
         first = _note_page(10)
