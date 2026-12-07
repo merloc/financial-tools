@@ -51,6 +51,8 @@ _DATA_KEYS = frozenset({
     "source_conflict_count", "method", "page", "group", "reason_code",
     "extracted_main_table_count", "known_main_table_count",
     "extracted_note_table_count", "linked_note_table_count",
+    "main_note_reference_count", "main_note_resolved_count",
+    "main_note_missing_count",
 })
 
 _LIST_DATA_KEYS = frozenset({

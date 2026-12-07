@@ -5,8 +5,21 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterable
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from application.processing.analysis_stage import AnalysisStage
+from audit_core.contracts.document import AmountCell, TableGrid
+from audit_core.contracts.results import ProcessingContext
+from audit_core.extractor.table_catalog import build_table_catalog
+from audit_core.facts import FactCollection
+from audit_core.organizer.producer import DataOrganizerProducer
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -57,6 +70,65 @@ def _analysis_summaries(run_dirs: Iterable[Path]) -> dict[str, dict[str, Any]]:
                 name = str(context.get("relative_path") or "")
                 if name:
                     summaries[name] = dict(event.get("data") or {})
+    return summaries
+
+
+def _recomputed_summaries(run_dirs: Iterable[Path]) -> dict[str, dict[str, Any]]:
+    summaries = {}
+    producer = DataOrganizerProducer()
+
+    class CaptureEmitter:
+        def __init__(self):
+            self.data = {}
+
+        def emit(self, event_type, message="", *, data=None, **kwargs):
+            if event_type == "analysis.summary":
+                self.data = dict(data or {})
+
+    for run_dir in run_dirs:
+        task_dir = run_dir / "work" / "tasks"
+        for task_path in sorted(task_dir.glob("*.json")):
+            if task_path.name.startswith("."):
+                continue
+            task = _load_json(task_path)
+            for source in task.get("files") or []:
+                payload = source.get("result_envelope")
+                if not isinstance(payload, dict):
+                    continue
+                tables = [
+                    TableGrid.from_dict(item)
+                    for item in source.get("generic_tables") or []
+                ]
+                diagnostics = dict(source.get("diagnostics") or {})
+                diagnostics["table_catalog"] = build_table_catalog(tables)
+                collection = FactCollection(
+                    facts=list(payload.get("facts") or []),
+                    diagnostics=diagnostics,
+                )
+                envelope = producer.produce(ProcessingContext(
+                    task_id=str(task.get("id") or ""),
+                    source=source,
+                    stage="reconciliation",
+                    fact_collection=collection,
+                    diagnostics=diagnostics,
+                ))
+                generic = SimpleNamespace(
+                    pages=[],
+                    amount_cells=[
+                        AmountCell.from_dict(item)
+                        for item in source.get("generic_amount_cells") or []
+                    ],
+                    pending_items=list(source.get("pending_items") or []),
+                    tables=tables,
+                    diagnostics=dict(source.get("diagnostics") or {}),
+                )
+                emitter = CaptureEmitter()
+                AnalysisStage.emit_summary(
+                    source, generic, collection, envelope, emitter,
+                )
+                name = str(source.get("name") or "")
+                if name and emitter.data:
+                    summaries[name] = emitter.data
     return summaries
 
 
@@ -150,8 +222,15 @@ def _comparison_row(
         "linked_note_table_locations": _locations(
             log_summary.get("linked_note_table_locations")
         ),
-        "main_note_reference_count": _metric(file, "main_note_reference_count"),
-        "main_note_resolved_count": _metric(file, "main_note_resolved_count"),
+        "main_note_reference_count": log_summary.get(
+            "main_note_reference_count", _metric(file, "main_note_reference_count")
+        ),
+        "main_note_resolved_count": log_summary.get(
+            "main_note_resolved_count", _metric(file, "main_note_resolved_count")
+        ),
+        "main_note_missing_count": log_summary.get(
+            "main_note_missing_count", _metric(file, "main_note_missing_count")
+        ),
         "table_total_checked_count": _metric(file, "table_total_checked_count"),
         "table_total_passed_count": _metric(file, "table_total_passed_count"),
         "table_total_failed_count": _metric(file, "table_total_failed_count"),
@@ -200,6 +279,19 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         _number(row["linked_note_table_count"]) for row in rows
     )
     total_duration = sum(_number(row["duration_seconds"]) for row in rows)
+    total_note_references = sum(
+        _number(row["main_note_reference_count"]) for row in rows
+    )
+    total_note_resolved = sum(
+        _number(row["main_note_resolved_count"]) for row in rows
+    )
+    total_note_missing = sum(
+        _number(row.get("main_note_missing_count")) for row in rows
+    )
+    total_note_ambiguous = max(
+        0,
+        total_note_references - total_note_resolved - total_note_missing,
+    )
     improved_checks = [
         row for row in rows if _number(row["check_delta"]) > 0
     ]
@@ -216,10 +308,12 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         "# R2 19 份年报全量分析报告",
         "",
         "- 分析日期：2026-12-07",
-        "- 代码基线：`95986b9`（R2 主链与日志指标）",
+        "- 代码基线：当前 R2 主链（日志指标 `95986b9` + 注号关联语义修正）",
         "- 输入：`年报/` 下 19 个唯一文件",
         "- 对比基线：`产出/验收/20261204-r1-accepted/reports/file_results.csv`",
         "- 运行方式：8 + 8 + 3 三批次真实 PDF 重跑，全部启用 OCR",
+        "- 关系口径：按主表显式注号在附注族中找到对应编号即计入已关联；金额对应另由 "
+        "`comparison_status` 表示",
         "",
         "## 总体结果",
         "",
@@ -236,6 +330,10 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         f"| 已知信息主表 | 未记录 | {total_known_main:.0f} | 新增显式统计 |",
         f"| 附表数量 | 未记录 | {total_note_tables:.0f} | 新增显式统计 |",
         f"| 已建立主表关联的附表 | 未记录 | {total_linked_note_tables:.0f} | 新增显式统计 |",
+        f"| 主表注号需求 | 未记录 | {total_note_references:.0f} | 新增显式统计 |",
+        f"| 已找到附注号 | 未记录 | {total_note_resolved:.0f} | 新增显式统计 |",
+        f"| 未唯一确定附注号 | 未记录 | {total_note_ambiguous:.0f} | 新增显式统计 |",
+        f"| 未找到附注号 | 未记录 | {total_note_missing:.0f} | 新增显式统计 |",
         f"| 总耗时 | 未统一比较 | {total_duration:.1f} 秒 | 本次真实重跑 |",
         "",
         "## 关键结论",
@@ -248,6 +346,9 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         f"5. 日志显式记录 {total_main:.0f} 张主表、{total_known_main:.0f} 张"
         f"已知信息主表、{total_note_tables:.0f} 张附表、"
         f"{total_linked_note_tables:.0f} 张已关联附表。",
+        f"6. 主表共提出 {total_note_references:.0f} 个唯一注号需求，"
+        f"找到 {total_note_resolved:.0f} 个，未唯一确定 {total_note_ambiguous:.0f} 个，"
+        f"明确缺失 {total_note_missing:.0f} 个。",
         "",
         "## 提升与回退",
         "",
@@ -260,6 +361,9 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         f"- 新增可审计信息：{total_main:.0f} 张主表、{total_known_main:.0f} 张"
         f"已知信息主表、{total_note_tables:.0f} 张附表、"
         f"{total_linked_note_tables:.0f} 张已关联附表。",
+        f"- 注号解析：{total_note_references:.0f} 个需求，"
+        f"{total_note_resolved:.0f} 个找到，{total_note_ambiguous:.0f} 个未唯一确定，"
+        f"{total_note_missing:.0f} 个缺失。",
         "",
         "检查提升文件：",
         "",
@@ -303,14 +407,15 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         "",
         "## 逐文件关键信息",
         "",
-        "| 文件 | 状态 | 页数 | 主表/已知 | 附表/已关联 | 事实 Δ | 检查 Δ | 注号缺口 Δ |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 文件 | 状态 | 页数 | 主表/已知 | 附表/已关联 | 注号/找到 | 事实 Δ | 检查 Δ | 注号缺口 Δ |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
     for row in rows:
         lines.append(
             f"| {row['relative_path']} | {row['status']} | {row['page_count']} | "
             f"{row['main_table_count']}/{row['known_main_table_count']} | "
             f"{row['note_table_family_count']}/{row['linked_note_table_count']} | "
+            f"{row['main_note_reference_count']}/{row['main_note_resolved_count']} | "
             f"{_number(row['fact_delta']):+.0f} | {_number(row['check_delta']):+.0f} | "
             f"{_number(row['note_link_gap_delta']):+.0f} |"
         )
@@ -329,8 +434,10 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
             f"{row['linked_note_table_count']} 张",
             f"- 附表位置：{_format_locations(row['note_table_locations'])}",
             f"- 已关联附表位置：{_format_locations(row['linked_note_table_locations'])}",
-            f"- 主表注号：{row['main_note_reference_count']} 个，强语义 resolved "
-            f"{row['main_note_resolved_count']} 个",
+            f"- 主表注号：{row['main_note_reference_count']} 个，按注号找到 "
+            f"{row['main_note_resolved_count']} 个，未唯一确定 "
+            f"{max(0, _number(row['main_note_reference_count']) - _number(row['main_note_resolved_count']) - _number(row['main_note_missing_count'])):.0f} 个，"
+            f"明确缺失 {row['main_note_missing_count']} 个",
             f"- 表合计验证：checked {row['table_total_checked_count']}，passed "
             f"{row['table_total_passed_count']}，failed {row['table_total_failed_count']}，"
             f"not_verifiable {row['table_total_not_verifiable_count']}",
@@ -349,8 +456,9 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         "",
         "- “主表/附表数量”按表格族统计，跨页表和续表不重复计数。",
         "- “已知信息主表”要求报表类型、口径、期间、币种和单位均有证据。",
-        "- “已建立主表关联的附表”只统计强语义 resolved 关系；candidate、ambiguous 和 "
-        "missing 不计入。",
+        "- “已建立主表关联的附表”按表格族统计：主表显式注号在附注中唯一命中，或通过"
+        "注号加标题唯一消歧，即计入；金额是否一致由 `comparison_status` 单独表示。",
+        "- ambiguous 和 missing 不计入已关联数量。",
         "- `not_verifiable` 是有效结果，不是失败，也不计入通过。",
         "",
         "## 批次产物",
@@ -375,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_dirs = [Path(value) for value in args.run_dir]
     files, reports = _load_runs(run_dirs)
-    logs = _analysis_summaries(run_dirs)
+    logs = _recomputed_summaries(run_dirs) or _analysis_summaries(run_dirs)
     baseline = _load_baseline(Path(args.baseline))
     baseline_by_basename = {
         _basename(name): row for name, row in baseline.items()
@@ -407,6 +515,10 @@ def main(argv: list[str] | None = None) -> int:
     }
     (output / "combined_analysis.json").write_text(
         json.dumps(combined, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (output / "recomputed_analysis_summary.json").write_text(
+        json.dumps(logs, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     _write_csv(output / "per_file_comparison.csv", rows)

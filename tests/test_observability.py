@@ -85,6 +85,7 @@ class ObservabilityTests(unittest.TestCase):
         self.assertEqual(1, data["known_main_table_count"])
         self.assertEqual(2, data["extracted_note_table_count"])
         self.assertEqual(1, data["linked_note_table_count"])
+        self.assertEqual(0, data["main_note_reference_count"])
         self.assertIn("资产负债表:合并:p.10-11", data["main_table_locations"])
         self.assertIn("附注:合并:p.30-31", data["note_table_locations"])
         self.assertIn("附注:合并:p.30-31", data["linked_note_table_locations"])

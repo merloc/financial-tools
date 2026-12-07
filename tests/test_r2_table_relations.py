@@ -219,7 +219,7 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual(1, main_summary["total_passed_count"])
         self.assertEqual(1, main_summary["main_note_resolved_count"])
 
-    def test_duplicate_note_totals_remain_ambiguous_without_amount_selection(self):
+    def test_same_note_family_resolves_reference_but_keeps_amount_ambiguous(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
             row=0, note_reference="9", label="货币资金",
@@ -240,13 +240,13 @@ class R2TableRelationTests(unittest.TestCase):
             source_id="src", source_name="sample.pdf",
         )
 
-        self.assertEqual("ambiguous", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual("resolved", report.main_note_usage_ledger[0]["resolution_status"])
         self.assertEqual([], report.main_note_checks)
         self.assertEqual(2, len(report.main_note_usage_ledger[0]["candidate_fact_ids"]))
         self.assertEqual("multiple_note_candidates",
                          report.main_note_usage_ledger[0]["missing_reasons"][0])
 
-    def test_prebound_link_with_different_note_title_is_only_candidate(self):
+    def test_prebound_link_resolves_reference_without_claiming_amount_check(self):
         main = _fact(
             "bs-deferred-tax-assets", 20996, fact_id="main", table_id="MAIN-BS",
             row=0, note_reference="24", label="递延所得税资产",
@@ -264,10 +264,43 @@ class R2TableRelationTests(unittest.TestCase):
             source_id="src", source_name="sample.pdf",
         )
 
-        self.assertEqual("candidate", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual("resolved", report.main_note_usage_ledger[0]["resolution_status"])
+        self.assertEqual("not_verifiable",
+                         report.main_note_usage_ledger[0]["comparison_status"])
         self.assertEqual("note_title_mismatch",
                          report.main_note_usage_ledger[0]["missing_reasons"][0])
         self.assertEqual([], report.main_note_checks)
+
+    def test_linked_table_count_means_reference_found_not_amount_verified(self):
+        main_facts = [
+            _fact(
+                f"bs-row-{reference}", 100, fact_id=f"main-{reference}",
+                table_id="MAIN-BS", row=index, note_reference=str(reference),
+                label=f"项目{reference}",
+            )
+            for index, reference in enumerate((1, 2, 3, 4))
+        ]
+        note_facts = [
+            _fact(
+                f"note-row-{reference}", 999, fact_id=f"note-{reference}",
+                table_id=f"NOTE-{reference}", statement="附注",
+                source_type="CITED_NOTE", measure_role="note_total",
+                note_reference=str(reference), row=0, row_role="total",
+                label="合计", table_title=f"附表{reference}",
+            )
+            for reference in (1, 2, 3)
+        ]
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([*main_facts, *note_facts])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual(4, report.summary["main_note_reference_count"])
+        self.assertEqual(3, report.summary["main_note_resolved_count"])
+        self.assertEqual(1, report.summary["main_note_missing_count"])
+        self.assertEqual(3, report.summary["linked_note_table_count"])
+        self.assertEqual(0, report.summary["main_note_checked_count"])
 
     def test_registered_relation_check_is_projected_as_table_total_evidence(self):
         total = _fact(

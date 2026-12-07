@@ -40,6 +40,7 @@ class AnalysisStage:
         kinds = Counter(check.kind for check in envelope.checks)
         diagnostics = envelope.diagnostics.get("organizer") or {}
         table_relations = dict(diagnostics.get("table_relations") or {})
+        table_summary = dict(table_relations.get("summary") or {})
         main_tables = list(table_relations.get("main_statement_tables") or [])
         note_tables = [
             row for row in table_relations.get("table_verification_summary") or []
@@ -115,6 +116,15 @@ class AnalysisStage:
             "known_main_table_count": len(known_main_tables),
             "extracted_note_table_count": len(note_tables),
             "linked_note_table_count": len(linked_note_tables),
+            "main_note_reference_count": int(
+                table_summary.get("main_note_reference_count") or 0
+            ),
+            "main_note_resolved_count": int(
+                table_summary.get("main_note_resolved_count") or 0
+            ),
+            "main_note_missing_count": int(
+                table_summary.get("main_note_missing_count") or 0
+            ),
             "main_table_locations": [page_range_label(row) for row in main_tables],
             "known_main_table_locations": [
                 page_range_label(row) for row in known_main_tables
