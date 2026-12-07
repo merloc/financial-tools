@@ -49,16 +49,29 @@ _DATA_KEYS = frozenset({
     "coverage_status", "relation_gap_count", "note_link_gap_count",
     "period_unbound_count", "scope_unbound_count", "unit_unbound_count",
     "source_conflict_count", "method", "page", "group", "reason_code",
+    "extracted_main_table_count", "known_main_table_count",
+    "extracted_note_table_count", "linked_note_table_count",
+})
+
+_LIST_DATA_KEYS = frozenset({
+    "main_table_locations", "known_main_table_locations",
+    "note_table_locations", "linked_note_table_locations",
 })
 
 
 def safe_data(data: dict[str, Any] | None) -> dict[str, Any]:
     result = {}
     for key, value in (data or {}).items():
-        if key not in _DATA_KEYS:
+        if key not in _DATA_KEYS and key not in _LIST_DATA_KEYS:
             continue
         if isinstance(value, (str, int, float, bool)) or value is None:
             result[key] = value[:160] if isinstance(value, str) else value
+        elif key in _LIST_DATA_KEYS and isinstance(value, (list, tuple)):
+            result[key] = [
+                str(item)[:160]
+                for item in value[:100]
+                if isinstance(item, (str, int, float))
+            ]
     return result
 
 

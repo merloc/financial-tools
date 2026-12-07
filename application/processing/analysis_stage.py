@@ -39,6 +39,45 @@ class AnalysisStage:
         conclusions = Counter(check.effective_conclusion for check in envelope.checks)
         kinds = Counter(check.kind for check in envelope.checks)
         diagnostics = envelope.diagnostics.get("organizer") or {}
+        table_relations = dict(diagnostics.get("table_relations") or {})
+        main_tables = list(table_relations.get("main_statement_tables") or [])
+        note_tables = [
+            row for row in table_relations.get("table_verification_summary") or []
+            if str(row.get("table_role") or "") == "note"
+        ]
+        resolved_usage = [
+            row for row in table_relations.get("main_note_usage_ledger") or []
+            if str(row.get("resolution_status") or "") == "resolved"
+        ]
+        known_main_tables = [
+            row for row in main_tables
+            if str(row.get("identity_status") or "") == "verified"
+        ]
+
+        def page_range_label(row: dict[str, Any]) -> str:
+            ranges = row.get("page_ranges") or []
+            pages = ",".join(
+                f"{item[0]}-{item[1]}" if len(item) > 1 and item[0] != item[1] else str(item[0])
+                for item in ranges
+                if isinstance(item, (list, tuple)) and item
+            )
+            statement = str(row.get("statement_type") or "未知表格")
+            scope = str(row.get("scope") or "unknown")
+            return f"{statement}:{scope}:p.{pages or '-'}"
+
+        note_by_family = {
+            str(row.get("table_family_id") or ""): row for row in note_tables
+        }
+        linked_note_families = {
+            str(row.get("note_family_id") or "")
+            for row in resolved_usage
+            if row.get("note_family_id")
+        }
+        linked_note_tables = [
+            note_by_family[family_id]
+            for family_id in sorted(linked_note_families)
+            if family_id in note_by_family
+        ]
         cells = list(generic.amount_cells)
         bound = sum(cell.status == "bound" for cell in cells)
         def unresolved(field: str) -> int:
@@ -72,4 +111,16 @@ class AnalysisStage:
             "scope_unbound_count": unresolved("scope"),
             "unit_unbound_count": unresolved("unit"),
             "source_conflict_count": int((generic.diagnostics.get("grid") or {}).get("source_conflict_count") or 0),
+            "extracted_main_table_count": len(main_tables),
+            "known_main_table_count": len(known_main_tables),
+            "extracted_note_table_count": len(note_tables),
+            "linked_note_table_count": len(linked_note_tables),
+            "main_table_locations": [page_range_label(row) for row in main_tables],
+            "known_main_table_locations": [
+                page_range_label(row) for row in known_main_tables
+            ],
+            "note_table_locations": [page_range_label(row) for row in note_tables],
+            "linked_note_table_locations": [
+                page_range_label(row) for row in linked_note_tables
+            ],
         })
