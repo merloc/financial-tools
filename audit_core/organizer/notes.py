@@ -6,6 +6,7 @@ from typing import Any
 
 from audit_core.contracts.results import CheckResult, NOTE_RECONCILIATION
 from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.note_refs import parse_reference
 
 from .fact_book import FactBook, FactKey, FactSelection, period_label
 from .relations import _decimal, _fact_evidence, _result_key
@@ -159,8 +160,16 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
         # The loop already identifies one physical main-statement fact.  Re-querying
         # by semantic key would turn duplicate continuation rows into a false ambiguity.
         main = FactSelection(main_key, main_fact, (main_fact,), "CONFIRMED", ())
-        note = book.unique(_note_key(main_key), note_reference=note_reference,
-                           measure_role="note_total")
+        parent_reference, child_reference = parse_reference(note_reference)
+        child_reference = child_reference or str(
+            main_fact.evidence.get("note_child_reference") or ""
+        )
+        note = book.unique(
+            _note_key(main_key),
+            note_reference=parent_reference or note_reference,
+            note_child_reference=child_reference,
+            measure_role="note_total",
+        )
         candidate_decisions.extend(decision for selection in (main, note)
                                    for decision in selection.decisions)
         check = _note_check(main, note, note_reference,

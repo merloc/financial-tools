@@ -62,7 +62,7 @@ def synthetic_pages():
 
 
 def fact(concept, value, *, statement="资产负债表", period_year="2024", scope="合并",
-         raw_label=None, note_reference="", fact_id=None, page=10,
+         raw_label=None, note_reference="", note_child="", fact_id=None, page=10,
          source_type="PRIMARY_STATEMENT", table_id="T", measure_role="reported_amount"):
     as_of = f"{period_year}-12-31"
     period = Period("flow", start_date=f"{period_year}-01-01", end_date=as_of) if statement in {
@@ -97,6 +97,7 @@ def fact(concept, value, *, statement="资产负债表", period_year="2024", sco
             "column_headers": [f"{period_year}年"],
             "restatement": "unknown",
             "note_reference": note_reference,
+            "note_child_reference": note_child,
             "bbox": [0, 0, 10, 10],
             "source_text": f"{raw_label or concept} {value}",
             "page_method": "pdf-text",
@@ -258,6 +259,48 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
                                               include_unresolved=True)
         self.assertEqual("无法核对", missing_checks[0].conclusion)
         self.assertEqual("NOT_FOUND_AMOUNT", missing_checks[0].resolution_status)
+
+    def test_note_match_resolves_parent_child_reference_without_raw_string_equality(self):
+        main = fact("bs-cash", 50, note_reference="10(1)", fact_id="main-cash",
+                    table_id="MAIN")
+        note = fact("bs-cash", 50, statement="附注", note_reference="10",
+                    note_child="1", source_type="CITED_NOTE", fact_id="note-cash",
+                    table_id="NOTE", measure_role="note_total")
+
+        checks, decisions, gaps = evaluate_notes(
+            FactBook(FactCollection([main, note])),
+            source_id="src",
+            source_name="sample.pdf",
+        )
+
+        self.assertEqual([], gaps)
+        self.assertEqual(1, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
+        self.assertEqual(
+            {"main-cash", "note-cash"},
+            set(checks[0].metadata["evidence_fact_ids"]),
+        )
+        self.assertIn("note-cash", {decision.fact_id for decision in decisions})
+
+    def test_note_match_does_not_treat_child_as_parent_total(self):
+        main = fact("bs-cash", 50, note_reference="10", fact_id="main-cash",
+                    table_id="MAIN")
+        child_note = fact("bs-cash", 50, statement="附注", note_reference="10",
+                          note_child="1", source_type="CITED_NOTE",
+                          fact_id="note-cash", table_id="NOTE",
+                          measure_role="note_total")
+
+        checks, _, gaps = evaluate_notes(
+            FactBook(FactCollection([main, child_note])),
+            source_id="src",
+            source_name="sample.pdf",
+            include_unresolved=True,
+        )
+
+        self.assertEqual([], gaps)
+        self.assertEqual(1, len(checks))
+        self.assertEqual("无法核对", checks[0].conclusion)
+        self.assertEqual("NOT_FOUND_AMOUNT", checks[0].resolution_status)
 
     def test_prebound_note_link_uses_fact_metadata_and_recomputes_presentation_sign(self):
         main = fact("pl-admin-expenses", -100, statement="利润表", period_year="2025",

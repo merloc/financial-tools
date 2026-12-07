@@ -12,6 +12,7 @@ from audit_core.facts import (
     Period,
     UNKNOWN,
 )
+from audit_core.note_refs import parse_reference
 
 
 def fact_statement(fact: AmountFact) -> str:
@@ -141,13 +142,16 @@ class FactBook:
         return tuple(self._by_key.get(key, ()))
 
     def unique(self, key: FactKey, *, source_table_id: str | None = None,
-               note_reference: str | None = None, page: int | None = None,
+               note_reference: str | None = None,
+               note_child_reference: str | None = None,
+               page: int | None = None,
                min_confidence: float | None = None,
                measure_role: str | None = None) -> FactSelection:
         candidates = list(self._by_key.get(key, ()))
         filters = {
             "source_table_id": source_table_id,
             "note_reference": note_reference,
+            "note_child_reference": note_child_reference,
             "page": page,
             "min_confidence": min_confidence,
             "measure_role": measure_role,
@@ -155,9 +159,17 @@ class FactBook:
         if source_table_id is not None:
             candidates = [fact for fact in candidates
                           if str(fact.evidence.get("table_id") or "") == source_table_id]
-        if note_reference is not None:
-            candidates = [fact for fact in candidates
-                          if str(fact.evidence.get("note_reference") or "") == note_reference]
+        if note_reference is not None or note_child_reference is not None:
+            requested_parent, requested_child = self._reference_parts(
+                note_reference, note_child_reference
+            )
+            candidates = [
+                fact for fact in candidates
+                if self._reference_parts(
+                    str(fact.evidence.get("note_reference") or ""),
+                    str(fact.evidence.get("note_child_reference") or ""),
+                ) == (requested_parent, requested_child)
+            ]
         if page is not None:
             candidates = [fact for fact in candidates if fact.page == page]
         if min_confidence is not None:
@@ -174,6 +186,17 @@ class FactBook:
         return FactSelection(key, fact, (fact,), "CONFIRMED", (decision,))
 
     @staticmethod
+    def _reference_parts(
+        note_reference: str | None,
+        note_child_reference: str | None = None,
+    ) -> tuple[str, str]:
+        parent, child = parse_reference(note_reference)
+        if not parent:
+            parent = str(note_reference or "").strip()
+        requested_child = parse_reference(note_child_reference)[0]
+        return parent, requested_child or child
+
+    @staticmethod
     def _constraint_values(fact: AmountFact, key: FactKey,
                            filters: dict[str, object]) -> dict[str, str]:
         constraints = {
@@ -187,9 +210,19 @@ class FactBook:
         if filters.get("source_table_id") is not None:
             constraints["source_table"] = ("MATCH" if str(fact.evidence.get("table_id") or "") == filters["source_table_id"]
                                            else "CONFLICT")
-        if filters.get("note_reference") is not None:
-            constraints["note_reference"] = ("MATCH" if str(fact.evidence.get("note_reference") or "") == filters["note_reference"]
-                                             else "CONFLICT")
+        if (filters.get("note_reference") is not None
+                or filters.get("note_child_reference") is not None):
+            requested_reference = FactBook._reference_parts(
+                str(filters.get("note_reference") or ""),
+                str(filters.get("note_child_reference") or ""),
+            )
+            fact_reference = FactBook._reference_parts(
+                str(fact.evidence.get("note_reference") or ""),
+                str(fact.evidence.get("note_child_reference") or ""),
+            )
+            constraints["note_reference"] = (
+                "MATCH" if fact_reference == requested_reference else "CONFLICT"
+            )
         if filters.get("page") is not None:
             constraints["page"] = "MATCH" if fact.page == filters["page"] else "CONFLICT"
         if filters.get("min_confidence") is not None:
