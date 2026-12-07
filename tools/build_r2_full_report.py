@@ -157,6 +157,19 @@ def _load_baseline(path: Path) -> dict[str, dict[str, str]]:
         return rows
 
 
+def _load_previous_report(path: Path | None) -> dict[str, dict[str, Any]]:
+    if path is None or not path.is_file():
+        return {}
+    payload = _load_json(path)
+    rows = {}
+    for raw in payload.get("files") or []:
+        row = dict(raw)
+        name = str(row.get("relative_path") or "")
+        if name:
+            rows[name] = row
+    return rows
+
+
 def _basename(value: str) -> str:
     return Path(value).name
 
@@ -170,6 +183,7 @@ def _comparison_row(
     file: dict[str, Any],
     log_summary: dict[str, Any],
     baseline: dict[str, str],
+    previous: dict[str, Any],
 ) -> dict[str, Any]:
     name = str(file.get("relative_path") or "")
     return {
@@ -248,6 +262,35 @@ def _comparison_row(
         "baseline_fact_count": baseline.get("fact_count", ""),
         "baseline_bound_rate": baseline.get("bound_rate", ""),
         "baseline_note_link_gap_count": baseline.get("note_link_gap_count", ""),
+        "previous_check_count": previous.get("check_count", ""),
+        "check_delta_previous": _delta(
+            _metric(file, "check_count"), previous.get("check_count")
+        ),
+        "previous_fact_count": previous.get("fact_count", ""),
+        "fact_delta_previous": _delta(
+            _metric(file, "fact_count"), previous.get("fact_count")
+        ),
+        "previous_note_link_gap_count": previous.get("note_link_gap_count", ""),
+        "note_link_gap_delta_previous": _delta(
+            log_summary.get(
+                "note_link_gap_count", _metric(file, "note_link_gap_count")
+            ),
+            previous.get("note_link_gap_count"),
+        ),
+        "previous_main_note_resolved_count": previous.get(
+            "main_note_resolved_count", ""
+        ),
+        "main_note_resolved_delta_previous": _delta(
+            log_summary.get("main_note_resolved_count"),
+            previous.get("main_note_resolved_count"),
+        ),
+        "previous_linked_note_table_count": previous.get(
+            "linked_note_table_count", ""
+        ),
+        "linked_note_table_delta_previous": _delta(
+            log_summary.get("linked_note_table_count"),
+            previous.get("linked_note_table_count"),
+        ),
     }
 
 
@@ -263,7 +306,14 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         writer.writerows(rows)
 
 
-def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
+def _markdown(
+    rows: list[dict[str, Any]],
+    reports: list[dict[str, Any]],
+    *,
+    title: str,
+    code_baseline: str,
+    previous_label: str,
+) -> str:
     total_checks = sum(_number(row["check_count"]) for row in rows)
     baseline_checks = sum(_number(row["baseline_check_count"]) for row in rows)
     total_facts = sum(_number(row["fact_count"]) for row in rows)
@@ -292,6 +342,18 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         0,
         total_note_references - total_note_resolved - total_note_missing,
     )
+    total_previous_checks = sum(
+        _number(row["previous_check_count"]) for row in rows
+    )
+    total_previous_facts = sum(
+        _number(row["previous_fact_count"]) for row in rows
+    )
+    total_previous_note_gaps = sum(
+        _number(row.get("previous_note_link_gap_count")) for row in rows
+    )
+    total_previous_linked_note_tables = sum(
+        _number(row.get("previous_linked_note_table_count")) for row in rows
+    )
     improved_checks = [
         row for row in rows if _number(row["check_delta"]) > 0
     ]
@@ -304,11 +366,23 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
     regressed_facts = [
         row for row in rows if _number(row["fact_delta"]) < 0
     ]
+    previous_improved_checks = [
+        row for row in rows if _number(row["check_delta_previous"]) > 0
+    ]
+    previous_regressed_checks = [
+        row for row in rows if _number(row["check_delta_previous"]) < 0
+    ]
+    previous_improved_facts = [
+        row for row in rows if _number(row["fact_delta_previous"]) > 0
+    ]
+    previous_regressed_facts = [
+        row for row in rows if _number(row["fact_delta_previous"]) < 0
+    ]
     lines = [
-        "# R2 19 份年报全量分析报告",
+        f"# {title}",
         "",
         "- 分析日期：2026-12-07",
-        "- 代码基线：当前 R2 主链（日志指标 `95986b9` + 注号关联语义修正）",
+        f"- 代码基线：{code_baseline}",
         "- 输入：`年报/` 下 19 个唯一文件",
         "- 对比基线：`产出/验收/20261204-r1-accepted/reports/file_results.csv`",
         "- 运行方式：8 + 8 + 3 三批次真实 PDF 重跑，全部启用 OCR",
@@ -351,6 +425,25 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
         f"6. 主表共提出 {total_note_references:.0f} 个唯一注号需求，"
         f"找到 {total_note_resolved:.0f} 个，未唯一确定 {total_note_ambiguous:.0f} 个，"
         f"明确缺失 {total_note_missing:.0f} 个。",
+        "",
+        f"## 相对上一版：{previous_label}",
+        "",
+        "| 指标 | 上一版 | 当前 | 变化 |",
+        "| --- | ---: | ---: | ---: |",
+        f"| 正式检查 | {total_previous_checks:.0f} | {total_checks:.0f} | "
+        f"{total_checks - total_previous_checks:+.0f} |",
+        f"| 总事实 | {total_previous_facts:.0f} | {total_facts:.0f} | "
+        f"{total_facts - total_previous_facts:+.0f} |",
+        f"| 注号链接缺口 | {total_previous_note_gaps:.0f} | {total_note_gaps:.0f} | "
+        f"{total_note_gaps - total_previous_note_gaps:+.0f} |",
+        f"| 已关联附表 | {total_previous_linked_note_tables:.0f} | "
+        f"{total_linked_note_tables:.0f} | "
+        f"{total_linked_note_tables - total_previous_linked_note_tables:+.0f} |",
+        "",
+        f"检查提升文件：{len(previous_improved_checks)} 个；"
+        f"检查回退文件：{len(previous_regressed_checks)} 个。",
+        f"事实提升文件：{len(previous_improved_facts)} 个；"
+        f"事实回退文件：{len(previous_regressed_facts)} 个。",
         "",
         "## 提升与回退",
         "",
@@ -405,6 +498,30 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
             )
     else:
         lines.append("- 无")
+    lines.extend(["", "相对上一版检查回退：", ""])
+    if previous_regressed_checks:
+        for row in sorted(
+            previous_regressed_checks,
+            key=lambda item: _number(item["check_delta_previous"]),
+        ):
+            lines.append(
+                f"- {row['relative_path']}：{row['previous_check_count']} -> "
+                f"{row['check_count']}（{_number(row['check_delta_previous']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "相对上一版事实回退：", ""])
+    if previous_regressed_facts:
+        for row in sorted(
+            previous_regressed_facts,
+            key=lambda item: _number(item["fact_delta_previous"]),
+        ):
+            lines.append(
+                f"- {row['relative_path']}：{row['previous_fact_count']} -> "
+                f"{row['fact_count']}（{_number(row['fact_delta_previous']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
     lines.extend([
         "",
         "## 逐文件关键信息",
@@ -451,6 +568,16 @@ def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
             f"绑定率 {row['baseline_bound_rate']} -> {row['bound_rate']}，"
             f"注号缺口 {row['baseline_note_link_gap_count']} -> "
             f"{row['note_link_gap_count']}",
+            f"- 上一版对比：事实 {row['previous_fact_count']} -> "
+            f"{row['fact_count']}（{_number(row['fact_delta_previous']):+.0f}），"
+            f"检查 {row['previous_check_count']} -> {row['check_count']}"
+            f"（{_number(row['check_delta_previous']):+.0f}），"
+            f"注号缺口 {row['previous_note_link_gap_count']} -> "
+            f"{row['note_link_gap_count']}"
+            f"（{_number(row['note_link_gap_delta_previous']):+.0f}），"
+            f"已关联附表 {row['previous_linked_note_table_count']} -> "
+            f"{row['linked_note_table_count']}"
+            f"（{_number(row['linked_note_table_delta_previous']):+.0f}）",
             "",
         ])
     lines.extend([
@@ -481,24 +608,39 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--markdown", required=True)
+    parser.add_argument("--title", default="19 份年报全量分析报告")
+    parser.add_argument("--code-baseline", default="当前 loop")
+    parser.add_argument("--previous-report")
+    parser.add_argument("--previous-label", default="上一版")
+    parser.add_argument("--replay-relations", action="store_true")
     args = parser.parse_args(argv)
 
     run_dirs = [Path(value) for value in args.run_dir]
     files, reports = _load_runs(run_dirs)
-    logs = _recomputed_summaries(run_dirs) or _analysis_summaries(run_dirs)
+    logs = (
+        _recomputed_summaries(run_dirs)
+        if args.replay_relations else _analysis_summaries(run_dirs)
+    )
     baseline = _load_baseline(Path(args.baseline))
+    previous = _load_previous_report(
+        Path(args.previous_report) if args.previous_report else None
+    )
     baseline_by_basename = {
         _basename(name): row for name, row in baseline.items()
     }
     logs_by_basename = {
         _basename(name): row for name, row in logs.items()
     }
+    previous_by_basename = {
+        _basename(name): row for name, row in previous.items()
+    }
     rows = []
     for file in sorted(files, key=lambda item: str(item.get("relative_path") or "")):
         name = str(file.get("relative_path") or "")
         baseline_row = baseline.get(name) or baseline_by_basename.get(_basename(name), {})
         log_row = logs.get(name) or logs_by_basename.get(_basename(name), {})
-        comparison = _comparison_row(file, log_row, baseline_row)
+        previous_row = previous.get(name) or previous_by_basename.get(_basename(name), {})
+        comparison = _comparison_row(file, log_row, baseline_row, previous_row)
         if baseline_row.get("relative_path"):
             comparison["relative_path"] = baseline_row["relative_path"]
         rows.append(comparison)
@@ -524,7 +666,12 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
     _write_csv(output / "per_file_comparison.csv", rows)
-    markdown = _markdown(rows, reports)
+    markdown = _markdown(
+        rows, reports,
+        title=args.title,
+        code_baseline=args.code_baseline,
+        previous_label=args.previous_label,
+    )
     markdown_path = Path(args.markdown)
     markdown_path.parent.mkdir(parents=True, exist_ok=True)
     markdown_path.write_text(markdown, encoding="utf-8")
