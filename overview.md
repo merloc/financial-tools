@@ -1,6 +1,6 @@
 # Overview
 
-这是整个代码的功能分区。本文按 2026-12-02 工作区中的生产代码盘点文件名、
+这是整个代码的功能分区。本文按 2026-12-07 工作区中的生产代码盘点文件名、
 类和主要调用关系；`tests/`、构建产物、验收输出和运行日志不纳入功能类清单。
 
 名词约定：
@@ -28,12 +28,16 @@ Web 工作台
                    -> build_document_structure()
                    -> build_table_grids(structure)
                    -> extract_table_facts()
+                   -> build_table_catalog()
                    -> build_sections()
+              -> resolve_note_pages()
+              -> refine_note_ocr_pages()
               -> extract_note_facts()
               -> DataOrganizerProducer
                    -> DataOrganizer
                         -> FactBook
-                        -> relations / notes / movement / coverage / catalog
+                        -> relations / notes / movement / table_relations
+                        -> coverage / catalog
               -> UnifiedResultEnvelope
                    -> TaskService
                         -> QueryService -> ViewModel -> Web
@@ -129,6 +133,7 @@ LocalHTTPServer(app.Handler)
 | `audit_core/contracts/document.py` | `DocumentPage`、`GridLine`、`TableGridCell`、`TableGridRow`、`TableGridColumn`、`TableRegion`、`TableGrid` | 定义页面、视觉网格和表格区域，是读取层向抽取层传递的正式文档契约。 |
 | `audit_core/contracts/document.py` | `StatementSection`、`AmountCell`、`PendingAmount`、`GenericExtractionResult` | 定义报表章节、金额单元格、未解决金额和通用提取结果。 |
 | `audit_core/contracts/structure.py` | `DocumentStructure`、`StructureNode` | 定义文档、报表章节、主表、附注标题、附注续表和表格节点，以及父子和 `context_path` 契约。 |
+| `audit_core/contracts/table_relations.py` | `TableFamily`、`TableRelationReport` | 定义 R2 表格族、主表清单、主表—附表使用、表内/附注内加总和逐表验证报告。 |
 | `audit_core/contracts/results.py` | `UnifiedResultEnvelope` | 保存来源、报表目录、事实、检查、覆盖、诊断、复核和候选决定，是 canonical 结果唯一入口。 |
 | `audit_core/contracts/results.py` | `CheckResult`、`ReviewDecision` | 定义不可覆盖的检查结论和独立人工复核决定。 |
 | `audit_core/contracts/results.py` | `ProcessingContext`、`ResultProducer` | 定义结果生产者输入和 `produce()` 输出边界；`DataOrganizerProducer` 实现该协议。 |
@@ -147,6 +152,7 @@ document path / prepared pages
   -> GenericExtractionPipeline
        -> build_document_structure()
        -> build_table_grids(structure)
+       -> build_table_catalog()
        -> extract_table_facts()
        -> build_sections()
   -> tables / amount cells / facts / pending
@@ -179,6 +185,7 @@ document path / prepared pages
 | `audit_core/extraction/ocr_tasks.py` | `TableAmountCandidateClassifier` | 根据覆盖率、表头、金额行、数字列、视觉证据和说明文本判断页面是否需要 OCR。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrTargetPlanner` | 合并导航、覆盖率和图片目标，选择表带、金额列或表头带区域，标记 P0/P1/P2 优先级并规划有限扩围；原生文字充分页保留明确跳过原因。 |
 | `audit_core/extraction/ocr_tasks.py` | `OcrBatchScheduler` | 按成本拆分批次、去重目标并保持目标 ID 与结果一一映射。 |
+| `audit_core/extraction/note_refinement.py` | 无类实现 | `refine_note_ocr_pages()` 在主表事实和附注页解析后执行受上限控制的二轮 OCR，只处理尚未尝试且仍缺证据的附注候选页。 |
 | `audit_core/extraction/ocr_planner.py` | `OcrRequest` | 保留旧 OCR 请求契约，作为统一任务图的兼容入口。 |
 | `audit_core/extraction/ocr_executor.py` | 无类执行器 | 把多个 OCR 目标渲染成 TIFF 批次，调用 Tesseract TSV，解析结果并隔离批次失败。 |
 
@@ -190,9 +197,11 @@ document path / prepared pages
 | `audit_core/extractor/structure_tree.py` | `build_document_structure` | 从页面、导航和附注标题建立文档树；排除目录页、运行页眉和句子式主表误命中，输出主表/附注/父子注/续表节点。 |
 | `audit_core/extractor/table_context.py` | `bind_table_context` | 在事实生成前把表格绑定到主表或附注节点，继承注号、标题、scope、币种、单位、`context_path` 和父表。 |
 | `audit_core/extractor/grid.py` | `GridBuildDiagnostics` | 保存网格构建的诊断信息，由表格恢复过程和提取诊断使用。 |
+| `audit_core/extractor/note_locator.py` | `NotePageDiscovery`、`resolve_note_pages` | 合并可信目录、显式附注章节、主表注号和附注标题，输出连续附注范围、候选页、标题页和缺号。 |
+| `audit_core/extractor/table_catalog.py` | `build_table_catalog` | 从所有已恢复表格生成与事实无关的表格目录，保留无绑定事实的主表、行数、期间和注号行。 |
 | `audit_core/extractor/notes.py` | `NoteHead` | 保存附注标题、编号、范围、页和候选表格信息，由附注事实生产调用。 |
 | `audit_core/extractor/grammar.py` | `GrammarError` | 表示通用表头语法无效；由 `load_grammar()`、表头识别和测试使用。 |
-| `audit_core/extractor/facts.py` | 无类实现 | 从表格金额单元格生成绑定事实和 pending 项；按标签、金额、概念、期间、口径、币种和单位分别记录绑定状态；上下文缺失时只从重复精确行推断报表类型，附注行使用稳定的文档内局部概念和显式原始标签回退。 |
+| `audit_core/extractor/facts.py` | 无类实现 | 从表格金额单元格生成绑定事实和 pending 项；按标签、金额、概念、期间、口径、币种和单位分别记录绑定状态，并携带 `row_role`、行层级、父行、注号和列角色；上下文缺失时只从重复精确行推断报表类型，附注行使用稳定的文档内局部概念和显式原始标签回退。 |
 | `audit_core/extractor/headers.py` | 无类实现 | 识别表题、报表类型、期间、口径、币种和单位，并绑定到列。 |
 | `audit_core/extractor/sections.py` | 无类实现 | 根据表头、期间和页面延续关系构建报表章节。 |
 | `audit_core/extractor/reader.py` | 无类实现 | 把原始页面、准备结果或文档输入统一转换为页面对象。 |
@@ -221,6 +230,7 @@ FactCollection
   -> evaluate_notes()
   -> evaluate_note_internal()
   -> evaluate_movements()
+  -> evaluate_table_relations()
   -> build_rule_ledger()
   -> build_coverage()
   -> UnifiedResultEnvelope
@@ -240,6 +250,7 @@ FactCollection
 | `audit_core/organizer/relations.py` | 无类规则执行器 | 加载通用关系规则，解析操作数、计算差异、生成证据和候选决策。 |
 | `audit_core/organizer/notes.py` | 无类规则执行器 | 核对主表与附注金额以及附注内部小计关系。 |
 | `audit_core/organizer/movement.py` | 无类规则执行器 | 基于同口径相邻年度事实生成同比合理性检查。 |
+| `audit_core/organizer/table_relations.py` | 无类汇总器 | 从完整表格目录和冻结事实建立表格族、主表清单、主表注号使用台账、注册公式合计、附注内部加总和逐表验证汇总。 |
 | `audit_core/organizer/coverage.py` | 无类汇总器 | 生成报表、检查、附注和关系缺口覆盖状态。 |
 | `audit_core/organizer/catalog.py` | 无类汇总器 | 从事实和报表章节生成报表目录。 |
 | `audit_core/organizer/rules/registry.py` | `load_reconciliation_items` | 校验 161 项范表注册表、legacy 规则单一执行所有者，并输出目录哈希和版本。 |
@@ -293,7 +304,7 @@ FactCollection
 | `config/terminology.default.json` | 只读默认术语知识库。 |
 | `config/terminology.overrides.example.json` | 用户术语覆盖层示例。 |
 | `config/report_profiles.json` | 发行人别名、币种和金额单位默认值。 |
-| `config/extraction_policy.json` | OCR、候选分类、区域和预算策略。 |
+| `config/extraction_policy.json` | OCR、候选分类、区域、二轮附注 OCR 上限和预算策略。 |
 | `config/batch_acceptance.example.json` | 批次验收规则示例。 |
 | `config/reconciliation_acceptance.json` | 六文件黄金集 SHA-256、最低检查数、必备概念和负向用例阈值。 |
 | `report_profiles.py` | 加载发行人 profile，执行公司和年度检测并提供金额默认值。 |
@@ -310,6 +321,11 @@ FactCollection
 | `application/batch_service.py` | inventory 前创建日志会话，连续写运行、文件、阶段、异常、资源和质量事件。 | `SIGKILL` 无法捕获，已刷新日志仍保留。 |
 | `artifacts/<sha>/diagnostics.json` | 保存文档、通用抽取、OCR、质量和组织器诊断。 | 这是结果产物，不是连续事件流。 |
 | `artifacts/<sha>/summary.json` | 保存运行指纹和完整文件结果，用于复用和持久化。 | 包含完整 envelope，体积大，不适合作为运行日志。 |
+| `artifacts/<sha>/main_statement_tables.csv` | R2 主表清单和身份状态。 | 与逐表验证汇总配套。 |
+| `artifacts/<sha>/main_note_usage_ledger.csv` | R2 主表行—注号—附注表使用关系。 | 关系未解析时仍保留。 |
+| `artifacts/<sha>/table_total_checks.csv` | 主表合计的注册公式验证。 | 没有公式或明确小项时标为不可验证。 |
+| `artifacts/<sha>/note_internal_sum_checks.csv` | 附注小计/合计与明确分项的关系。 | 与正式 checks 分开展示。 |
+| `artifacts/<sha>/r2_summary.json` | R2 文件级统计。 | 作为批次 R2 指标来源。 |
 | `app.py` | 后台任务拥有独立日志会话；异常堆栈写入 `errors.jsonl`。 | 任务删除时删除对应日志目录。 |
 | `tools/batch_eval.py` | 命令行输出进度、错误摘要和报告路径，并启用进程故障文件。 | 结构化日志由应用层批次服务写入。 |
 
@@ -327,6 +343,7 @@ FactCollection
 | 文档到事实 | `audit_core/extraction/document.py`、`audit_core/extraction/preparation.py`、`audit_core/extractor/structure_tree.py`、`table_context.py`、`pipeline.py` | 读取层生成页面和准备结果；结构层先建立章节/附注/表格父子关系，再由通用抽取器生成带 `context_path` 的金额单元格和事实。 |
 | OCR 规划与抽取 | `audit_core/extraction/coverage.py`、`ocr_tasks.py`、`ocr_executor.py`、`evidence.py`、`preparation.py` | 覆盖率判断目标需求，规划器限定区域并标记 P0/P1，执行器批量运行 Tesseract，融合器回填证据，组合计划分别统计尝试、执行、接受和失败。 |
 | 事实到检查 | `audit_core/facts.py`、`audit_core/extractor/facts.py`、`audit_core/organizer/fact_book.py`、`organizer/relations.py`、`organizer/notes.py`、`organizer/rules/*` | 抽取器只产生带字段级证据的事实；组织器负责唯一选择、候选决策和检查结论；范表注册表与台账解释规则是否实现、适用、执行或缺证据。P2 的附注局部概念不绕过组织器证据门槛。 |
+| 主表—附表闭环 | `note_locator.py`、`note_refinement.py`、`table_catalog.py`、`organizer/table_relations.py` | 主表事实先形成注号需求，再选择附注标题/连续页并受限补 OCR；组织器输出主表、附表使用、累计验证和不可验证原因。 |
 | 复核独立性 | `application/review_service.py`、`audit_core/contracts/results.py` | 复核决定单独保存并同步到 envelope，不覆盖原始结论和证据。 |
 | ViewModel 消费 | `application/query_service.py`、`presentation/view_models.py`、`web/renderers/*` | GUI 和导出只消费 ViewModel，不直接读取抽取中间对象。 |
 | 展示边界 | `application/extraction_export_service.py`、`presentation/extraction_export.py` | application 准备视图和记录，presentation 只做 JSON/Excel 序列化。 |
@@ -400,3 +417,18 @@ R1 已于 2026-12-04 完成。事实前文档结构层已经接入：主表、�
 `note_title` 和 `context_path`。新华 2024 第 252 页正确归为 `53 分部信息` 续表；
 19 文件检查由 1,450 增至 1,580，无逐文件检查丢失。I001 状态恢复为 `ready`，下一轮
 重新验收安全别名和噪声过滤。
+
+R2 已于 2026-12-07 完成代码接入。主表事实会驱动附注候选页和附注族解析；组织器输出
+`main_statement_tables`、`main_note_usage_ledger`、`table_total_checks`、
+`main_note_checks`、`note_internal_sum_checks` 和逐表汇总。没有注册公式、唯一小项或
+标题一致证据时，状态保持 `candidate`/`not_verifiable`，不按金额接近度选候选。
+
+验证边界：
+
+- 19 文件冻结事实重放保持 19/19、1,580 checks、3,059 规则行和 13 个负向/候选用例；
+- 新华 2025 真实重跑完成，checks 由 28 增至 52；
+- 新华 2025 输出 8 张主表（5 张身份 verified）、118 个主表注号需求、4 个注册公式合计
+  通过、0 个错误主表—附表结论；
+- 新华 2025 附注内部 26 个明确小项关系执行，21 通过、5 不一致、150 个因缺明确分项
+  保持不可验证；
+- 二轮 OCR 只处理尚未尝试且仍缺证据的附注候选页；没有可用目标时记录 `no_target`。
