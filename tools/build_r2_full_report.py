@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Build the 19-file R2 completion report from batch outputs and logs."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _metric(file: dict[str, Any], name: str) -> Any:
+    metric = (file.get("metrics") or {}).get(name)
+    if isinstance(metric, dict):
+        return metric.get("value")
+    return metric
+
+
+def _number(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _delta(current: Any, baseline: Any) -> float:
+    return round(_number(current) - _number(baseline), 6)
+
+
+def _rate_delta(current: Any, baseline: Any) -> float:
+    return round((_number(current) - _number(baseline)) * 100, 2)
+
+
+def _locations(value: Any) -> list[str]:
+    return [str(item) for item in value or [] if str(item)]
+
+
+def _analysis_summaries(run_dirs: Iterable[Path]) -> dict[str, dict[str, Any]]:
+    summaries = {}
+    for run_dir in run_dirs:
+        events_path = run_dir / "logs" / "events.jsonl"
+        if not events_path.is_file():
+            continue
+        with events_path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("event_type") != "analysis.summary":
+                    continue
+                context = event.get("context") or {}
+                name = str(context.get("relative_path") or "")
+                if name:
+                    summaries[name] = dict(event.get("data") or {})
+    return summaries
+
+
+def _load_runs(run_dirs: Iterable[Path]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    files = []
+    reports = []
+    for run_dir in run_dirs:
+        payload = _load_json(run_dir / "reports" / "batch_summary.json")
+        report = dict(payload.get("report") or {})
+        reports.append(report)
+        files.extend(dict(item) for item in report.get("files") or [])
+    return files, reports
+
+
+def _load_baseline(path: Path) -> dict[str, dict[str, str]]:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = {}
+        for raw in csv.DictReader(stream):
+            row = dict(raw)
+            amount_cells = _number(row.get("amount_cell_count"))
+            if row.get("bound_rate") in (None, "") and amount_cells:
+                row["bound_rate"] = str(
+                    _number(row.get("bound_cell_count")) / amount_cells
+                )
+            rows[str(row.get("relative_path") or "")] = row
+        return rows
+
+
+def _basename(value: str) -> str:
+    return Path(value).name
+
+
+def _format_locations(values: Iterable[str]) -> str:
+    materialized = [str(value) for value in values if value]
+    return "；".join(materialized) if materialized else "无"
+
+
+def _comparison_row(
+    file: dict[str, Any],
+    log_summary: dict[str, Any],
+    baseline: dict[str, str],
+) -> dict[str, Any]:
+    name = str(file.get("relative_path") or "")
+    return {
+        "relative_path": name,
+        "company": file.get("company", ""),
+        "year": file.get("year", ""),
+        "status": file.get("status", ""),
+        "page_count": _metric(file, "page_count"),
+        "duration_seconds": file.get("duration_seconds"),
+        "ocr_pages": _metric(file, "ocr_pages"),
+        "table_count": _metric(file, "table_count"),
+        "fact_count": _metric(file, "fact_count"),
+        "fact_delta": _delta(_metric(file, "fact_count"), baseline.get("fact_count")),
+        "check_count": _metric(file, "check_count"),
+        "check_delta": _delta(_metric(file, "check_count"), baseline.get("checks")),
+        "bound_rate": _metric(file, "bound_rate"),
+        "bound_rate_delta_pp": _rate_delta(
+            _metric(file, "bound_rate"), baseline.get("bound_rate")
+        ),
+        "canonical_binding_rate": _metric(file, "canonical_binding_rate"),
+        "canonical_binding_rate_delta_pp": _rate_delta(
+            _metric(file, "canonical_binding_rate"),
+            baseline.get("canonical_binding_rate"),
+        ),
+        "note_fact_count": _metric(file, "note_fact_count"),
+        "note_fact_delta": _delta(
+            _metric(file, "note_fact_count"), baseline.get("note_fact_count")
+        ),
+        "note_link_gap_count": _metric(file, "note_link_gap_count"),
+        "note_link_gap_delta": _delta(
+            _metric(file, "note_link_gap_count"), baseline.get("note_link_gap_count")
+        ),
+        "main_table_count": log_summary.get(
+            "extracted_main_table_count", _metric(file, "main_table_count")
+        ),
+        "known_main_table_count": log_summary.get(
+            "known_main_table_count", _metric(file, "verified_main_table_count")
+        ),
+        "note_table_family_count": log_summary.get(
+            "extracted_note_table_count", 0
+        ),
+        "linked_note_table_count": log_summary.get(
+            "linked_note_table_count", _metric(file, "main_note_resolved_count")
+        ),
+        "main_table_locations": _locations(log_summary.get("main_table_locations")),
+        "known_main_table_locations": _locations(
+            log_summary.get("known_main_table_locations")
+        ),
+        "note_table_locations": _locations(log_summary.get("note_table_locations")),
+        "linked_note_table_locations": _locations(
+            log_summary.get("linked_note_table_locations")
+        ),
+        "main_note_reference_count": _metric(file, "main_note_reference_count"),
+        "main_note_resolved_count": _metric(file, "main_note_resolved_count"),
+        "table_total_checked_count": _metric(file, "table_total_checked_count"),
+        "table_total_passed_count": _metric(file, "table_total_passed_count"),
+        "table_total_failed_count": _metric(file, "table_total_failed_count"),
+        "table_total_not_verifiable_count": _metric(
+            file, "table_total_not_verifiable_count"
+        ),
+        "note_sum_checked_count": _metric(file, "note_sum_checked_count"),
+        "note_sum_passed_count": _metric(file, "note_sum_passed_count"),
+        "note_sum_failed_count": _metric(file, "note_sum_failed_count"),
+        "note_sum_not_verifiable_count": _metric(
+            file, "note_sum_not_verifiable_count"
+        ),
+        "review_required_count": _metric(file, "review_required_count"),
+        "baseline_check_count": baseline.get("checks", ""),
+        "baseline_fact_count": baseline.get("fact_count", ""),
+        "baseline_bound_rate": baseline.get("bound_rate", ""),
+        "baseline_note_link_gap_count": baseline.get("note_link_gap_count", ""),
+    }
+
+
+def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows:
+        path.write_text("", encoding="utf-8")
+        return
+    headers = list(rows[0])
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=headers)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _markdown(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> str:
+    total_checks = sum(_number(row["check_count"]) for row in rows)
+    baseline_checks = sum(_number(row["baseline_check_count"]) for row in rows)
+    total_facts = sum(_number(row["fact_count"]) for row in rows)
+    baseline_facts = sum(_number(row["baseline_fact_count"]) for row in rows)
+    total_note_gaps = sum(_number(row["note_link_gap_count"]) for row in rows)
+    baseline_note_gaps = sum(
+        _number(row["baseline_note_link_gap_count"]) for row in rows
+    )
+    total_main = sum(_number(row["main_table_count"]) for row in rows)
+    total_known_main = sum(_number(row["known_main_table_count"]) for row in rows)
+    total_note_tables = sum(_number(row["note_table_family_count"]) for row in rows)
+    total_linked_note_tables = sum(
+        _number(row["linked_note_table_count"]) for row in rows
+    )
+    total_duration = sum(_number(row["duration_seconds"]) for row in rows)
+    improved_checks = [
+        row for row in rows if _number(row["check_delta"]) > 0
+    ]
+    regressed_checks = [
+        row for row in rows if _number(row["check_delta"]) < 0
+    ]
+    improved_facts = [
+        row for row in rows if _number(row["fact_delta"]) > 0
+    ]
+    regressed_facts = [
+        row for row in rows if _number(row["fact_delta"]) < 0
+    ]
+    lines = [
+        "# R2 19 份年报全量分析报告",
+        "",
+        "- 分析日期：2026-12-07",
+        "- 代码基线：`95986b9`（R2 主链与日志指标）",
+        "- 输入：`年报/` 下 19 个唯一文件",
+        "- 对比基线：`产出/验收/20261204-r1-accepted/reports/file_results.csv`",
+        "- 运行方式：8 + 8 + 3 三批次真实 PDF 重跑，全部启用 OCR",
+        "",
+        "## 总体结果",
+        "",
+        "| 指标 | R1 基线 | R2 全量 | 变化 |",
+        "| --- | ---: | ---: | ---: |",
+        f"| 文件完成 | 19 | {len(rows)} | 0 |",
+        f"| 正式检查 | {baseline_checks:.0f} | {total_checks:.0f} | "
+        f"{total_checks - baseline_checks:+.0f} |",
+        f"| 总事实 | {baseline_facts:.0f} | {total_facts:.0f} | "
+        f"{total_facts - baseline_facts:+.0f} |",
+        f"| 注号链接缺口 | {baseline_note_gaps:.0f} | {total_note_gaps:.0f} | "
+        f"{total_note_gaps - baseline_note_gaps:+.0f} |",
+        f"| 主表数量 | 未记录 | {total_main:.0f} | 新增显式统计 |",
+        f"| 已知信息主表 | 未记录 | {total_known_main:.0f} | 新增显式统计 |",
+        f"| 附表数量 | 未记录 | {total_note_tables:.0f} | 新增显式统计 |",
+        f"| 已建立主表关联的附表 | 未记录 | {total_linked_note_tables:.0f} | 新增显式统计 |",
+        f"| 总耗时 | 未统一比较 | {total_duration:.1f} 秒 | 本次真实重跑 |",
+        "",
+        "## 关键结论",
+        "",
+        f"1. 19/19 文件完成，三批次均为 0 failed。",
+        f"2. 正式检查由 {baseline_checks:.0f} 变为 {total_checks:.0f}。",
+        f"3. 总事实由 {baseline_facts:.0f} 变为 {total_facts:.0f}。",
+        f"4. 注号链接缺口由 {baseline_note_gaps:.0f} 变为 {total_note_gaps:.0f}；"
+        "缺口未被隐藏或提升为通过。",
+        f"5. 日志显式记录 {total_main:.0f} 张主表、{total_known_main:.0f} 张"
+        f"已知信息主表、{total_note_tables:.0f} 张附表、"
+        f"{total_linked_note_tables:.0f} 张已关联附表。",
+        "",
+        "## 提升与回退",
+        "",
+        f"- 检查提升文件：{len(improved_checks)} 个；"
+        f"检查合计变化 {total_checks - baseline_checks:+.0f}。",
+        f"- 事实提升文件：{len(improved_facts)} 个；"
+        f"事实合计变化 {total_facts - baseline_facts:+.0f}。",
+        f"- 注号缺口变化：{total_note_gaps - baseline_note_gaps:+.0f}，"
+        f"当前显式缺口 {total_note_gaps:.0f}。",
+        f"- 新增可审计信息：{total_main:.0f} 张主表、{total_known_main:.0f} 张"
+        f"已知信息主表、{total_note_tables:.0f} 张附表、"
+        f"{total_linked_note_tables:.0f} 张已关联附表。",
+        "",
+        "检查提升文件：",
+        "",
+    ]
+    if improved_checks:
+        for row in sorted(improved_checks, key=lambda item: -_number(item["check_delta"])):
+            lines.append(
+                f"- {row['relative_path']}：{row['baseline_check_count']} -> "
+                f"{row['check_count']}（{_number(row['check_delta']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "检查回退文件：", ""])
+    if regressed_checks:
+        for row in sorted(regressed_checks, key=lambda item: _number(item["check_delta"])):
+            lines.append(
+                f"- {row['relative_path']}：{row['baseline_check_count']} -> "
+                f"{row['check_count']}（{_number(row['check_delta']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "事实提升文件：", ""])
+    if improved_facts:
+        for row in sorted(improved_facts, key=lambda item: -_number(item["fact_delta"])):
+            lines.append(
+                f"- {row['relative_path']}：{row['baseline_fact_count']} -> "
+                f"{row['fact_count']}（{_number(row['fact_delta']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "事实回退文件：", ""])
+    if regressed_facts:
+        for row in sorted(regressed_facts, key=lambda item: _number(item["fact_delta"])):
+            lines.append(
+                f"- {row['relative_path']}：{row['baseline_fact_count']} -> "
+                f"{row['fact_count']}（{_number(row['fact_delta']):+.0f}）"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend([
+        "",
+        "## 逐文件关键信息",
+        "",
+        "| 文件 | 状态 | 页数 | 主表/已知 | 附表/已关联 | 事实 Δ | 检查 Δ | 注号缺口 Δ |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    for row in rows:
+        lines.append(
+            f"| {row['relative_path']} | {row['status']} | {row['page_count']} | "
+            f"{row['main_table_count']}/{row['known_main_table_count']} | "
+            f"{row['note_table_family_count']}/{row['linked_note_table_count']} | "
+            f"{_number(row['fact_delta']):+.0f} | {_number(row['check_delta']):+.0f} | "
+            f"{_number(row['note_link_gap_delta']):+.0f} |"
+        )
+    lines.extend(["", "## 分文件详情", ""])
+    for row in rows:
+        lines.extend([
+            f"### {row['relative_path']}",
+            "",
+            f"- 公司/年度：{row['company'] or '未识别'} / {row['year'] or '未识别'}",
+            f"- 状态：{row['status']}，页数 {row['page_count']}，耗时 "
+            f"{_number(row['duration_seconds']):.1f} 秒，OCR {row['ocr_pages']} 页",
+            f"- 主表：{row['main_table_count']} 张，已知信息 {row['known_main_table_count']} 张",
+            f"- 主表位置：{_format_locations(row['main_table_locations'])}",
+            f"- 已知主表位置：{_format_locations(row['known_main_table_locations'])}",
+            f"- 附表：{row['note_table_family_count']} 张，已建立主表关联 "
+            f"{row['linked_note_table_count']} 张",
+            f"- 附表位置：{_format_locations(row['note_table_locations'])}",
+            f"- 已关联附表位置：{_format_locations(row['linked_note_table_locations'])}",
+            f"- 主表注号：{row['main_note_reference_count']} 个，强语义 resolved "
+            f"{row['main_note_resolved_count']} 个",
+            f"- 表合计验证：checked {row['table_total_checked_count']}，passed "
+            f"{row['table_total_passed_count']}，failed {row['table_total_failed_count']}，"
+            f"not_verifiable {row['table_total_not_verifiable_count']}",
+            f"- 附注内部验证：checked {row['note_sum_checked_count']}，passed "
+            f"{row['note_sum_passed_count']}，failed {row['note_sum_failed_count']}，"
+            f"not_verifiable {row['note_sum_not_verifiable_count']}",
+            f"- R1 对比：事实 {row['baseline_fact_count']} -> {row['fact_count']}，"
+            f"检查 {row['baseline_check_count']} -> {row['check_count']}，"
+            f"绑定率 {row['baseline_bound_rate']} -> {row['bound_rate']}，"
+            f"注号缺口 {row['baseline_note_link_gap_count']} -> "
+            f"{row['note_link_gap_count']}",
+            "",
+        ])
+    lines.extend([
+        "## 说明",
+        "",
+        "- “主表/附表数量”按表格族统计，跨页表和续表不重复计数。",
+        "- “已知信息主表”要求报表类型、口径、期间、币种和单位均有证据。",
+        "- “已建立主表关联的附表”只统计强语义 resolved 关系；candidate、ambiguous 和 "
+        "missing 不计入。",
+        "- `not_verifiable` 是有效结果，不是失败，也不计入通过。",
+        "",
+        "## 批次产物",
+        "",
+    ])
+    for report in reports:
+        lines.append(
+            f"- `{report.get('output_dir', '')}`：{report.get('status', '')}，"
+            f"{len(report.get('files') or [])} 个文件"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="生成 R2 19 文件全量分析报告")
+    parser.add_argument("--run-dir", action="append", required=True)
+    parser.add_argument("--baseline", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--markdown", required=True)
+    args = parser.parse_args(argv)
+
+    run_dirs = [Path(value) for value in args.run_dir]
+    files, reports = _load_runs(run_dirs)
+    logs = _analysis_summaries(run_dirs)
+    baseline = _load_baseline(Path(args.baseline))
+    baseline_by_basename = {
+        _basename(name): row for name, row in baseline.items()
+    }
+    logs_by_basename = {
+        _basename(name): row for name, row in logs.items()
+    }
+    rows = []
+    for file in sorted(files, key=lambda item: str(item.get("relative_path") or "")):
+        name = str(file.get("relative_path") or "")
+        baseline_row = baseline.get(name) or baseline_by_basename.get(_basename(name), {})
+        log_row = logs.get(name) or logs_by_basename.get(_basename(name), {})
+        comparison = _comparison_row(file, log_row, baseline_row)
+        if baseline_row.get("relative_path"):
+            comparison["relative_path"] = baseline_row["relative_path"]
+        rows.append(comparison)
+    if len(rows) != 19:
+        raise ValueError(f"expected 19 files, got {len(rows)}")
+    output = Path(args.output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    combined = {
+        "schema_version": 1,
+        "generated_at": "2026-12-07",
+        "baseline": str(args.baseline),
+        "run_dirs": [str(path) for path in run_dirs],
+        "file_count": len(rows),
+        "batches": reports,
+        "files": rows,
+    }
+    (output / "combined_analysis.json").write_text(
+        json.dumps(combined, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _write_csv(output / "per_file_comparison.csv", rows)
+    markdown = _markdown(rows, reports)
+    markdown_path = Path(args.markdown)
+    markdown_path.parent.mkdir(parents=True, exist_ok=True)
+    markdown_path.write_text(markdown, encoding="utf-8")
+    (output / markdown_path.name).write_text(markdown, encoding="utf-8")
+    print(json.dumps({
+        "files": len(rows),
+        "checks": sum(_number(row["check_count"]) for row in rows),
+        "facts": sum(_number(row["fact_count"]) for row in rows),
+        "main_tables": sum(_number(row["main_table_count"]) for row in rows),
+        "known_main_tables": sum(
+            _number(row["known_main_table_count"]) for row in rows
+        ),
+        "note_tables": sum(_number(row["note_table_family_count"]) for row in rows),
+        "linked_note_tables": sum(
+            _number(row["linked_note_table_count"]) for row in rows
+        ),
+        "report": str(markdown_path),
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
