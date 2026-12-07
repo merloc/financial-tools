@@ -70,9 +70,13 @@ class AnalysisStage:
             str(row.get("table_family_id") or ""): row for row in note_tables
         }
         linked_note_families = {
-            str(row.get("note_family_id") or "")
+            str(family_id)
             for row in resolved_usage
-            if row.get("note_family_id")
+            for family_id in (
+                row.get("note_family_ids")
+                or [row.get("note_family_id")]
+            )
+            if family_id
         }
         linked_note_tables = [
             note_by_family[family_id]

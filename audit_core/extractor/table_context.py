@@ -111,8 +111,10 @@ def _apply_context(
     context = dict(node.context or {})
     table.parent_node_id = node.node_id
     table.context_kind = context_kind
-    table.note_reference = str(context.get("note_reference") or "")
-    table.note_title = str(context.get("note_title") or "")
+    context_note_reference = str(context.get("note_reference") or "")
+    context_note_title = str(context.get("note_title") or "")
+    table.note_reference = context_note_reference or table.note_reference
+    table.note_title = context_note_title or table.note_title
     table.context_path = structure.context_path(node.node_id)
     table.context_confidence = min(
         float(table.confidence or 0),

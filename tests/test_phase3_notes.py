@@ -49,7 +49,12 @@ def _main_fact():
         period=Period("as_of", as_of="2024-12-31"), measure_role="reported_amount",
         currency="人民币", unit="百万元", source_type="GENERIC_TABLE",
         source_path=("MAIN",), method="pdf-text", confidence=0.95,
-        evidence={"statement_type": "资产负债表", "note_reference": "1", "raw_label": "货币资金"},
+        evidence={
+            "statement_type": "资产负债表",
+            "note_reference": "11(1)",
+            "note_child_reference": "1",
+            "raw_label": "货币资金",
+        },
     )
 
 
@@ -60,7 +65,8 @@ class Phase3NoteExtractionTests(unittest.TestCase):
             [page], [10], fallback_scope="unknown", default_currency="人民币", default_unit="百万元"
         )
         self.assertEqual(1, len(heads))
-        self.assertEqual("1", heads[0].reference)
+        self.assertEqual("11", heads[0].reference)
+        self.assertEqual("1", heads[0].child_reference)
         self.assertEqual("货币资金", heads[0].title)
         self.assertEqual("合并", heads[0].scope)
         self.assertEqual(1, len(tables))
@@ -79,7 +85,8 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         totals = [item for item in facts if item.measure_role == "note_total"]
         self.assertEqual(2, len(totals))
         self.assertTrue(all(item.concept_id == "bs-cash" for item in totals))
-        self.assertTrue(all(item.evidence["note_reference"] == "1" for item in totals))
+        self.assertTrue(all(item.evidence["note_reference"] == "11" for item in totals))
+        self.assertTrue(all(item.evidence["note_child_reference"] == "1" for item in totals))
         linked = [item for item in totals if item.evidence.get("note_links")]
         self.assertEqual(1, len(linked))
         self.assertEqual("main-cash-2024", linked[0].evidence["note_links"][0]["main_fact_id"])
@@ -109,9 +116,11 @@ class Phase3NoteExtractionTests(unittest.TestCase):
             ],
         )
         heads = discover_note_heads([first, child_page], [10, 11])
-        self.assertTrue(any(head.reference == "1" and head.title == "子公司"
+        self.assertTrue(any(head.reference == "12" and head.child_reference == "1"
+                            and head.title == "子公司"
                             and head.parent_title == "长期股权投资" for head in heads))
-        self.assertTrue(any(head.reference == "1" and head.scope == "母公司"
+        self.assertTrue(any(head.reference == "12" and head.child_reference == "1"
+                            and head.scope == "母公司"
                             for head in heads if head.page == 11 and head.title == "长期股权投资"))
 
 

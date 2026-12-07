@@ -7,6 +7,7 @@ from collections import Counter
 from audit_core.extraction.amounts import detect_currency_unit
 
 from .grammar import load_grammar
+from audit_core.note_refs import parse_reference
 
 YEAR_RE = re.compile(r"(20\d{2})(?:\s*年)?(?:\s*(?:12月31日|年度|年末|年初|末|初))?")
 SCOPE_MAP = {
@@ -278,6 +279,9 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             for text in column.header_texts
         )
         if note_header and not column.period.get("year"):
+            parent_reference, _ = parse_reference(" ".join(column.header_texts))
+            if parent_reference and not table.note_reference:
+                table.note_reference = parent_reference
             column.role = "note_reference"
             column.period = {}
             column.scope = "reference"

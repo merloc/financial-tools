@@ -8,16 +8,13 @@ from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 
 from audit_core.contracts.document import AmountCell, PendingAmount, TableGrid
 from audit_core.extractor.context_rules import default_context_engine
+from audit_core.note_refs import (
+    combine_reference,
+    leading_reference,
+    parse_reference,
+)
 
 LOW_CONFIDENCE_THRESHOLD = 0.75
-_CHINESE_NUMERALS = {
-    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
-    "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12, "十三": 13,
-    "十四": 14, "十五": 15, "十六": 16, "十七": 17, "十八": 18,
-    "十九": 19, "二十": 20, "二十一": 21, "二十二": 22, "二十三": 23,
-    "二十四": 24, "二十五": 25, "二十六": 26, "二十七": 27, "二十八": 28,
-    "二十九": 29, "三十": 30,
-}
 
 
 def _period_object(period):
@@ -34,11 +31,10 @@ def _period_object(period):
 
 def _note_reference(table: TableGrid) -> str:
     text = str(table.title or "")
-    digit = re.search(r"(?<!\d)(\d{1,2})(?=[、.．])", text)
-    if digit:
-        return digit.group(1)
-    chinese = re.search(r"^\s*(二?十[一二三四五六七八九]?|十[一二三四五六七八九]?|[一二三四五六七八九])\s*[、.．]", text)
-    return str(_CHINESE_NUMERALS.get(chinese.group(1), "")) if chinese else ""
+    parent, _ = leading_reference(text)
+    if not parent:
+        parent, _ = parse_reference(text)
+    return parent
 
 
 def row_note_reference(table: TableGrid, row_index: int) -> str:
@@ -431,9 +427,15 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         table = table_by_id.get(cell.table_id)
         period = _period_object(cell.period)
         statement_type = table.statement_type if table else "未识别表格"
-        note_reference = (row_note_reference(table, cell.row) if table else "") or (
-            table.note_reference if table else ""
-        ) or (_note_reference(table) if table else "")
+        row_reference = row_note_reference(table, cell.row) if table else ""
+        table_reference = (
+            (table.note_reference if table else "") or (_note_reference(table) if table else "")
+        )
+        note_reference = (
+            combine_reference(table_reference, row_reference)
+            if row_reference else table_reference
+        )
+        reference_parent, reference_child = parse_reference(note_reference)
         facts.append(AmountFact(
             id=f"GFACT-{cell.table_id}-{cell.row}-{cell.column}",
             document_sha256=document_sha256,
@@ -466,6 +468,9 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 if table and 0 <= cell.column < len(table.columns) else "",
                 "restatement": str((cell.period or {}).get("restatement") or "unknown"),
                 "note_reference": note_reference,
+                "note_reference_parent": reference_parent,
+                "note_reference_child": reference_child,
+                "note_child_reference": reference_child,
                 "bbox": cell.bbox,
                 "source_text": f"{cell.label} {cell.raw_amount}".strip(),
                 "page_method": table.source_method if table else cell.method,

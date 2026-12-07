@@ -10,6 +10,7 @@ from typing import Any, Iterable
 
 from audit_core.contracts.table_relations import TableFamily, TableRelationReport
 from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.note_refs import combine_reference, parse_reference
 
 from .fact_book import FactBook, period_key, period_label
 
@@ -21,7 +22,7 @@ DEFAULT_TOLERANCE = Decimal("1")
 
 
 def _compact(value: Any) -> str:
-    return re.sub(r"\s+", "", str(value or ""))
+    return re.sub(r"[\s\u1160\uffa0\ufff0\u200b]+", "", str(value or ""))
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -163,7 +164,7 @@ def _family_key_from_table(table: dict[str, Any]) -> tuple[Any, ...]:
         return (
             "note",
             str(table.get("note_reference") or ""),
-            "",
+            str(table.get("note_child_reference") or ""),
             scope,
             currency,
             unit,
@@ -677,10 +678,12 @@ def _note_reference_index(
             continue
         evidence = _evidence(fact)
         parent, full = _reference_parts(evidence.get("note_reference"))
+        child_reference = str(evidence.get("note_child_reference") or "")
         for value in {
             parent,
             full,
-            str(evidence.get("note_child_reference") or ""),
+            child_reference,
+            combine_reference(parent, child_reference) if child_reference else "",
         }:
             if value:
                 references[value].add(family_id)
@@ -726,13 +729,28 @@ def _main_note_rows(
             continue
         main_family = family_by_fact_id.get(main.id, "")
         parent_reference, full_reference = _reference_parts(note_reference)
-        referenced_families = set(references.get(parent_reference, set()))
-        referenced_families.update(references.get(full_reference, set()))
+        _, parsed_child = parse_reference(note_reference)
+        main_child_reference = str(
+            evidence.get("note_child_reference") or parsed_child
+        ).strip()
+        if full_reference != parent_reference:
+            referenced_families = set(references.get(full_reference, set()))
+            if not referenced_families:
+                referenced_families = set(references.get(parent_reference, set()))
+        else:
+            referenced_families = set(references.get(parent_reference, set()))
         note_family = ""
+        note_family_ids: list[str] = []
         reference_status = "missing"
         reference_basis = ""
-        if len(referenced_families) == 1:
+        if full_reference != parent_reference and referenced_families:
+            note_family_ids = sorted(referenced_families)
+            note_family = note_family_ids[0]
+            reference_status = "resolved"
+            reference_basis = "note_number_unique"
+        elif len(referenced_families) == 1:
             note_family = next(iter(referenced_families))
+            note_family_ids = [note_family]
             reference_status = "resolved"
             reference_basis = "note_number_unique"
         elif len(referenced_families) > 1:
@@ -745,6 +763,7 @@ def _main_note_rows(
             ]
             if len(title_matches) == 1:
                 note_family = title_matches[0]
+                note_family_ids = [note_family]
                 reference_status = "resolved"
                 reference_basis = "note_number_and_title"
             else:
@@ -754,15 +773,19 @@ def _main_note_rows(
         linked_note = linked.get(main.id)
         candidate_facts: list[AmountFact] = []
         note_fact = None
+        target_families = set(note_family_ids) if note_family_ids else (
+            {note_family} if note_family else set()
+        )
         if linked_note is not None and (
-            not note_family or family_by_fact_id.get(linked_note.id, "") == note_family
+            not target_families
+            or family_by_fact_id.get(linked_note.id, "") in target_families
         ):
             note_fact = linked_note
             candidate_facts = [linked_note]
         else:
             exact_key = (
-                note_reference,
-                str(evidence.get("note_child_reference") or ""),
+                parent_reference,
+                main_child_reference,
                 str(main.scope or "unknown"),
                 period_key(main.period),
                 main.concept_id,
@@ -770,10 +793,10 @@ def _main_note_rows(
                 str(main.unit or ""),
             )
             candidate_facts = exact.get(exact_key, [])
-            if note_family:
+            if target_families:
                 family_candidates = [
                     fact for fact in candidate_facts
-                    if family_by_fact_id.get(fact.id, "") == note_family
+                    if family_by_fact_id.get(fact.id, "") in target_families
                 ]
                 if family_candidates:
                     candidate_facts = family_candidates
@@ -781,18 +804,18 @@ def _main_note_rows(
                 note_fact = candidate_facts[0]
             else:
                 loose_key = (
-                    note_reference,
-                    str(evidence.get("note_child_reference") or ""),
+                    parent_reference,
+                    main_child_reference,
                     str(main.scope or "unknown"),
                     period_key(main.period),
                     str(main.currency or ""),
                     str(main.unit or ""),
                 )
                 loose_candidates = loose.get(loose_key, [])
-                if note_family:
+                if target_families:
                     loose_candidates = [
                         fact for fact in loose_candidates
-                        if family_by_fact_id.get(fact.id, "") == note_family
+                        if family_by_fact_id.get(fact.id, "") in target_families
                     ]
                 if loose_candidates:
                     candidate_facts = loose_candidates
@@ -835,11 +858,12 @@ def _main_note_rows(
             "main_value": _decimal_text(main.value),
             "reference_need_id": (
                 f"{main_family}:{parent_reference}:"
-                f"{evidence.get('note_child_reference') or ''}"
+                f"{main_child_reference}"
             ),
             "note_reference": note_reference,
-            "note_child_reference": evidence.get("note_child_reference", ""),
+            "note_child_reference": main_child_reference,
             "note_family_id": note_family,
+            "note_family_ids": note_family_ids,
             "note_title": (
                 _evidence(note_fact).get("table_title", "") if note_fact
                 else "；".join(sorted(family_titles.get(note_family, set())))
@@ -1056,9 +1080,14 @@ def evaluate_table_relations(
     usage_counts = Counter(row["resolution_status"] for row in usage_by_need.values())
     comparison_counts = Counter(row["status"] for row in main_note_checks)
     linked_note_families = {
-        str(row.get("note_family_id") or "")
+        str(family_id)
         for row in usage_by_need.values()
-        if row["resolution_status"] == "resolved" and row.get("note_family_id")
+        if row["resolution_status"] == "resolved"
+        for family_id in (
+            row.get("note_family_ids")
+            or [row.get("note_family_id")]
+        )
+        if family_id
     }
     reason_counts = Counter(
         reason for row in gap_rows for reason in row.get("reasons") or []

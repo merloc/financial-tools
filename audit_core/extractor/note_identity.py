@@ -28,6 +28,9 @@ class NoteIdentity:
     confidence: float
     candidate_references: tuple[str, ...] = ()
     physical_reference: str = ""
+    section_reference: str = ""
+    section_title: str = ""
+    child_reference: str = ""
 
     def __post_init__(self) -> None:
         if self.status not in NOTE_IDENTITY_STATUSES:

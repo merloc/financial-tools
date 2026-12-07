@@ -27,6 +27,7 @@ from .grid import _inherit_continuation_headers, _make_grid, visual_lines
 from .grammar import load_grammar
 from .headers import normalize_text
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
+from audit_core.note_refs import leading_reference, parse_reference
 from .reader import coerce_pages
 
 NOTE_STATEMENT = "附注"
@@ -66,6 +67,9 @@ class NoteHead:
     source_confidence: float = 0.0
     identity: NoteIdentity | None = None
     physical_reference: str = ""
+    section_reference: str = ""
+    section_title: str = ""
+    child_reference: str = ""
 
 
 def _compact(value):
@@ -235,6 +239,10 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
     scope = fallback_scope
     parent_reference = ""
     parent_title = ""
+    section_reference = ""
+    section_title = ""
+    section_top_number: int | None = None
+    section_top_title = ""
     pending_number = None
     previous_head: NoteHead | None = None
     notes_policy = load_extraction_policy().get("notes") or {}
@@ -256,6 +264,18 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                     "running_header", line.text, page, page_scope,
                 ))
                 continue
+            is_major_section = bool(
+                re.match(r"^\s*[一二三四五六七八九十百]+\s*、", line.text)
+            )
+            leading_section, leading_title = leading_reference(line.text)
+            if is_major_section and leading_section:
+                section_reference = leading_section
+                section_title = leading_title
+                section_top_number = None
+                section_top_title = ""
+                pending_number = None
+                parent_reference = ""
+                parent_title = ""
             parsed = _heading(line.text)
             if parsed is None and pending_number is not None:
                 title = _compact(line.text)
@@ -283,9 +303,36 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                 continue
             continuation = any(marker in line.text for marker in ("续", "續"))
             physical_reference = _physical_reference(number, index, title)
-            if kind == "child" and parent_reference:
+            child_reference = ""
+            if section_reference and kind == "child" and section_top_number is not None:
+                reference = section_reference
+                parent_label = section_top_title
+                parent_reference = section_reference
+                parent_title = section_top_title
+                child_reference = str(section_top_number)
+                identity = NoteIdentity(
+                    chapter_scope=page_scope,
+                    explicit_reference=section_reference,
+                    sequence_reference=(
+                        f"{section_reference}({section_top_number})({note_number})"
+                    ),
+                    title=title,
+                    parent_title=section_top_title,
+                    continuation=continuation,
+                    status="continuation" if continuation else "explicit",
+                    basis="child_heading_under_section_item",
+                    source_page=number,
+                    source_method=page.method,
+                    confidence=float(page.confidence or 0),
+                    physical_reference=physical_reference,
+                    section_reference=section_reference,
+                    section_title=section_title,
+                    child_reference=child_reference,
+                )
+            elif kind == "child" and parent_reference:
                 reference = parent_reference
                 parent_label = parent_title
+                child_reference = str(note_number)
                 identity = NoteIdentity(
                     chapter_scope=page_scope,
                     explicit_reference=parent_reference,
@@ -299,6 +346,50 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                     source_method=page.method,
                     confidence=float(page.confidence or 0),
                     physical_reference=physical_reference,
+                    section_reference=section_reference,
+                    section_title=section_title,
+                    child_reference=child_reference,
+                )
+            elif section_reference:
+                is_new_section_item = (
+                    section_top_number is None
+                    or note_number > section_top_number
+                )
+                if is_new_section_item:
+                    section_top_number = note_number
+                    section_top_title = title
+                    child_reference = str(note_number)
+                    parent_reference = section_reference
+                    parent_title = title
+                    parent_label = section_title
+                    sequence_reference = f"{section_reference}({note_number})"
+                    basis = "numbered_heading_under_section"
+                else:
+                    child_reference = str(section_top_number)
+                    parent_reference = section_reference
+                    parent_title = section_top_title
+                    parent_label = section_top_title
+                    sequence_reference = (
+                        f"{section_reference}({section_top_number})({note_number})"
+                    )
+                    basis = "nested_heading_under_section_item"
+                reference = section_reference
+                identity = NoteIdentity(
+                    chapter_scope=page_scope,
+                    explicit_reference=section_reference,
+                    sequence_reference=sequence_reference,
+                    title=title,
+                    parent_title=parent_label,
+                    continuation=continuation,
+                    status="continuation" if continuation else "explicit",
+                    basis=basis,
+                    source_page=number,
+                    source_method=page.method,
+                    confidence=float(page.confidence or 0),
+                    physical_reference=physical_reference,
+                    section_reference=section_reference,
+                    section_title=section_title,
+                    child_reference=child_reference,
                 )
             else:
                 reference = str(note_number)
@@ -324,7 +415,8 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
             ))
             heading_starts.append((
                 index, reference, title, parent_label, continuation,
-                physical_reference, identity,
+                physical_reference, identity, section_reference,
+                section_title, child_reference,
             ))
         if pending_number is not None:
             unresolved_records.append(_identity_record(
@@ -355,6 +447,7 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                 ))
                 heading_starts.append((
                     start, "", title, "", False, physical_reference, identity,
+                    section_reference, section_title, "",
                 ))
         if not heading_starts:
             if previous_head is not None and previous_head.page is not None and number == previous_head.page + 1:
@@ -379,6 +472,9 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                         previous_identity.candidate_references if previous_identity else ()
                     ),
                     physical_reference=previous_head.physical_reference,
+                    section_reference=previous_head.section_reference,
+                    section_title=previous_head.section_title,
+                    child_reference=previous_head.child_reference,
                 )
                 structure_records.append(_identity_record(
                     "page_continuation", previous_head.title, page, page_scope,
@@ -391,11 +487,15 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                     scope_basis="page_continuation", source_method=page.method,
                     source_confidence=float(page.confidence or 0),
                     identity=identity, physical_reference=previous_head.physical_reference,
+                    section_reference=previous_head.section_reference,
+                    section_title=previous_head.section_title,
+                    child_reference=previous_head.child_reference,
                 ))
             continue
         for offset, (
             start, reference, title, parent_label, continuation,
-            physical_reference, identity,
+            physical_reference, identity, section_ref,
+            section_name, child_ref,
         ) in enumerate(heading_starts):
             end = heading_starts[offset + 1][0] if offset + 1 < len(heading_starts) else len(lines)
             head = NoteHead(
@@ -409,6 +509,9 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                              else "explicit_scope_heading" if page_scope != "unknown" else "fallback"),
                 source_method=page.method, source_confidence=float(page.confidence or 0),
                 identity=identity, physical_reference=physical_reference,
+                section_reference=section_ref,
+                section_title=section_name,
+                child_reference=child_ref,
             )
             heads.append(head)
             previous_head = head
@@ -471,9 +574,11 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
             column.status = "header_bound" if not column.reasons else "header_pending"
     table.evidence[0].update({
         "note_reference": head.reference,
+        "note_section_reference": head.section_reference,
+        "note_section_title": head.section_title,
         "note_physical_reference": head.physical_reference,
         "note_identity": head.identity.to_dict() if head.identity else {},
-        "note_child_reference": head.parent_reference if head.parent_title else "",
+        "note_child_reference": head.child_reference,
         "note_title": head.title,
         "scope_basis": head.scope_basis,
         "continuation": head.continuation,
@@ -574,7 +679,7 @@ def _main_fallback(main_facts, note_reference, scope):
     candidates = {
         (fact.concept_id, str(fact.evidence.get("standard_label") or ""))
         for fact in main_facts
-        if str(fact.evidence.get("note_reference") or "") == note_reference
+        if parse_reference(fact.evidence.get("note_reference"))[0] == note_reference
         and str(fact.scope or "unknown") == scope
         and fact.concept_id
     }
@@ -602,7 +707,12 @@ def _link_main_facts(note_facts, main_facts):
         note_reference = str(main.evidence.get("note_reference") or "")
         if statement not in MAIN_STATEMENTS or not note_reference:
             continue
-        key = (note_reference, str(main.scope or "unknown"), main.concept_id,
+        parent_reference, child_reference = parse_reference(note_reference)
+        child_reference = child_reference or str(
+            main.evidence.get("note_child_reference") or ""
+        )
+        key = (parent_reference, child_reference,
+               str(main.scope or "unknown"), main.concept_id,
                _period_key(main), str(main.currency or ""), str(main.unit or ""))
         index[key].append(main)
     # One physical note total is selected per semantic main-fact key.  Selection
@@ -612,7 +722,12 @@ def _link_main_facts(note_facts, main_facts):
         if total.measure_role != "note_total":
             continue
         reference = str(total.evidence.get("note_reference") or "")
-        key = (reference, str(total.scope or "unknown"), total.concept_id,
+        parent_reference, child_reference = parse_reference(reference)
+        child_reference = child_reference or str(
+            total.evidence.get("note_child_reference") or ""
+        )
+        key = (parent_reference, child_reference,
+               str(total.scope or "unknown"), total.concept_id,
                _period_key(total), str(total.currency or ""), str(total.unit or ""))
         if key in index:
             totals_by_key[key].append(total)
