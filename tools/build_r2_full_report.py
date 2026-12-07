@@ -245,6 +245,9 @@ def _comparison_row(
         "main_note_missing_count": log_summary.get(
             "main_note_missing_count", _metric(file, "main_note_missing_count")
         ),
+        "main_note_checked_count": _metric(file, "main_note_checked_count"),
+        "main_note_passed_count": _metric(file, "main_note_passed_count"),
+        "main_note_failed_count": _metric(file, "main_note_failed_count"),
         "table_total_checked_count": _metric(file, "table_total_checked_count"),
         "table_total_passed_count": _metric(file, "table_total_passed_count"),
         "table_total_failed_count": _metric(file, "table_total_failed_count"),
@@ -339,6 +342,15 @@ def _markdown(
     total_note_missing = sum(
         _number(row.get("main_note_missing_count")) for row in rows
     )
+    total_main_note_checked = sum(
+        _number(row.get("main_note_checked_count")) for row in rows
+    )
+    total_main_note_passed = sum(
+        _number(row.get("main_note_passed_count")) for row in rows
+    )
+    total_main_note_failed = sum(
+        _number(row.get("main_note_failed_count")) for row in rows
+    )
     total_note_ambiguous = max(
         0,
         total_note_references - total_note_resolved - total_note_missing,
@@ -410,6 +422,9 @@ def _markdown(
         f"| 已找到附注号 | 未记录 | {total_note_resolved:.0f} | 新增显式统计 |",
         f"| 未唯一确定附注号 | 未记录 | {total_note_ambiguous:.0f} | 新增显式统计 |",
         f"| 未找到附注号 | 未记录 | {total_note_missing:.0f} | 新增显式统计 |",
+        f"| 主表附注金额核对 | 未记录 | {total_main_note_checked:.0f} | 新增显式统计 |",
+        f"| 主表附注金额一致 | 未记录 | {total_main_note_passed:.0f} | 新增显式统计 |",
+        f"| 主表附注金额不一致 | 未记录 | {total_main_note_failed:.0f} | 新增显式统计 |",
         f"| 文件处理耗时合计 | 未统一比较 | {total_duration:.1f} 秒 | 本次真实重跑 |",
         "",
         "## 关键结论",
@@ -425,6 +440,8 @@ def _markdown(
         f"6. 主表共提出 {total_note_references:.0f} 个唯一注号需求，"
         f"找到 {total_note_resolved:.0f} 个，未唯一确定 {total_note_ambiguous:.0f} 个，"
         f"明确缺失 {total_note_missing:.0f} 个。",
+        f"7. 主表附注金额已核对 {total_main_note_checked:.0f} 条，"
+        f"一致 {total_main_note_passed:.0f} 条，不一致 {total_main_note_failed:.0f} 条。",
         "",
         f"## 相对上一版：{previous_label}",
         "",
@@ -557,6 +574,9 @@ def _markdown(
             f"{row['main_note_resolved_count']} 个，未唯一确定 "
             f"{max(0, _number(row['main_note_reference_count']) - _number(row['main_note_resolved_count']) - _number(row['main_note_missing_count'])):.0f} 个，"
             f"明确缺失 {row['main_note_missing_count']} 个",
+            f"- 主表附注金额：checked {row['main_note_checked_count']}，passed "
+            f"{row['main_note_passed_count']}，failed "
+            f"{row['main_note_failed_count']}",
             f"- 表合计验证：checked {row['table_total_checked_count']}，passed "
             f"{row['table_total_passed_count']}，failed {row['table_total_failed_count']}，"
             f"not_verifiable {row['table_total_not_verifiable_count']}",
