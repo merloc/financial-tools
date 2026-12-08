@@ -210,6 +210,18 @@ class TableGridColumn:
         )
 
 
+@dataclass(frozen=True)
+class NoteReferenceEvidence:
+    table_reference: str = ""
+    row_reference: str = ""
+    resolved_reference: str = ""
+    source: str = "absent"
+    confidence: str = "none"
+
+    def to_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+
 @dataclass
 class TableRegion:
     id: str

@@ -27,7 +27,7 @@ from .grid import _inherit_continuation_headers, _make_grid, visual_lines
 from .grammar import load_grammar
 from .headers import normalize_text
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
-from audit_core.note_refs import leading_reference, parse_reference
+from audit_core.note_refs import combine_reference, leading_reference, parse_reference
 from .reader import coerce_pages
 
 NOTE_STATEMENT = "附注"
@@ -916,6 +916,13 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 continue
             note_reference = str(table.evidence[0].get("note_reference") or "")
             note_identity = dict(table.evidence[0].get("note_identity") or {})
+            note_child_reference = str(
+                table.evidence[0].get("note_child_reference") or ""
+            )
+            resolved_note_reference = (
+                combine_reference(note_reference, note_child_reference)
+                if note_child_reference else note_reference
+            )
             period = _period_object(cell.period)
             binding_kind = "complete" if concept_kind == "canonical" else "contextual_only"
             fact = AmountFact(
@@ -951,11 +958,17 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "period": cell.period,
                     "restatement": str(cell.period.get("restatement") or "unknown"),
                     "note_reference": note_reference,
+                    "table_note_reference": "",
+                    "row_note_reference": resolved_note_reference,
+                    "note_reference_source": "note_heading",
+                    "note_reference_confidence": (
+                        "explicit" if resolved_note_reference else "none"
+                    ),
                     "note_physical_reference": table.evidence[0].get("note_physical_reference", ""),
                     "note_identity": note_identity,
                     "note_identity_status": note_identity.get("status", ""),
                     "note_identity_basis": note_identity.get("basis", ""),
-                    "note_child_reference": table.evidence[0].get("note_child_reference", ""),
+                    "note_child_reference": note_child_reference,
                     "bbox": cell.bbox,
                     "source_text": f"{cell.label} {cell.raw_amount}".strip(),
                     "page_method": table.source_method,

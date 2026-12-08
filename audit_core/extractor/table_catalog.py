@@ -14,8 +14,7 @@ def build_table_catalog(tables: list[TableGrid]) -> list[dict[str, Any]]:
         note_reference_rows = [
             row.index
             for row in table.rows
-            if row_note_reference(table, row.index)
-            or table.note_reference
+            if row_note_reference(table, row.index).source in {"row_cell", "row_suffix"}
         ]
         catalog.append({
             "table_id": table.id,

@@ -6,7 +6,12 @@ from collections import Counter
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
 
-from audit_core.contracts.document import AmountCell, PendingAmount, TableGrid
+from audit_core.contracts.document import (
+    AmountCell,
+    NoteReferenceEvidence,
+    PendingAmount,
+    TableGrid,
+)
 from audit_core.extractor.context_rules import default_context_engine
 from audit_core.note_refs import (
     combine_reference,
@@ -29,7 +34,7 @@ def _period_object(period):
     return Period("unknown", restatement=restatement)
 
 
-def _note_reference(table: TableGrid) -> str:
+def _table_note_reference(table: TableGrid) -> str:
     text = str(table.title or "")
     parent, _ = leading_reference(text)
     if not parent:
@@ -37,9 +42,42 @@ def _note_reference(table: TableGrid) -> str:
     return parent
 
 
-def row_note_reference(table: TableGrid, row_index: int) -> str:
-    """Return the note number bound in the row's explicit note-reference column."""
+def _row_reference_text(value: object, *, label_suffix: bool = False) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.fullmatch(r"\d{1,2}", text):
+        return text
+    if label_suffix:
+        match = re.search(
+            r"(?:附注|附註|注|註)\s*([一二三四五六七八九十\d]{1,3})"
+            r"\s*[、.．]\s*([一二三四五六七八九十\d]{1,3})",
+            text,
+        )
+        if match:
+            return combine_reference(match.group(1), match.group(2))
+    parent, child = parse_reference(text)
+    if parent:
+        return combine_reference(parent, child)
+    separator_pattern = (
+        r"([一二三四五六七八九十\d]{1,3})"
+        r"\s*[、.．]\s*([一二三四五六七八九十\d]{1,3})"
+    )
+    match = re.search(separator_pattern, text)
+    if not match:
+        return ""
+    return combine_reference(match.group(1), match.group(2))
+
+
+def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidence:
+    """Return table/row note-reference provenance for one physical row."""
+    table_reference = str(table.note_reference or "") or _table_note_reference(table)
+    table_parent, table_child = parse_reference(table_reference)
+    table_reference = combine_reference(table_parent, table_child) if table_parent else table_reference
     note_columns = {column.index for column in table.columns if column.role == "note_reference"}
+    row_reference = ""
+    row_source = ""
+    row_confidence = "none"
     for row in table.rows:
         if row.index != row_index:
             continue
@@ -47,10 +85,48 @@ def row_note_reference(table: TableGrid, row_index: int) -> str:
             if cell.column not in note_columns:
                 continue
             text = str(cell.raw_text or "").strip()
-            match = re.fullmatch(r"\d{1,2}(?:\(\d{1,2}\))?", text)
-            if match:
-                return match.group(0)
-    return ""
+            if not text:
+                continue
+            row_reference = _row_reference_text(text)
+            if row_reference:
+                row_source = "row_cell"
+                row_confidence = "explicit"
+                break
+        if not row_reference:
+            row_reference = _row_reference_text(row.label, label_suffix=True)
+            if row_reference:
+                row_source = "row_suffix"
+                row_confidence = "explicit"
+        break
+    if row_reference:
+        resolved_reference = (
+            combine_reference(table_reference, row_reference)
+            if table_reference else row_reference
+        )
+        return NoteReferenceEvidence(
+            table_reference=table_reference,
+            row_reference=row_reference,
+            resolved_reference=resolved_reference,
+            source=row_source or "row_cell",
+            confidence=row_confidence,
+        )
+    if table_reference:
+        if (
+            table.context_kind in {"note", "note_continuation"}
+            or table.statement_type == "附注"
+        ):
+            return NoteReferenceEvidence(
+                table_reference=table_reference,
+                resolved_reference=table_reference,
+                source="note_context",
+                confidence="contextual",
+            )
+        return NoteReferenceEvidence(
+            table_reference=table_reference,
+            source="table_header",
+            confidence="context_only",
+        )
+    return NoteReferenceEvidence()
 
 
 def _normalize_label(value):
@@ -427,14 +503,8 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         table = table_by_id.get(cell.table_id)
         period = _period_object(cell.period)
         statement_type = table.statement_type if table else "未识别表格"
-        row_reference = row_note_reference(table, cell.row) if table else ""
-        table_reference = (
-            (table.note_reference if table else "") or (_note_reference(table) if table else "")
-        )
-        note_reference = (
-            combine_reference(table_reference, row_reference)
-            if row_reference else table_reference
-        )
+        reference = row_note_reference(table, cell.row) if table else NoteReferenceEvidence()
+        note_reference = reference.resolved_reference
         reference_parent, reference_child = parse_reference(note_reference)
         facts.append(AmountFact(
             id=f"GFACT-{cell.table_id}-{cell.row}-{cell.column}",
@@ -468,6 +538,10 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 if table and 0 <= cell.column < len(table.columns) else "",
                 "restatement": str((cell.period or {}).get("restatement") or "unknown"),
                 "note_reference": note_reference,
+                "table_note_reference": reference.table_reference,
+                "row_note_reference": reference.row_reference,
+                "note_reference_source": reference.source,
+                "note_reference_confidence": reference.confidence,
                 "note_reference_parent": reference_parent,
                 "note_reference_child": reference_child,
                 "note_child_reference": reference_child,
