@@ -161,6 +161,10 @@
     "artifact_complete",
     "diagnostics_complete",
     "result_fingerprint",
-    "same_input_result_match"
+    "same_input_result_match",
+    "unique_note_need_unresolved_count",
+    "unique_note_need_unresolved_rate",
+    "main_fact_note_link_gap_count",
+    "main_fact_note_link_gap_rate"
   ]
 }

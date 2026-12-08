@@ -186,6 +186,34 @@ def _comparison_row(
     previous: dict[str, Any],
 ) -> dict[str, Any]:
     name = str(file.get("relative_path") or "")
+    unique_unresolved = log_summary.get(
+        "unique_note_need_unresolved_count",
+        _metric(file, "unique_note_need_unresolved_count"),
+    )
+    if unique_unresolved is None:
+        unique_unresolved = max(
+            0,
+            _number(log_summary.get("main_note_reference_count"))
+            - _number(log_summary.get("main_note_resolved_count"))
+            - _number(log_summary.get("main_note_missing_count")),
+        )
+    main_fact_gap = _metric(file, "main_fact_note_link_gap_count")
+    if main_fact_gap is None:
+        main_fact_gap = _metric(file, "note_link_gap_count")
+    baseline_unique_unresolved = baseline.get(
+        "unique_note_need_unresolved_count",
+    )
+    if baseline_unique_unresolved in (None, ""):
+        baseline_unique_unresolved = max(
+            0,
+            _number(baseline.get("main_note_reference_count"))
+            - _number(baseline.get("main_note_resolved_count"))
+            - _number(baseline.get("main_note_missing_count")),
+        )
+    baseline_main_fact_gap = baseline.get(
+        "main_fact_note_link_gap_count",
+        baseline.get("note_link_gap_count", ""),
+    )
     return {
         "relative_path": name,
         "company": file.get("company", ""),
@@ -216,6 +244,14 @@ def _comparison_row(
         "note_link_gap_delta": _delta(
             _metric(file, "note_link_gap_count"), baseline.get("note_link_gap_count")
         ),
+        "unique_note_need_unresolved_count": unique_unresolved,
+        "unique_note_need_unresolved_delta": _delta(
+            unique_unresolved, baseline_unique_unresolved,
+        ),
+        "main_fact_note_link_gap_count": main_fact_gap,
+        "main_fact_note_link_gap_delta": _delta(
+            main_fact_gap, baseline_main_fact_gap,
+        ),
         "main_table_count": log_summary.get(
             "extracted_main_table_count", _metric(file, "main_table_count")
         ),
@@ -245,6 +281,15 @@ def _comparison_row(
         "main_note_missing_count": log_summary.get(
             "main_note_missing_count", _metric(file, "main_note_missing_count")
         ),
+        "main_note_ambiguous_count": log_summary.get(
+            "main_note_ambiguous_count",
+            max(
+                0,
+                _number(log_summary.get("main_note_reference_count"))
+                - _number(log_summary.get("main_note_resolved_count"))
+                - _number(log_summary.get("main_note_missing_count")),
+            ),
+        ),
         "main_note_checked_count": _metric(file, "main_note_checked_count"),
         "main_note_passed_count": _metric(file, "main_note_passed_count"),
         "main_note_failed_count": _metric(file, "main_note_failed_count"),
@@ -265,6 +310,8 @@ def _comparison_row(
         "baseline_fact_count": baseline.get("fact_count", ""),
         "baseline_bound_rate": baseline.get("bound_rate", ""),
         "baseline_note_link_gap_count": baseline.get("note_link_gap_count", ""),
+        "baseline_unique_note_need_unresolved_count": baseline_unique_unresolved,
+        "baseline_main_fact_note_link_gap_count": baseline_main_fact_gap,
         "previous_check_count": previous.get("check_count", ""),
         "check_delta_previous": _delta(
             _metric(file, "check_count"), previous.get("check_count")
@@ -274,6 +321,13 @@ def _comparison_row(
             _metric(file, "fact_count"), previous.get("fact_count")
         ),
         "previous_note_link_gap_count": previous.get("note_link_gap_count", ""),
+        "previous_unique_note_need_unresolved_count": previous.get(
+            "unique_note_need_unresolved_count", "",
+        ),
+        "previous_main_fact_note_link_gap_count": previous.get(
+            "main_fact_note_link_gap_count",
+            previous.get("note_link_gap_count", ""),
+        ),
         "note_link_gap_delta_previous": _delta(
             log_summary.get(
                 "note_link_gap_count", _metric(file, "note_link_gap_count")
@@ -342,6 +396,21 @@ def _markdown(
     total_note_missing = sum(
         _number(row.get("main_note_missing_count")) for row in rows
     )
+    total_note_ambiguous = sum(
+        _number(row.get("main_note_ambiguous_count")) for row in rows
+    )
+    total_unique_unresolved = sum(
+        _number(row.get("unique_note_need_unresolved_count")) for row in rows
+    )
+    total_main_fact_gaps = sum(
+        _number(row.get("main_fact_note_link_gap_count")) for row in rows
+    )
+    baseline_unique_unresolved = sum(
+        _number(row.get("baseline_unique_note_need_unresolved_count")) for row in rows
+    )
+    baseline_main_fact_gaps = sum(
+        _number(row.get("baseline_main_fact_note_link_gap_count")) for row in rows
+    )
     total_main_note_checked = sum(
         _number(row.get("main_note_checked_count")) for row in rows
     )
@@ -351,10 +420,6 @@ def _markdown(
     total_main_note_failed = sum(
         _number(row.get("main_note_failed_count")) for row in rows
     )
-    total_note_ambiguous = max(
-        0,
-        total_note_references - total_note_resolved - total_note_missing,
-    )
     total_previous_checks = sum(
         _number(row["previous_check_count"]) for row in rows
     )
@@ -363,6 +428,12 @@ def _markdown(
     )
     total_previous_note_gaps = sum(
         _number(row.get("previous_note_link_gap_count")) for row in rows
+    )
+    total_previous_unique_unresolved = sum(
+        _number(row.get("previous_unique_note_need_unresolved_count")) for row in rows
+    )
+    total_previous_main_fact_gaps = sum(
+        _number(row.get("previous_main_fact_note_link_gap_count")) for row in rows
     )
     total_previous_linked_note_tables = sum(
         _number(row.get("previous_linked_note_table_count")) for row in rows
@@ -412,8 +483,15 @@ def _markdown(
         f"{total_checks - baseline_checks:+.0f} |",
         f"| 总事实 | {baseline_facts:.0f} | {total_facts:.0f} | "
         f"{total_facts - baseline_facts:+.0f} |",
-        f"| 注号链接缺口 | {baseline_note_gaps:.0f} | {total_note_gaps:.0f} | "
+        f"| 兼容字段 note_link_gap_count | {baseline_note_gaps:.0f} | "
+        f"{total_note_gaps:.0f} | "
         f"{total_note_gaps - baseline_note_gaps:+.0f} |",
+        f"| 唯一注号未解决 | {baseline_unique_unresolved:.0f} | "
+        f"{total_unique_unresolved:.0f} | "
+        f"{total_unique_unresolved - baseline_unique_unresolved:+.0f} |",
+        f"| 主表事实链接缺口 | {baseline_main_fact_gaps:.0f} | "
+        f"{total_main_fact_gaps:.0f} | "
+        f"{total_main_fact_gaps - baseline_main_fact_gaps:+.0f} |",
         f"| 主表数量 | 未记录 | {total_main:.0f} | 新增显式统计 |",
         f"| 已知信息主表 | 未记录 | {total_known_main:.0f} | 新增显式统计 |",
         f"| 附表数量 | 未记录 | {total_note_tables:.0f} | 新增显式统计 |",
@@ -432,8 +510,10 @@ def _markdown(
         f"1. 19/19 文件完成，三批次均为 0 failed。",
         f"2. 正式检查由 {baseline_checks:.0f} 变为 {total_checks:.0f}。",
         f"3. 总事实由 {baseline_facts:.0f} 变为 {total_facts:.0f}。",
-        f"4. 注号链接缺口由 {baseline_note_gaps:.0f} 变为 {total_note_gaps:.0f}；"
-        "缺口未被隐藏或提升为通过。",
+        f"4. 唯一注号未解决数由 {baseline_unique_unresolved:.0f} 变为 "
+        f"{total_unique_unresolved:.0f}；主表事实链接缺口由 "
+        f"{baseline_main_fact_gaps:.0f} 变为 {total_main_fact_gaps:.0f}。"
+        "两个指标口径独立，缺口未被隐藏或提升为通过。",
         f"5. 日志显式记录 {total_main:.0f} 张主表、{total_known_main:.0f} 张"
         f"已知信息主表、{total_note_tables:.0f} 张附表、"
         f"{total_linked_note_tables:.0f} 张已关联附表。",
@@ -451,8 +531,12 @@ def _markdown(
         f"{total_checks - total_previous_checks:+.0f} |",
         f"| 总事实 | {total_previous_facts:.0f} | {total_facts:.0f} | "
         f"{total_facts - total_previous_facts:+.0f} |",
-        f"| 注号链接缺口 | {total_previous_note_gaps:.0f} | {total_note_gaps:.0f} | "
-        f"{total_note_gaps - total_previous_note_gaps:+.0f} |",
+        f"| 唯一注号未解决 | {total_previous_unique_unresolved:.0f} | "
+        f"{total_unique_unresolved:.0f} | "
+        f"{total_unique_unresolved - total_previous_unique_unresolved:+.0f} |",
+        f"| 主表事实链接缺口 | {total_previous_main_fact_gaps:.0f} | "
+        f"{total_main_fact_gaps:.0f} | "
+        f"{total_main_fact_gaps - total_previous_main_fact_gaps:+.0f} |",
         f"| 已关联附表 | {total_previous_linked_note_tables:.0f} | "
         f"{total_linked_note_tables:.0f} | "
         f"{total_linked_note_tables - total_previous_linked_note_tables:+.0f} |",
@@ -468,8 +552,12 @@ def _markdown(
         f"检查合计变化 {total_checks - baseline_checks:+.0f}。",
         f"- 事实提升文件：{len(improved_facts)} 个；"
         f"事实合计变化 {total_facts - baseline_facts:+.0f}。",
-        f"- 注号缺口变化：{total_note_gaps - baseline_note_gaps:+.0f}，"
-        f"当前显式缺口 {total_note_gaps:.0f}。",
+        f"- 唯一注号未解决变化："
+        f"{total_unique_unresolved - baseline_unique_unresolved:+.0f}，"
+        f"当前 {total_unique_unresolved:.0f}。",
+        f"- 主表事实链接缺口变化："
+        f"{total_main_fact_gaps - baseline_main_fact_gaps:+.0f}，"
+        f"当前 {total_main_fact_gaps:.0f}。",
         f"- 新增可审计信息：{total_main:.0f} 张主表、{total_known_main:.0f} 张"
         f"已知信息主表、{total_note_tables:.0f} 张附表、"
         f"{total_linked_note_tables:.0f} 张已关联附表。",
@@ -543,8 +631,8 @@ def _markdown(
         "",
         "## 逐文件关键信息",
         "",
-        "| 文件 | 状态 | 页数 | 主表/已知 | 附表/已关联 | 注号/找到 | 事实 Δ | 检查 Δ | 注号缺口 Δ |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 文件 | 状态 | 页数 | 主表/已知 | 附表/已关联 | 注号/找到 | 事实 Δ | 检查 Δ | 唯一注号缺口 Δ | 主表事实缺口 Δ |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
     for row in rows:
         lines.append(
@@ -553,7 +641,8 @@ def _markdown(
             f"{row['note_table_family_count']}/{row['linked_note_table_count']} | "
             f"{row['main_note_reference_count']}/{row['main_note_resolved_count']} | "
             f"{_number(row['fact_delta']):+.0f} | {_number(row['check_delta']):+.0f} | "
-            f"{_number(row['note_link_gap_delta']):+.0f} |"
+            f"{_number(row['unique_note_need_unresolved_delta']):+.0f} | "
+            f"{_number(row['main_fact_note_link_gap_delta']):+.0f} |"
         )
     lines.extend(["", "## 分文件详情", ""])
     for row in rows:
@@ -572,8 +661,12 @@ def _markdown(
             f"- 已关联附表位置：{_format_locations(row['linked_note_table_locations'])}",
             f"- 主表注号：{row['main_note_reference_count']} 个，按注号找到 "
             f"{row['main_note_resolved_count']} 个，未唯一确定 "
-            f"{max(0, _number(row['main_note_reference_count']) - _number(row['main_note_resolved_count']) - _number(row['main_note_missing_count'])):.0f} 个，"
+            f"{row['main_note_ambiguous_count']} 个，"
             f"明确缺失 {row['main_note_missing_count']} 个",
+            f"- 缺口口径：唯一注号未解决 "
+            f"{row['unique_note_need_unresolved_count']} 个；主表事实链接缺口 "
+            f"{row['main_fact_note_link_gap_count']} 个；旧字段 "
+            f"`note_link_gap_count` 为 {row['note_link_gap_count']}",
             f"- 主表附注金额：checked {row['main_note_checked_count']}，passed "
             f"{row['main_note_passed_count']}，failed "
             f"{row['main_note_failed_count']}",
@@ -586,15 +679,18 @@ def _markdown(
             f"- R1 对比：事实 {row['baseline_fact_count']} -> {row['fact_count']}，"
             f"检查 {row['baseline_check_count']} -> {row['check_count']}，"
             f"绑定率 {row['baseline_bound_rate']} -> {row['bound_rate']}，"
-            f"注号缺口 {row['baseline_note_link_gap_count']} -> "
-            f"{row['note_link_gap_count']}",
+            f"唯一注号未解决 {row['baseline_unique_note_need_unresolved_count']} -> "
+            f"{row['unique_note_need_unresolved_count']}，主表事实缺口 "
+            f"{row['baseline_main_fact_note_link_gap_count']} -> "
+            f"{row['main_fact_note_link_gap_count']}",
             f"- 上一版对比：事实 {row['previous_fact_count']} -> "
             f"{row['fact_count']}（{_number(row['fact_delta_previous']):+.0f}），"
             f"检查 {row['previous_check_count']} -> {row['check_count']}"
             f"（{_number(row['check_delta_previous']):+.0f}），"
-            f"注号缺口 {row['previous_note_link_gap_count']} -> "
-            f"{row['note_link_gap_count']}"
-            f"（{_number(row['note_link_gap_delta_previous']):+.0f}），"
+            f"唯一注号未解决 {row['previous_unique_note_need_unresolved_count']} -> "
+            f"{row['unique_note_need_unresolved_count']}，主表事实缺口 "
+            f"{row['previous_main_fact_note_link_gap_count']} -> "
+            f"{row['main_fact_note_link_gap_count']}，"
             f"已关联附表 {row['previous_linked_note_table_count']} -> "
             f"{row['linked_note_table_count']}"
             f"（{_number(row['linked_note_table_delta_previous']):+.0f}）",

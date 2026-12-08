@@ -146,6 +146,10 @@ FILE_METRIC_NAMES = (
     "diagnostics_complete",
     "result_fingerprint",
     "same_input_result_match",
+    "unique_note_need_unresolved_count",
+    "unique_note_need_unresolved_rate",
+    "main_fact_note_link_gap_count",
+    "main_fact_note_link_gap_rate",
 )
 METRIC_NAMES = (*RUN_METRIC_NAMES, *FILE_METRIC_NAMES)
 
@@ -164,6 +168,10 @@ METRIC_DIRECTIONS: dict[str, str] = {
     "facts_per_100_pages": "higher",
     "note_link_gap_count": "lower",
     "note_link_gap_rate": "lower",
+    "unique_note_need_unresolved_count": "lower",
+    "unique_note_need_unresolved_rate": "lower",
+    "main_fact_note_link_gap_count": "lower",
+    "main_fact_note_link_gap_rate": "lower",
     "note_check_coverage": "higher",
     "main_table_identity_rate": "higher",
     "main_note_resolved_count": "higher",

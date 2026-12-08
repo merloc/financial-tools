@@ -26,7 +26,10 @@ EXTRACTION_METRICS = (
     "ocr_required_acceptance_rate", "ocr_required_error_count",
     "main_table_count", "verified_main_table_count", "main_table_identity_rate",
     "main_note_reference_count", "main_note_resolved_count",
-    "main_note_missing_count", "main_note_resolution_rate",
+    "main_note_missing_count", "unique_note_need_unresolved_count",
+    "unique_note_need_unresolved_rate", "main_fact_note_link_gap_count",
+    "main_fact_note_link_gap_rate", "note_link_gap_count",
+    "main_note_resolution_rate",
     "main_note_checked_count", "main_note_passed_count",
     "main_note_failed_count", "main_note_pass_rate",
     "table_total_candidate_count", "table_total_checked_count",
@@ -132,6 +135,30 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         new_organizer = dict(envelope.diagnostics.get("organizer") or {})
         table_relations = dict(new_organizer.get("table_relations") or {})
         table_summary = dict(table_relations.get("summary") or {})
+        old_table_relations = dict(old_organizer.get("table_relations") or {})
+        old_table_summary = dict(old_table_relations.get("summary") or {})
+        old_unique_unresolved = old_organizer.get(
+            "unique_note_need_unresolved_count"
+        )
+        if old_unique_unresolved is None:
+            old_unique_unresolved = (
+                int(old_table_summary.get("main_note_ambiguous_count") or 0)
+                + int(old_table_summary.get("main_note_missing_count") or 0)
+            )
+        new_unique_unresolved = new_organizer.get(
+            "unique_note_need_unresolved_count"
+        )
+        if new_unique_unresolved is None:
+            new_unique_unresolved = (
+                int(table_summary.get("main_note_ambiguous_count") or 0)
+                + int(table_summary.get("main_note_missing_count") or 0)
+            )
+        old_main_fact_gap = old_organizer.get("main_fact_note_link_gap_count")
+        if old_main_fact_gap is None:
+            old_main_fact_gap = old_organizer.get("note_link_gap_count") or 0
+        new_main_fact_gap = new_organizer.get("main_fact_note_link_gap_count")
+        if new_main_fact_gap is None:
+            new_main_fact_gap = new_organizer.get("note_link_gap_count") or 0
         ledger = list(envelope.coverage.get("reconciliation_items") or [])
         for item in ledger:
             rule_rows.append([
@@ -151,6 +178,10 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             "checks_after": len(envelope.checks),
             "note_gap_before": int(old_organizer.get("note_link_gap_count") or 0),
             "note_gap_after": int(new_organizer.get("note_link_gap_count") or 0),
+            "unique_note_need_unresolved_before": int(old_unique_unresolved or 0),
+            "unique_note_need_unresolved_after": int(new_unique_unresolved or 0),
+            "main_fact_note_link_gap_before": int(old_main_fact_gap or 0),
+            "main_fact_note_link_gap_after": int(new_main_fact_gap or 0),
             "relation_gap_before": int(old_organizer.get("relation_gap_count") or 0),
             "relation_gap_after": int(new_organizer.get("relation_gap_count") or 0),
             "rule_executed": int(
@@ -186,7 +217,10 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             table_summary.get("verified_main_table_count", 0),
             table_summary.get("main_note_reference_count", 0),
             table_summary.get("main_note_resolved_count", 0),
+            table_summary.get("main_note_ambiguous_count", 0),
             table_summary.get("main_note_missing_count", 0),
+            new_unique_unresolved,
+            new_main_fact_gap,
             table_summary.get("table_total_candidate_count", 0),
             table_summary.get("table_total_checked_count", 0),
             table_summary.get("table_total_passed_count", 0),
@@ -230,7 +264,9 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         writer.writerow([
             "relative_path", "main_table_count", "verified_main_table_count",
             "main_note_reference_count", "main_note_resolved_count",
-            "main_note_missing_count", "table_total_candidate_count",
+            "main_note_ambiguous_count", "main_note_missing_count",
+            "unique_note_need_unresolved_count",
+            "main_fact_note_link_gap_count", "table_total_candidate_count",
             "table_total_checked_count", "table_total_passed_count",
             "table_total_failed_count", "table_total_not_verifiable_count",
             "note_sum_candidate_count", "note_sum_checked_count",
@@ -260,16 +296,18 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         f"- 规则台账行：{len(rule_rows)}",
         f"- 负向/复核用例：{len(negative_rows)}",
         "",
-        "| 文件 | 检查前 | 检查后 | 主表 | 主表已验证 | 主表注号 | 注号已解析 | 表合计已验证 | 表合计通过 | 注号缺口前 | 注号缺口后 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 文件 | 检查后 | 主表注号 | 注号已解析 | 唯一注号未解决前 | 唯一注号未解决后 | 主表事实缺口前 | 主表事实缺口后 | 表合计已验证 | 表合计通过 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in comparisons:
         lines.append(
-            f"| {item['file']} | {item['checks_before']} | {item['checks_after']} | "
-            f"{item['main_table_count']} | {item['verified_main_table_count']} | "
+            f"| {item['file']} | {item['checks_after']} | "
             f"{item['main_note_reference_count']} | {item['main_note_resolved_count']} | "
-            f"{item['table_total_checked_count']} | {item['table_total_passed_count']} | "
-            f"{item['note_gap_before']} | {item['note_gap_after']} |"
+            f"{item['unique_note_need_unresolved_before']} | "
+            f"{item['unique_note_need_unresolved_after']} | "
+            f"{item['main_fact_note_link_gap_before']} | "
+            f"{item['main_fact_note_link_gap_after']} | "
+            f"{item['table_total_checked_count']} | {item['table_total_passed_count']} |"
         )
     (output_dir / "reconciliation_compare.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8",

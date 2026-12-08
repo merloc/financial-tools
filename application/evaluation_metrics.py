@@ -408,7 +408,22 @@ class MetricEvaluator:
                 for fact in envelope.facts
             )
         linked_main = _int(note.get("linked_main_fact_count"))
-        note_gap = _int(organizer.get("note_link_gap_count"))
+        main_fact_note_link_gap = organizer.get("main_fact_note_link_gap_count")
+        if main_fact_note_link_gap is None:
+            main_fact_note_link_gap = organizer.get("note_link_gap_count")
+        main_fact_note_link_gap = _int(main_fact_note_link_gap)
+        unique_note_need_unresolved = organizer.get(
+            "unique_note_need_unresolved_count"
+        )
+        if unique_note_need_unresolved is None:
+            unique_note_need_unresolved = (
+                _int(table_summary.get("main_note_ambiguous_count"))
+                + _int(table_summary.get("main_note_missing_count"))
+            )
+        unique_note_need_unresolved = _int(unique_note_need_unresolved)
+        main_note_reference_count = _int(
+            table_summary.get("main_note_reference_count")
+        )
         relation_gap = _int(organizer.get("relation_gap_count"))
         note_checks = _int(organizer.get("note_check_count"))
         note_internal = _int(organizer.get("note_internal_check_count"))
@@ -601,8 +616,22 @@ class MetricEvaluator:
             "note_subtotal_count": _metric("note_subtotal_count", _int(note.get("note_subtotal_count"))),
             "note_total_count": _metric("note_total_count", _int(note.get("note_total_count"))),
             "linked_main_fact_count": _metric("linked_main_fact_count", linked_main),
-            "note_link_gap_count": _metric("note_link_gap_count", note_gap),
-            "note_link_gap_rate": _rate("note_link_gap_rate", note_gap, note_gap + linked_main),
+            "main_fact_note_link_gap_count": _metric(
+                "main_fact_note_link_gap_count", main_fact_note_link_gap,
+            ),
+            "main_fact_note_link_gap_rate": _rate(
+                "main_fact_note_link_gap_rate",
+                main_fact_note_link_gap,
+                main_fact_note_link_gap + linked_main,
+            ),
+            "note_link_gap_count": _metric(
+                "note_link_gap_count", main_fact_note_link_gap,
+            ),
+            "note_link_gap_rate": _rate(
+                "note_link_gap_rate",
+                main_fact_note_link_gap,
+                main_fact_note_link_gap + linked_main,
+            ),
             "note_table_per_note_head": _rate("note_table_per_note_head", note_tables, note_heads),
             "note_discovered": _metric("note_discovered", note_heads > 0),
             "note_facts_present": _metric("note_facts_present", note_facts > 0),
@@ -647,7 +676,9 @@ class MetricEvaluator:
             ),
             "check_density": _rate("check_density", check_count, pages or 0),
             "note_check_coverage": _rate(
-                "note_check_coverage", note_checks, note_checks + note_gap,
+                "note_check_coverage",
+                note_checks,
+                note_checks + main_fact_note_link_gap,
             ),
             "main_table_count": table_metric("main_table_count"),
             "verified_main_table_count": table_metric("verified_main_table_count"),
@@ -659,6 +690,16 @@ class MetricEvaluator:
             "main_note_reference_count": table_metric("main_note_reference_count"),
             "main_note_resolved_count": table_metric("main_note_resolved_count"),
             "main_note_missing_count": table_metric("main_note_missing_count"),
+            "unique_note_need_unresolved_count": _metric(
+                "unique_note_need_unresolved_count",
+                unique_note_need_unresolved,
+                status=table_metric_status,
+            ),
+            "unique_note_need_unresolved_rate": _rate(
+                "unique_note_need_unresolved_rate",
+                unique_note_need_unresolved,
+                main_note_reference_count,
+            ),
             "main_note_resolution_rate": table_metric(
                 "main_note_resolution_rate",
                 numerator=_int(table_summary.get("main_note_resolved_count")),
@@ -832,6 +873,26 @@ METRIC_DEFINITIONS: dict[str, dict[str, str]] = {
     "concept_unknown_rate": {"formula": "concept_unknown_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "low_confidence_rate": {"formula": "low_confidence_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "note_link_gap_rate": {"formula": "note_link_gap_count / (note_link_gap_count + linked_main_fact_count)", "denominator": "缺口数与关联数之和", "zero_policy": "N/A"},
+    "unique_note_need_unresolved_count": {
+        "formula": "main_note_ambiguous_count + main_note_missing_count",
+        "denominator": "无",
+        "zero_policy": "0",
+    },
+    "unique_note_need_unresolved_rate": {
+        "formula": "unique_note_need_unresolved_count / main_note_reference_count",
+        "denominator": "main_note_reference_count",
+        "zero_policy": "N/A",
+    },
+    "main_fact_note_link_gap_count": {
+        "formula": "未找到可执行附注合计的主表事实键数",
+        "denominator": "无",
+        "zero_policy": "0",
+    },
+    "main_fact_note_link_gap_rate": {
+        "formula": "main_fact_note_link_gap_count / (main_fact_note_link_gap_count + linked_main_fact_count)",
+        "denominator": "main_fact_note_link_gap_count + linked_main_fact_count",
+        "zero_policy": "N/A",
+    },
     "note_check_coverage": {"formula": "note_check_count / (note_check_count + note_link_gap_count)", "denominator": "note_check_count + note_link_gap_count", "zero_policy": "N/A"},
     "check_density": {"formula": "check_count / page_count", "denominator": "page_count", "zero_policy": "N/A"},
     "result_fingerprint": {"formula": "canonical facts/checks/catalog/coverage 的稳定 SHA-256", "denominator": "无", "zero_policy": "incomplete"},

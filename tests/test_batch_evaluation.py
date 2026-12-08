@@ -120,6 +120,20 @@ def make_result(*, run_id="run", bound_rate=0.5, conclusion="一致", acceptance
         "numeric_check_count": MetricValue("numeric_check_count", 1),
         "main_statement_count": MetricValue("main_statement_count", 1),
         "note_link_gap_count": MetricValue("note_link_gap_count", 0),
+        "unique_note_need_unresolved_count": MetricValue(
+            "unique_note_need_unresolved_count", 1,
+        ),
+        "unique_note_need_unresolved_rate": MetricValue(
+            "unique_note_need_unresolved_rate", 0.5,
+            numerator=1, denominator=2,
+        ),
+        "main_fact_note_link_gap_count": MetricValue(
+            "main_fact_note_link_gap_count", 3,
+        ),
+        "main_fact_note_link_gap_rate": MetricValue(
+            "main_fact_note_link_gap_rate", 1.0,
+            numerator=3, denominator=3,
+        ),
         "pending_cell_count": MetricValue("pending_cell_count", 0),
         "note_pending_count": MetricValue("note_pending_count", 0),
         "result_fingerprint": MetricValue("result_fingerprint", stable_result_fingerprint(envelope)),
@@ -202,9 +216,49 @@ class BatchInventoryAndMetricTests(unittest.TestCase):
             "generic_amount_cells": [],
         }
         metrics = MetricEvaluator().file_metrics(source, make_envelope())
-        for name in ("bound_rate", "pending_rate", "facts_per_100_pages", "note_link_gap_rate"):
+        for name in (
+            "bound_rate", "pending_rate", "facts_per_100_pages",
+            "note_link_gap_rate", "unique_note_need_unresolved_rate",
+            "main_fact_note_link_gap_rate",
+        ):
             self.assertEqual("not_applicable", metrics[name].status)
             self.assertIsNone(metrics[name].value)
+
+    def test_unique_note_gap_and_main_fact_gap_have_independent_denominators(self):
+        source = {
+            "pages": 1,
+            "diagnostics": {
+                "input": {"sha256": "x", "size_bytes": 1},
+                "organizer": {
+                    "unique_note_need_unresolved_count": 1,
+                    "main_fact_note_link_gap_count": 3,
+                    "note_link_gap_count": 3,
+                    "table_relations": {"summary": {
+                        "main_note_reference_count": 2,
+                        "main_note_resolved_count": 1,
+                        "main_note_ambiguous_count": 0,
+                        "main_note_missing_count": 1,
+                    }},
+                },
+                "note_fact_producer": {"linked_main_fact_count": 1},
+            },
+            "generic_extraction": {"counts": {"amount_cells": 0}},
+            "generic_amount_cells": [],
+        }
+
+        metrics = MetricEvaluator().file_metrics(source, make_envelope())
+
+        self.assertEqual(
+            1, metrics["unique_note_need_unresolved_count"].value,
+        )
+        self.assertEqual(0.5, metrics["unique_note_need_unresolved_rate"].value)
+        self.assertEqual(2, metrics["unique_note_need_unresolved_rate"].denominator)
+        self.assertEqual(
+            3, metrics["main_fact_note_link_gap_count"].value,
+        )
+        self.assertEqual(0.75, metrics["main_fact_note_link_gap_rate"].value)
+        self.assertEqual(4, metrics["main_fact_note_link_gap_rate"].denominator)
+        self.assertEqual(3, metrics["note_link_gap_count"].value)
 
     def test_fingerprint_ignores_task_and_source_identity(self):
         first = make_envelope(source_id="source-a")
@@ -468,10 +522,21 @@ class BatchExportTests(unittest.TestCase):
                 "negative_cases.csv",
             ):
                 self.assertTrue((output / name).is_file(), name)
-            quality_rows = list(csv.DictReader(
-                (output / "reconciliation_quality.csv").open(encoding="utf-8-sig")
-            ))
+            with (output / "reconciliation_quality.csv").open(
+                encoding="utf-8-sig",
+            ) as stream:
+                quality_rows = list(csv.DictReader(stream))
             self.assertEqual("A11", quality_rows[0]["reference_id"])
+            with (output / "file_results.csv").open(
+                encoding="utf-8-sig",
+            ) as stream:
+                file_rows = list(csv.DictReader(stream))
+            self.assertEqual(
+                "1", file_rows[0]["unique_note_need_unresolved_count"],
+            )
+            self.assertEqual(
+                "3", file_rows[0]["main_fact_note_link_gap_count"],
+            )
             payload = json.loads(Path(json_artifact.path).read_text(encoding="utf-8"))
             self.assertEqual("run", payload["report"]["run_id"])
             self.assertEqual("未提供", payload["report"]["acceptance"]["accuracy_reason"][:3])
@@ -483,6 +548,15 @@ class BatchExportTests(unittest.TestCase):
             checks = list(workbook["检查项"].values)
             self.assertEqual("BS-1", checks[1][1])
             self.assertEqual("A11", list(workbook["规则台账"].values)[1][1])
+            summary = list(workbook["批次汇总"].values)
+            self.assertIn(
+                "unique_note_need_unresolved_count=1",
+                summary[1][9],
+            )
+            self.assertIn(
+                "main_fact_note_link_gap_count=3",
+                summary[1][9],
+            )
             self.assertIn("批量抽取验收报告", Path(markdown_artifact.path).read_text(encoding="utf-8"))
 
 

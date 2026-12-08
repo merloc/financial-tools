@@ -47,12 +47,13 @@ _DATA_KEYS = frozenset({
     "note_internal_check_count", "movement_check_count", "consistent_count",
     "inconsistent_count", "review_count", "unexecutable_count", "bound_rate",
     "coverage_status", "relation_gap_count", "note_link_gap_count",
+    "unique_note_need_unresolved_count", "main_fact_note_link_gap_count",
     "period_unbound_count", "scope_unbound_count", "unit_unbound_count",
     "source_conflict_count", "method", "page", "group", "reason_code",
     "extracted_main_table_count", "known_main_table_count",
     "extracted_note_table_count", "linked_note_table_count",
     "main_note_reference_count", "main_note_resolved_count",
-    "main_note_missing_count",
+    "main_note_ambiguous_count", "main_note_missing_count",
 })
 
 _LIST_DATA_KEYS = frozenset({

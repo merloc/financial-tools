@@ -534,6 +534,66 @@ class R2TableRelationTests(unittest.TestCase):
         )
         self.assertEqual(1, metrics["main_note_reference_count"].value)
         self.assertEqual(0, metrics["main_note_resolved_count"].value)
+        self.assertEqual(
+            1,
+            envelope.diagnostics["organizer"]["unique_note_need_unresolved_count"],
+        )
+        self.assertEqual(
+            1,
+            envelope.diagnostics["organizer"]["main_fact_note_link_gap_count"],
+        )
+        self.assertEqual(
+            envelope.diagnostics["organizer"]["main_fact_note_link_gap_count"],
+            envelope.diagnostics["organizer"]["note_link_gap_count"],
+        )
+        self.assertEqual(1, metrics["unique_note_need_unresolved_count"].value)
+        self.assertEqual(1, metrics["main_fact_note_link_gap_count"].value)
+
+    def test_unique_note_gap_and_main_fact_gap_are_split_in_organizer(self):
+        main_facts = [
+            _fact(
+                concept, 100, fact_id=f"main-{concept}", table_id="MAIN-BS",
+                row=index, note_reference="9", label=str(concept),
+            )
+            for index, concept in enumerate(("bs-cash", "bs-inventory", "bs-loan"))
+        ]
+
+        envelope = DataOrganizerProducer().produce(ProcessingContext(
+            task_id="task",
+            source={"id": "src", "name": "sample.pdf", "status": "done"},
+            stage="reconciliation",
+            fact_collection=FactCollection(main_facts),
+        ))
+
+        organizer = envelope.diagnostics["organizer"]
+        table_summary = organizer["table_relations"]["summary"]
+        self.assertEqual(1, table_summary["main_note_reference_count"])
+        self.assertEqual(1, table_summary["main_note_missing_count"])
+        self.assertEqual(1, organizer["unique_note_need_unresolved_count"])
+        self.assertEqual(3, organizer["main_fact_note_link_gap_count"])
+        self.assertEqual(
+            organizer["main_fact_note_link_gap_count"],
+            organizer["note_link_gap_count"],
+        )
+        self.assertEqual(
+            1, envelope.coverage["unique_note_need_unresolved_count"],
+        )
+        self.assertEqual(
+            3, envelope.coverage["main_fact_note_link_gap_count"],
+        )
+
+        metrics = MetricEvaluator().file_metrics(
+            {
+                "diagnostics": {
+                    "input": {"sha256": "hash"},
+                    "organizer": organizer,
+                },
+            },
+            envelope,
+        )
+        self.assertEqual(1, metrics["unique_note_need_unresolved_count"].value)
+        self.assertEqual(3, metrics["main_fact_note_link_gap_count"].value)
+        self.assertEqual(3, metrics["note_link_gap_count"].value)
 
     def test_batch_artifacts_include_table_relation_ledgers(self):
         main = _fact(

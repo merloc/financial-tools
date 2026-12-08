@@ -29,7 +29,10 @@ SUPPORTED_SCOPES = ("run", "file", "file_group", "baseline_delta")
 SUPPORTED_SEVERITIES = ("fail", "warn", "info", "skip")
 LOWER_IS_BETTER = {
     "failed_files", "unsupported_files", "total_pending", "pending_rate",
-    "note_link_gap_count", "note_link_gap_rate", "concept_unknown_rate",
+    "note_link_gap_count", "note_link_gap_rate",
+    "unique_note_need_unresolved_count", "unique_note_need_unresolved_rate",
+    "main_fact_note_link_gap_count", "main_fact_note_link_gap_rate",
+    "concept_unknown_rate",
     "low_confidence_rate", "invalid_amount_cell_count", "period_unbound_rate",
     "scope_unbound_rate", "currency_unbound_rate", "unit_unbound_rate",
     "review_required_count", "relation_gap_count", "source_conflict_count",

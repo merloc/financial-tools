@@ -143,7 +143,20 @@ class DataOrganizer:
             book, source_id=source_id, source_name=source_name,
             relation_checks=checks,
         )
-        coverage["table_relations"] = dict(table_relations.summary)
+        table_relation_summary = dict(table_relations.summary)
+        coverage["table_relations"] = dict(table_relation_summary)
+        unique_note_need_unresolved_count = (
+            int(table_relation_summary.get("main_note_ambiguous_count") or 0)
+            + int(table_relation_summary.get("main_note_missing_count") or 0)
+        )
+        main_fact_note_link_gap_count = (
+            len(note_gaps) if stage != "extraction" else 0
+        )
+        coverage["unique_note_need_unresolved_count"] = (
+            unique_note_need_unresolved_count
+        )
+        coverage["main_fact_note_link_gap_count"] = main_fact_note_link_gap_count
+        coverage["note_link_gap_count"] = main_fact_note_link_gap_count
         compact_ledger = compact_rule_ledger(rule_ledger)
         coverage["reconciliation_items"] = compact_ledger
         coverage["reconciliation_summary"] = rule_ledger_summary
@@ -180,7 +193,15 @@ class DataOrganizer:
             "candidate_decision_count": len(candidate_decisions),
             "relation_gap_count": len(relation_gaps) if stage != "extraction" else 0,
             "relation_gaps": relation_gaps[:20] if stage != "extraction" else [],
-            "note_link_gap_count": len(note_gaps) if stage != "extraction" else 0,
+            "main_note_ambiguous_count": int(
+                table_relation_summary.get("main_note_ambiguous_count") or 0
+            ),
+            "unique_note_need_unresolved_count": unique_note_need_unresolved_count,
+            "main_fact_note_link_gap_count": main_fact_note_link_gap_count,
+            "main_fact_note_link_gaps": (
+                note_gaps[:20] if stage != "extraction" else []
+            ),
+            "note_link_gap_count": main_fact_note_link_gap_count,
             "note_link_gaps": note_gaps[:20] if stage != "extraction" else [],
             "rules": self.rules_meta,
             "reconciliation_catalog": self.reconciliation_catalog_meta,

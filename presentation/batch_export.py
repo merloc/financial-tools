@@ -421,7 +421,9 @@ def _write_csv_files(
                 "main_note_resolved_count", "main_note_missing_count",
                 "main_note_resolution_rate", "main_note_checked_count",
                 "main_note_passed_count", "main_note_failed_count",
-                "main_note_pass_rate", "table_total_candidate_count",
+                "main_note_pass_rate", "unique_note_need_unresolved_count",
+                "unique_note_need_unresolved_rate", "main_fact_note_link_gap_count",
+                "main_fact_note_link_gap_rate", "table_total_candidate_count",
                 "table_total_checked_count", "table_total_passed_count",
                 "table_total_failed_count", "table_total_not_verifiable_count",
                 "table_total_check_coverage", "table_total_pass_rate",
@@ -622,9 +624,13 @@ def _write_xlsx(
             file.page_count, file.duration_seconds,
             file.metrics.get("fact_count").value if file.metrics.get("fact_count") else None,
             file.metrics.get("check_count").value if file.metrics.get("check_count") else None,
-            "bound_rate={}; note_link_gap_count={}; review_required_count={}".format(
+            ("bound_rate={}; unique_note_need_unresolved_count={}; "
+             "main_fact_note_link_gap_count={}; review_required_count={}").format(
                 file.metrics.get("bound_rate").value if file.metrics.get("bound_rate") else None,
-                file.metrics.get("note_link_gap_count").value if file.metrics.get("note_link_gap_count") else None,
+                file.metrics.get("unique_note_need_unresolved_count").value
+                if file.metrics.get("unique_note_need_unresolved_count") else None,
+                file.metrics.get("main_fact_note_link_gap_count").value
+                if file.metrics.get("main_fact_note_link_gap_count") else None,
                 file.metrics.get("review_required_count").value if file.metrics.get("review_required_count") else None,
             ),
             file.acceptance_status, file.error,
@@ -750,17 +756,22 @@ def _markdown_bytes(view: BatchReportView) -> bytes:
         "",
         "## 文件结果",
         "",
-        "| 文件 | 状态 | 页数 | 事实 | 检查项 | 绑定率 | 验收 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+        "| 文件 | 状态 | 页数 | 事实 | 检查项 | 绑定率 | 唯一注号未解决 | 主表事实缺口 | 验收 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for file in view.files:
         fact_count = file.metrics.get("fact_count")
         check_count = file.metrics.get("check_count")
         bound_rate = file.metrics.get("bound_rate")
+        unique_note_gap = file.metrics.get("unique_note_need_unresolved_count")
+        fact_link_gap = file.metrics.get("main_fact_note_link_gap_count")
         lines.append(
             f"| {file.relative_path} | {file.status} | {file.page_count or ''} | "
             f"{fact_count.value if fact_count else ''} | {check_count.value if check_count else ''} | "
-            f"{bound_rate.value if bound_rate else ''} | {file.acceptance_status} |"
+            f"{bound_rate.value if bound_rate else ''} | "
+            f"{unique_note_gap.value if unique_note_gap else ''} | "
+            f"{fact_link_gap.value if fact_link_gap else ''} | "
+            f"{file.acceptance_status} |"
         )
     lines.extend(["", "## 失败与警告", ""])
     entries = [*view.failures, *view.warnings]

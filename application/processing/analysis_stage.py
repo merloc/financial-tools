@@ -87,6 +87,28 @@ class AnalysisStage:
         bound = sum(cell.status == "bound" for cell in cells)
         def unresolved(field: str) -> int:
             return sum(cell.status != "bound" and not getattr(cell, field, None) for cell in cells)
+        main_note_reference_count = int(
+            table_summary.get("main_note_reference_count") or 0
+        )
+        main_note_resolved_count = int(
+            table_summary.get("main_note_resolved_count") or 0
+        )
+        main_note_ambiguous_count = int(
+            table_summary.get("main_note_ambiguous_count") or 0
+        )
+        main_note_missing_count = int(
+            table_summary.get("main_note_missing_count") or 0
+        )
+        unique_note_need_unresolved_count = int(
+            diagnostics.get("unique_note_need_unresolved_count")
+            if diagnostics.get("unique_note_need_unresolved_count") is not None
+            else main_note_ambiguous_count + main_note_missing_count
+        )
+        main_fact_note_link_gap_count = int(
+            diagnostics.get("main_fact_note_link_gap_count")
+            if diagnostics.get("main_fact_note_link_gap_count") is not None
+            else diagnostics.get("note_link_gap_count") or 0
+        )
         emit_safely(emitter, "analysis.summary", data={
             "page_count": len(generic.pages),
             "readable_pages": len(generic.pages) - methods.get(UNREADABLE, 0),
@@ -111,7 +133,9 @@ class AnalysisStage:
             "bound_rate": round(bound / len(cells), 6) if cells else 0.0,
             "coverage_status": str(envelope.coverage.get("status") or ""),
             "relation_gap_count": int(diagnostics.get("relation_gap_count") or 0),
-            "note_link_gap_count": int(diagnostics.get("note_link_gap_count") or 0),
+            "unique_note_need_unresolved_count": unique_note_need_unresolved_count,
+            "main_fact_note_link_gap_count": main_fact_note_link_gap_count,
+            "note_link_gap_count": main_fact_note_link_gap_count,
             "period_unbound_count": unresolved("period"),
             "scope_unbound_count": unresolved("scope"),
             "unit_unbound_count": unresolved("unit"),
@@ -120,15 +144,10 @@ class AnalysisStage:
             "known_main_table_count": len(known_main_tables),
             "extracted_note_table_count": len(note_tables),
             "linked_note_table_count": len(linked_note_tables),
-            "main_note_reference_count": int(
-                table_summary.get("main_note_reference_count") or 0
-            ),
-            "main_note_resolved_count": int(
-                table_summary.get("main_note_resolved_count") or 0
-            ),
-            "main_note_missing_count": int(
-                table_summary.get("main_note_missing_count") or 0
-            ),
+            "main_note_reference_count": main_note_reference_count,
+            "main_note_resolved_count": main_note_resolved_count,
+            "main_note_ambiguous_count": main_note_ambiguous_count,
+            "main_note_missing_count": main_note_missing_count,
             "main_table_locations": [page_range_label(row) for row in main_tables],
             "known_main_table_locations": [
                 page_range_label(row) for row in known_main_tables
