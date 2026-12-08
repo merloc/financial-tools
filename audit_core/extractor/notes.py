@@ -855,6 +855,13 @@ def _target_score(main, fact) -> int:
         score += 30
     if note_label == main_label:
         score += 20
+    if note_label in {
+        "净额", "账面价值", "账面净值", "期末余额", "年末余额",
+        "合计", "小计", "本期合计", "本年合计",
+    }:
+        score += 40
+    elif note_label == "公允价值":
+        score += 10
     if any(
         marker in note_label and marker not in main_label
         for marker in _TARGET_MOVEMENT_MARKERS
@@ -1038,14 +1045,7 @@ def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
             "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
             "合计", "小计",
         }
-        table_has_current_year = any(
-            str(default_year) in str(row.label or "")
-            for row in table.rows
-        ) or any(
-            str(default_year) in " ".join(column.header_texts or [])
-            for column in table.columns
-        )
-        if current_year and terminal_label and table_has_current_year:
+        if current_year and terminal_label:
             return {
                 "year": str(current_year),
                 "kind": period_kind,

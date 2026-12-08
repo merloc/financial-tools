@@ -117,7 +117,7 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertEqual(("2025", "as_of"), (
             terminal_period["year"], terminal_period["kind"],
         ))
-        self.assertEqual("report_year_two_column", terminal_basis)
+        self.assertEqual("report_year_terminal_label", terminal_basis)
 
     def test_note_tables_are_discovered_with_scope_note_number_and_total_roles(self):
         page = _note_page()
@@ -367,6 +367,61 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertEqual(1, len(linked))
         self.assertIn("2025年12月31日", linked[0].evidence["raw_label"])
         self.assertEqual(Decimal("200"), linked[0].value)
+
+    def test_note_target_prefers_net_amount_over_fair_value(self):
+        page = DocumentPage(
+            page_number=174,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 60, 300, 16),
+                _word("11.投资性房地产", 70, 90, 220, 16),
+                _word("净额", 70, 125, 60, 14),
+                _word("2025年12月31日", 470, 155, 120, 14),
+                _word("11,702", 500, 155, 70, 14),
+                _word("公允价值", 70, 190, 80, 14),
+                _word("2025年12月31日", 470, 220, 120, 14),
+                _word("14,345", 500, 220, 70, 14),
+            ],
+        )
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-investment-property",
+            raw_amount="11,702",
+            value=Decimal("11702"),
+            period=Period("as_of", as_of="2025-12-31"),
+            evidence={
+                **original.evidence,
+                "note_reference": "10(11)",
+                "note_child_reference": "11",
+                "raw_label": "投资性房地产",
+                "standard_label": "投资性房地产",
+            },
+        )
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[174],
+            main_facts=[main],
+            meta={"company": "test", "year": "2025",
+                  "profile_currency": "人民币", "profile_unit": "百万元"},
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+        linked = [
+            fact for fact in facts
+            if any(
+                link.get("main_fact_id") == main.id
+                for link in fact.evidence.get("note_links") or []
+            )
+        ]
+        self.assertEqual(1, diagnostics["linked_main_fact_count"])
+        self.assertEqual("净额", linked[0].evidence["raw_label"])
+        self.assertEqual(Decimal("11702"), linked[0].value)
 
     def test_note_total_links_to_main_fact_by_metadata(self):
         page = _note_page()
