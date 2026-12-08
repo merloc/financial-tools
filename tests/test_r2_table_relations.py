@@ -39,6 +39,7 @@ def _fact(
     source_type="GENERIC_TABLE",
     measure_role="reported_amount",
     note_reference="",
+    note_child="",
     label=None,
     components=(),
     period_year="2025",
@@ -60,6 +61,7 @@ def _fact(
         "column_index": column,
         "column_headers": [f"{period_year}年"],
         "note_reference": note_reference,
+        "note_child_reference": note_child,
         "row_role": row_role,
         "row_level": row_level,
         "parent_row": parent_row,
@@ -301,6 +303,155 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual(1, report.summary["main_note_missing_count"])
         self.assertEqual(3, report.summary["linked_note_table_count"])
         self.assertEqual(0, report.summary["main_note_checked_count"])
+
+    def test_child_note_reference_does_not_fall_back_to_parent_or_sibling(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        parent_note = _fact(
+            "bs-cash", 100, fact_id="parent-note", table_id="NOTE-10",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", row_role="total",
+            label="合计", table_title="货币资金",
+        )
+        sibling_note = _fact(
+            "bs-cash", 999, fact_id="sibling-note", table_id="NOTE-10-2",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="2",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, parent_note, sibling_note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("missing", row["resolution_status"])
+        self.assertEqual("note_total_missing", row["missing_reasons"][0])
+        self.assertEqual([], report.main_note_checks)
+
+    def test_parent_only_main_requires_unique_parent_candidate(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10", label="货币资金",
+        )
+        child_a = _fact(
+            "bs-cash", 100, fact_id="child-a", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+        child_b = _fact(
+            "bs-cash", 200, fact_id="child-b", table_id="NOTE-10-2",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="2",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, child_a, child_b])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("ambiguous", row["resolution_status"])
+        self.assertEqual("parent_number_multiple", row["reference_match_basis"])
+        self.assertEqual(2, len(row["note_family_ids"]))
+        self.assertEqual([], report.main_note_checks)
+
+    def test_parent_only_main_uses_unique_note_family_with_child_metadata(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10", label="货币资金",
+        )
+        note = _fact(
+            "bs-cash", 100, fact_id="note", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("parent_number_unique", row["reference_match_basis"])
+        self.assertEqual("passed", row["comparison_status"])
+
+    def test_exact_child_path_uses_title_to_choose_among_same_path_nodes(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        cash_note = _fact(
+            "bs-cash", 100, fact_id="cash-note", table_id="NOTE-10-1-A",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+        other_note = _fact(
+            "bs-cash", 999, fact_id="other-note", table_id="NOTE-10-1-B",
+            scope="母公司",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="其他资产",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, cash_note, other_note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("note_path_and_title", row["reference_match_basis"])
+        self.assertEqual("passed", row["comparison_status"])
+
+    def test_catalog_child_reference_resolves_exact_main_child_path(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        catalog = [{
+            "table_id": "NOTE-10-1",
+            "page": 20,
+            "title": "货币资金",
+            "statement_type": "附注",
+            "scope": "合并",
+            "currency": "人民币",
+            "unit": "百万元",
+            "context_kind": "note",
+            "note_reference": "10",
+            "note_child_reference": "1",
+            "note_title": "货币资金",
+            "context_path": ["附注", "10", "1"],
+            "row_count": 2,
+            "column_count": 2,
+            "periods": ["2025"],
+            "note_reference_row_count": 0,
+            "status": "structure_recovered",
+            "confidence": 0.9,
+            "reasons": [],
+            "evidence_pages": [20],
+        }]
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection(
+                [main], diagnostics={"table_catalog": catalog},
+            )),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("note_path_unique", row["reference_match_basis"])
+        self.assertEqual(1, report.summary["linked_note_table_count"])
+        self.assertEqual("not_verifiable", row["comparison_status"])
 
     def test_registered_relation_check_is_projected_as_table_total_evidence(self):
         total = _fact(

@@ -586,19 +586,26 @@ def _note_total_index(
 ) -> tuple[
     dict[tuple[Any, ...], list[AmountFact]],
     dict[tuple[Any, ...], list[AmountFact]],
+    dict[tuple[Any, ...], list[AmountFact]],
     dict[str, AmountFact],
 ]:
     exact: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
+    parent_loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     linked: dict[str, AmountFact] = {}
     for fact in note_facts:
         if fact.measure_role != "note_total":
             continue
         evidence = _evidence(fact)
         note_reference = str(evidence.get("note_reference") or "")
+        parent_reference, parsed_child = parse_reference(note_reference)
+        child_reference = parse_reference(
+            evidence.get("note_child_reference")
+        )[0] or parsed_child
+        parent_reference = parent_reference or note_reference
         key_base = (
-            note_reference,
-            str(evidence.get("note_child_reference") or ""),
+            parent_reference,
+            child_reference,
             str(fact.scope or "unknown"),
             period_key(fact.period),
             fact.concept_id,
@@ -607,11 +614,16 @@ def _note_total_index(
         )
         exact[key_base].append(fact)
         loose[key_base[:4] + (str(fact.currency or ""), str(fact.unit or ""))].append(fact)
+        parent_loose[
+            (parent_reference,)
+            + key_base[2:4]
+            + (fact.concept_id, str(fact.currency or ""), str(fact.unit or ""))
+        ].append(fact)
         for link in evidence.get("note_links") or []:
             main_id = str(link.get("main_fact_id") or "")
             if main_id:
                 linked[main_id] = fact
-    return exact, loose, linked
+    return exact, loose, parent_loose, linked
 
 
 def _normalized_note_title(fact: AmountFact) -> str:
@@ -622,12 +634,10 @@ def _normalized_note_title(fact: AmountFact) -> str:
 
 def _reference_parts(value: Any) -> tuple[str, str]:
     text = _compact(value)
-    match = re.search(r"(\d{1,3})(?:\s*[（(](\d{1,3})[）)])?", text)
-    if not match:
+    parent, child = parse_reference(text)
+    if not parent:
         return text, text
-    parent = match.group(1)
-    child = match.group(2) or ""
-    return parent, f"{parent}({child})" if child else parent
+    return parent, combine_reference(parent, child)
 
 
 def _normalized_title(value: Any) -> str:
@@ -665,7 +675,12 @@ def _note_reference_index(
         if family is None or family.role != "note":
             continue
         reference = str(table.get("note_reference") or "")
-        parent, full = _reference_parts(reference)
+        parent, parsed_child = parse_reference(reference)
+        child = parse_reference(table.get("note_child_reference"))[0] or parsed_child
+        if parent:
+            full = combine_reference(parent, child)
+        else:
+            parent, full = _reference_parts(reference)
         for value in {parent, full}:
             if value:
                 references[value].add(family_id)
@@ -678,13 +693,12 @@ def _note_reference_index(
             continue
         evidence = _evidence(fact)
         parent, full = _reference_parts(evidence.get("note_reference"))
-        child_reference = str(evidence.get("note_child_reference") or "")
-        for value in {
-            parent,
-            full,
-            child_reference,
-            combine_reference(parent, child_reference) if child_reference else "",
-        }:
+        child_reference = parse_reference(
+            evidence.get("note_child_reference")
+        )[0] or parse_reference(evidence.get("note_reference"))[1]
+        if parent and child_reference:
+            full = combine_reference(parent, child_reference)
+        for value in {parent, full}:
             if value:
                 references[value].add(family_id)
         for value in (
@@ -719,7 +733,7 @@ def _main_note_rows(
     references: dict[str, set[str]],
     family_titles: dict[str, set[str]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    exact, loose, linked = _note_total_index(note_facts)
+    exact, loose, parent_loose, linked = _note_total_index(note_facts)
     usage: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     for main in main_facts:
@@ -733,42 +747,46 @@ def _main_note_rows(
         main_child_reference = str(
             evidence.get("note_child_reference") or parsed_child
         ).strip()
-        if full_reference != parent_reference:
+        if parent_reference and main_child_reference:
+            full_reference = combine_reference(parent_reference, main_child_reference)
+        if main_child_reference:
             referenced_families = set(references.get(full_reference, set()))
-            if not referenced_families:
-                referenced_families = set(references.get(parent_reference, set()))
         else:
             referenced_families = set(references.get(parent_reference, set()))
         note_family = ""
         note_family_ids: list[str] = []
         reference_status = "missing"
         reference_basis = ""
-        if full_reference != parent_reference and referenced_families:
-            note_family_ids = sorted(referenced_families)
-            note_family = note_family_ids[0]
-            reference_status = "resolved"
-            reference_basis = "note_number_unique"
-        elif len(referenced_families) == 1:
+        if len(referenced_families) == 1:
             note_family = next(iter(referenced_families))
             note_family_ids = [note_family]
             reference_status = "resolved"
-            reference_basis = "note_number_unique"
+            reference_basis = (
+                "note_path_unique"
+                if main_child_reference else "parent_number_unique"
+            )
         elif len(referenced_families) > 1:
-            title_matches = [
-                family_id for family_id in referenced_families
-                if any(
-                    _main_label_matches_title(main, title)
-                    for title in family_titles.get(family_id, set())
-                )
-            ]
-            if len(title_matches) == 1:
-                note_family = title_matches[0]
-                note_family_ids = [note_family]
-                reference_status = "resolved"
-                reference_basis = "note_number_and_title"
+            if main_child_reference:
+                title_matches = [
+                    family_id for family_id in referenced_families
+                    if any(
+                        _main_label_matches_title(main, title)
+                        for title in family_titles.get(family_id, set())
+                    )
+                ]
+                if len(title_matches) == 1:
+                    note_family = title_matches[0]
+                    note_family_ids = [note_family]
+                    reference_status = "resolved"
+                    reference_basis = "note_path_and_title"
+                else:
+                    note_family_ids = sorted(referenced_families)
+                    reference_status = "ambiguous"
+                    reference_basis = "note_path_multiple"
             else:
+                note_family_ids = sorted(referenced_families)
                 reference_status = "ambiguous"
-                reference_basis = "note_number_multiple"
+                reference_basis = "parent_number_multiple"
 
         linked_note = linked.get(main.id)
         candidate_facts: list[AmountFact] = []
@@ -821,6 +839,23 @@ def _main_note_rows(
                     candidate_facts = loose_candidates
                     if len(loose_candidates) == 1:
                         note_fact = loose_candidates[0]
+            if not candidate_facts and not main_child_reference:
+                parent_key = (
+                    parent_reference,
+                    str(main.scope or "unknown"),
+                    period_key(main.period),
+                    main.concept_id,
+                    str(main.currency or ""),
+                    str(main.unit or ""),
+                )
+                candidate_facts = parent_loose.get(parent_key, [])
+                if target_families:
+                    candidate_facts = [
+                        fact for fact in candidate_facts
+                        if family_by_fact_id.get(fact.id, "") in target_families
+                    ]
+                if len(candidate_facts) == 1:
+                    note_fact = candidate_facts[0]
         comparison_status = "not_verifiable"
         missing_reasons: list[str] = []
         difference = None

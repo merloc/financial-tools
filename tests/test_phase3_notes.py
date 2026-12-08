@@ -5,7 +5,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from audit_core.contracts.document import DocumentPage
-from audit_core.extractor.notes import discover_note_heads, extract_note_facts, extract_note_tables
+from audit_core.extractor.notes import (
+    _main_fallback,
+    discover_note_heads,
+    extract_note_facts,
+    extract_note_tables,
+)
 from audit_core.facts import AmountFact, Period
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -203,6 +208,72 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertFalse(any(item.concept_id == "bs-deferred-tax-assets" for item in totals))
         self.assertFalse(any(item.evidence.get("note_links") for item in totals))
         self.assertEqual(0, diagnostics["linked_main_fact_count"])
+
+    def test_parent_fallback_does_not_use_main_fact_with_child_reference(self):
+        original = _main_fact()
+        main = replace(
+            original,
+            evidence={
+                **original.evidence,
+                "note_reference": "11",
+                "note_child_reference": "1",
+            },
+        )
+
+        self.assertEqual(
+            ("", ""),
+            _main_fallback([main], "11", "合并", ""),
+        )
+
+    def test_parent_fallback_uses_unique_parent_only_main_concept(self):
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-deferred-tax-assets",
+            evidence={
+                **original.evidence,
+                "note_reference": "11",
+                "note_child_reference": "",
+                "raw_label": "递延所得税资产",
+                "standard_label": "递延所得税资产",
+            },
+        )
+
+        self.assertEqual(
+            ("bs-deferred-tax-assets", "递延所得税资产"),
+            _main_fallback([main], "11", "合并", ""),
+        )
+
+    def test_parent_fallback_rejects_multiple_parent_only_concepts(self):
+        original = _main_fact()
+        first = replace(
+            original,
+            concept_id="bs-cash",
+            evidence={
+                **original.evidence,
+                "note_reference": "11",
+                "note_child_reference": "",
+                "raw_label": "货币资金",
+                "standard_label": "货币资金",
+            },
+        )
+        second = replace(
+            original,
+            id="main-other",
+            concept_id="bs-other-assets",
+            evidence={
+                **original.evidence,
+                "note_reference": "11",
+                "note_child_reference": "",
+                "raw_label": "其他资产",
+                "standard_label": "其他资产",
+            },
+        )
+
+        self.assertEqual(
+            ("", ""),
+            _main_fallback([first, second], "11", "合并", ""),
+        )
 
     def test_child_heading_and_next_page_continuation_are_explicit(self):
         first = _note_page(10)

@@ -703,6 +703,10 @@ def _main_fallback(main_facts, note_reference, scope, child_reference=""):
         for fact in main_facts
         if parse_reference(fact.evidence.get("note_reference"))[0]
         == target_reference[0]
+        and not (
+            parse_reference(fact.evidence.get("note_reference"))[1]
+            or parse_reference(fact.evidence.get("note_child_reference"))[0]
+        )
         and str(fact.scope or "unknown") == scope
         and fact.concept_id
     }
