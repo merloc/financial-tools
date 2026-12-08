@@ -1114,6 +1114,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 basis = "note_title"
                 concept_kind = "canonical"
             reasons = list(cell.reasons)
+            if cell.period.get("year"):
+                reasons = [
+                    reason for reason in reasons
+                    if reason != "period_unbound"
+                ]
             if role in {"note_total", "note_subtotal"} and title_concept[0]:
                 reasons = [
                     reason for reason in reasons
