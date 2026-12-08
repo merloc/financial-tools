@@ -115,12 +115,12 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
     gaps: list[dict[str, Any]] = []
     linked_main_ids: set[str] = set()
     for note_fact in book.facts:
-        if note_fact.measure_role != "note_total":
-            continue
-        note_reference = str(note_fact.evidence.get("note_reference") or "").strip()
         links = list(note_fact.evidence.get("note_links") or [])
         if not links:
             links = [{"main_fact_id": main_id} for main_id in note_fact.evidence.get("linked_main_fact_ids") or []]
+        if note_fact.measure_role != "note_total" and not links:
+            continue
+        note_reference = str(note_fact.evidence.get("note_reference") or "").strip()
         for link in links:
             main_id = str(link.get("main_fact_id") or "")
             main_fact = book.get(str(main_id))

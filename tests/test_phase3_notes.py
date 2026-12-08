@@ -12,7 +12,9 @@ from audit_core.extractor.notes import (
     extract_note_facts,
     extract_note_tables,
 )
-from audit_core.facts import AmountFact, Period
+from audit_core.organizer.fact_book import FactBook
+from audit_core.organizer.notes import evaluate_notes
+from audit_core.facts import AmountFact, FactCollection, Period
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -159,6 +161,129 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         ])
         self.assertTrue(all(table.parent_node_id for table in tables))
         self.assertEqual([], diagnostics["rejected_heads"])
+
+    def test_single_row_note_table_is_promoted_to_total_and_links(self):
+        page = DocumentPage(
+            page_number=166,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 60, 300, 16),
+                _word("2.买入返售金融资产", 70, 90, 220, 16),
+                _word("到期期限", 70, 120, 100, 14),
+                _word("2025年12月31日", 470, 120, 120, 14),
+                _word("2024年12月31日", 620, 120, 120, 14),
+                _word("30天以内（含30天）", 70, 155, 180, 14),
+                _word("50,879", 480, 155, 70, 14),
+                _word("30,560", 630, 155, 70, 14),
+            ],
+        )
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-reverse-repo-assets",
+            raw_amount="50,879",
+            value=Decimal("50879"),
+            period=Period("as_of", as_of="2025-12-31"),
+            evidence={
+                **original.evidence,
+                "note_reference": "10(2)",
+                "note_child_reference": "2",
+                "raw_label": "买入返售金融资产",
+                "standard_label": "买入返售金融资产",
+            },
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[166],
+            main_facts=[main],
+            meta={"company": "test", "profile_currency": "人民币", "profile_unit": "百万元"},
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        target = next(
+            fact for fact in facts
+            if fact.page == 166 and fact.period.as_of == "2025-12-31"
+        )
+        self.assertEqual("note_total", target.measure_role)
+        self.assertEqual("single_row_note_table", target.evidence["role_basis"])
+        self.assertEqual(1, diagnostics["linked_main_fact_count"])
+        self.assertTrue(target.evidence["note_links"])
+
+        checks, _, gaps = evaluate_notes(
+            FactBook(FactCollection([main, *facts])),
+            source_id="src",
+            source_name="sample.pdf",
+        )
+        self.assertEqual([], gaps)
+        self.assertEqual(1, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
+
+    def test_multi_row_note_uses_ending_balance_label_not_amount_proximity(self):
+        page = DocumentPage(
+            page_number=183,
+            width=1000,
+            height=450,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 60, 300, 16),
+                _word("23.保险合同", 70, 90, 180, 16),
+                _word("项目", 70, 120, 60, 14),
+                _word("2025年12月31日", 470, 120, 120, 14),
+                _word("2024年12月31日", 620, 120, 120, 14),
+                _word("2025年1月1日的保险合同负债", 70, 155, 240, 14),
+                _word("100", 480, 155, 70, 14),
+                _word("90", 630, 155, 70, 14),
+                _word("2025年12月31日的保险合同负债", 70, 190, 250, 14),
+                _word("200", 480, 190, 70, 14),
+                _word("180", 630, 190, 70, 14),
+            ],
+        )
+        original = _main_fact()
+        main = replace(
+            original,
+            concept_id="bs-insurance-contract-liabilities",
+            raw_amount="200",
+            value=Decimal("200"),
+            period=Period("as_of", as_of="2025-12-31"),
+            evidence={
+                **original.evidence,
+                "note_reference": "10(23)",
+                "note_child_reference": "23",
+                "raw_label": "保险合同负债",
+                "standard_label": "保险合同负债",
+            },
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[183],
+            main_facts=[main],
+            meta={"company": "test", "profile_currency": "人民币", "profile_unit": "百万元"},
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        linked = [
+            fact for fact in facts
+            if any(
+                link.get("main_fact_id") == main.id
+                for link in fact.evidence.get("note_links") or []
+            )
+        ]
+        self.assertEqual(1, diagnostics["linked_main_fact_count"])
+        self.assertEqual(1, len(linked))
+        self.assertIn("2025年12月31日", linked[0].evidence["raw_label"])
+        self.assertEqual(Decimal("200"), linked[0].value)
 
     def test_note_total_links_to_main_fact_by_metadata(self):
         page = _note_page()

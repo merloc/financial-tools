@@ -801,58 +801,137 @@ def _period_key(fact):
     return (period.kind, period.as_of, period.start_date, period.end_date, period.restatement)
 
 
+_TARGET_MOVEMENT_MARKERS = (
+    "期初", "年初", "本年增加", "本年减少", "本期增加", "本期减少",
+    "变动额", "摊销", "转回", "支付", "收到", "转出", "转入",
+)
+
+
+def _target_label_matches(main, fact) -> bool:
+    main_evidence = dict(main.evidence or {})
+    note_evidence = dict(fact.evidence or {})
+    main_label = _compact(main_evidence.get("raw_label") or main.concept_id)
+    note_label = _compact(
+        note_evidence.get("raw_label")
+        or note_evidence.get("standard_label")
+        or fact.concept_id
+    )
+    if not main_label or not note_label:
+        return False
+    if main_label == note_label:
+        return True
+    if main_label not in note_label:
+        return False
+    if any(
+        marker in note_label and marker not in main_label
+        for marker in _TARGET_MOVEMENT_MARKERS
+    ):
+        return False
+    return bool(re.search(
+        r"(?:20\d{2}年12月31日|期末|年末|余额|合计|总计|净额|账面价值)",
+        note_label,
+    ))
+
+
+def _target_score(main, fact) -> int:
+    evidence = dict(fact.evidence or {})
+    main_label = _compact((main.evidence or {}).get("raw_label") or main.concept_id)
+    table_title = _compact(evidence.get("table_title") or "")
+    note_label = _compact(
+        evidence.get("raw_label")
+        or evidence.get("standard_label")
+        or fact.concept_id
+    )
+    score = 0
+    if fact.measure_role == "note_total":
+        score += 100
+    if str(evidence.get("role_basis") or "") == "single_row_note_table":
+        score += 90
+    if fact.concept_id == main.concept_id:
+        score += 60
+    if _target_label_matches(main, fact):
+        score += 50
+    if main_label and table_title and main_label == table_title:
+        score += 30
+    if note_label == main_label:
+        score += 20
+    if any(
+        marker in note_label and marker not in main_label
+        for marker in _TARGET_MOVEMENT_MARKERS
+    ):
+        score -= 100
+    return score
+
+
 def _link_main_facts(note_facts, main_facts):
-    index = defaultdict(list)
+    context_index = defaultdict(list)
+    for note_fact in note_facts:
+        evidence = dict(note_fact.evidence or {})
+        parent_reference, child_reference = parse_reference(
+            evidence.get("note_reference")
+        )
+        child_reference = child_reference or str(
+            evidence.get("note_child_reference") or ""
+        )
+        key = (
+            parent_reference,
+            child_reference,
+            str(note_fact.scope or "unknown"),
+            _period_key(note_fact),
+            str(note_fact.currency or ""),
+            str(note_fact.unit or ""),
+        )
+        context_index[key].append(note_fact)
+
+    linked = 0
+    linked_main_ids: set[str] = set()
     for main in main_facts:
         statement = str(main.evidence.get("statement_type") or "")
         note_reference = str(main.evidence.get("note_reference") or "")
-        if statement not in MAIN_STATEMENTS or not note_reference:
+        if (
+            statement not in MAIN_STATEMENTS
+            or not note_reference
+            or main.id in linked_main_ids
+        ):
             continue
         parent_reference, child_reference = parse_reference(note_reference)
         child_reference = child_reference or str(
             main.evidence.get("note_child_reference") or ""
         )
-        key = (parent_reference, child_reference,
-               str(main.scope or "unknown"), main.concept_id,
-               _period_key(main), str(main.currency or ""), str(main.unit or ""))
-        index[key].append(main)
-    # One physical note total is selected per semantic main-fact key.  Selection
-    # is by document position (earliest evidence), never by amount proximity.
-    totals_by_key = defaultdict(list)
-    for total in note_facts:
-        if total.measure_role != "note_total":
-            continue
-        reference = str(total.evidence.get("note_reference") or "")
-        parent_reference, child_reference = parse_reference(reference)
-        child_reference = child_reference or str(
-            total.evidence.get("note_child_reference") or ""
+        key = (
+            parent_reference,
+            child_reference,
+            str(main.scope or "unknown"),
+            _period_key(main),
+            str(main.currency or ""),
+            str(main.unit or ""),
         )
-        key = (parent_reference, child_reference,
-               str(total.scope or "unknown"), total.concept_id,
-               _period_key(total), str(total.currency or ""), str(total.unit or ""))
-        if key in index:
-            totals_by_key[key].append(total)
-    linked = 0
-    for key, totals in totals_by_key.items():
-        candidates = index[key]
-        if len(candidates) != 1:
+        scored = [
+            (_target_score(main, candidate), candidate)
+            for candidate in context_index.get(key, [])
+        ]
+        scored = [(score, candidate) for score, candidate in scored if score > 0]
+        if not scored:
             continue
-        main = candidates[0]
-        total = min(totals, key=lambda item: (
-            item.page if item.page is not None else 10**9,
-            int(item.evidence.get("row_index") or 0),
-            int(item.evidence.get("column_index") or 0),
-        ))
+        best_score = max(score for score, _ in scored)
+        best = [candidate for score, candidate in scored if score == best_score]
+        if len(best) != 1:
+            continue
+        target = best[0]
         multiplier = Decimal("1")
-        if main.value * total.value < 0:
+        if main.value * target.value < 0:
             multiplier = Decimal("-1")
-        links = list(total.evidence.get("note_links") or [])
+        links = list(target.evidence.get("note_links") or [])
         links.append({
             "main_fact_id": main.id,
             "source_multiplier": str(multiplier),
             "presentation_rule": "generic_opposite_sign" if multiplier != 1 else "",
+            "target_selection": "semantic_path_label_role",
+            "target_score": best_score,
         })
-        total.evidence["note_links"] = links
+        target.evidence["note_links"] = links
+        target.evidence["target_role"] = "main_note_total_candidate"
+        linked_main_ids.add(main.id)
         linked += 1
     return linked
 
@@ -944,10 +1023,15 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         title_concepts[table.id] = title_concept
         row_by_index = {row.index: row for row in table.rows}
         table_cells, _ = amount_cells_from_table(table, terminology, profile_hints=None)
+        numeric_rows = {cell.row for cell in table_cells if cell.value is not None}
         projected_amount_count += len(table_cells)
         for cell in table_cells:
             row = row_by_index.get(cell.row)
             role = _note_role(row.label if row is not None else cell.label)
+            role_basis = "row_label"
+            if role == "note_detail" and len(numeric_rows) == 1:
+                role = "note_total"
+                role_basis = "single_row_note_table"
             concept_id, concept_name, basis = cell.concept_id, cell.concept_name, cell.concept_match_basis
             concept_kind = cell.concept_kind
             if role in {"note_total", "note_subtotal"} and title_concept[0]:
@@ -1050,6 +1134,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "concept_kind": concept_kind,
                     "binding_kind": binding_kind,
                     "row_role": row.role if row is not None else "item",
+                    "role_basis": role_basis,
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,

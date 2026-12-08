@@ -594,9 +594,9 @@ def _note_total_index(
     parent_loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     linked: dict[str, AmountFact] = {}
     for fact in note_facts:
-        if fact.measure_role != "note_total":
-            continue
         evidence = _evidence(fact)
+        if fact.measure_role != "note_total" and not evidence.get("note_links"):
+            continue
         note_reference = str(evidence.get("note_reference") or "")
         parent_reference, parsed_child = parse_reference(note_reference)
         child_reference = parse_reference(
@@ -653,6 +653,13 @@ def _main_label_matches_title(main: AmountFact, title: str) -> bool:
 
 
 def _note_title_matches(main: AmountFact, note: AmountFact) -> bool:
+    for link in _evidence(note).get("note_links") or []:
+        if (
+            str(link.get("main_fact_id") or "") == main.id
+            and str(link.get("target_selection") or "")
+            == "semantic_path_label_role"
+        ):
+            return True
     note_title = _normalized_note_title(note)
     parent_title = _compact(
         (_evidence(note).get("note_identity") or {}).get("parent_title") or ""
