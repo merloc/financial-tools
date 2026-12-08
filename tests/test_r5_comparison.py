@@ -54,6 +54,19 @@ class R5ComparisonTests(unittest.TestCase):
         self.assertIsNone(row["metrics"]["main_note_resolved_count"]["before"])
         self.assertEqual(1, row["metrics"]["fact_count"]["delta"])
 
+    def test_legacy_gap_metrics_are_derived_from_old_fields(self):
+        legacy = _row(
+            main_note_reference_count=10,
+            main_note_resolved_count=6,
+            main_note_missing_count=2,
+            note_link_gap_count=7,
+        )
+        result = build_comparison({"a.pdf": legacy}, {"a.pdf": legacy})
+        metrics = result["files"][0]["metrics"]
+        self.assertEqual(2, metrics["main_note_ambiguous_count"]["before"])
+        self.assertEqual(4, metrics["unique_note_need_unresolved_count"]["before"])
+        self.assertEqual(7, metrics["main_fact_note_link_gap_count"]["before"])
+
 
 if __name__ == "__main__":
     unittest.main()

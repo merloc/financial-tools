@@ -68,10 +68,27 @@ def _metric(row: dict[str, Any], name: str) -> int | float | None:
         value = row.get(name)
     elif name == "check_count":
         value = row.get("checks_after")
+    elif name == "main_note_ambiguous_count":
+        reference = _metric(row, "main_note_reference_count")
+        resolved = _metric(row, "main_note_resolved_count")
+        missing = _metric(row, "main_note_missing_count")
+        value = (
+            max(0, float(reference) - float(resolved) - float(missing))
+            if None not in (reference, resolved, missing) else None
+        )
     elif name == "unique_note_need_unresolved_count":
         value = row.get("unique_note_need_unresolved_after")
+        if value is None:
+            ambiguous = _metric(row, "main_note_ambiguous_count")
+            missing = _metric(row, "main_note_missing_count")
+            value = (
+                float(ambiguous) + float(missing)
+                if None not in (ambiguous, missing) else None
+            )
     elif name == "main_fact_note_link_gap_count":
         value = row.get("main_fact_note_link_gap_after")
+        if value is None:
+            value = _metric(row, "note_link_gap_count")
     elif name == "main_note_fact_need_unresolved_count":
         value = row.get("main_note_fact_need_unresolved_after")
     else:
