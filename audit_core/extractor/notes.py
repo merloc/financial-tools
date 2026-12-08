@@ -596,6 +596,63 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
     return table, ""
 
 
+def _note_structure_index(document_structure) -> dict[str, list[Any]]:
+    index: dict[str, list[Any]] = defaultdict(list)
+    if document_structure is None:
+        return index
+    for node in document_structure.of_kind("note_heading", "note_continuation"):
+        context = dict(node.context or {})
+        parent = str(context.get("note_reference") or "")
+        child = str(context.get("child_reference") or "")
+        values = {
+            parent,
+            str(context.get("sequence_reference") or ""),
+            str(context.get("normalized_reference") or ""),
+        }
+        if parent and child:
+            values.add(combine_reference(parent, child))
+        for value in values:
+            if value:
+                index[value].append(node)
+    return index
+
+
+def _attach_note_structure(table, head: NoteHead, document_structure, index) -> None:
+    if document_structure is None:
+        return
+    identity = head.identity
+    references = [
+        str(getattr(identity, "sequence_reference", "") or ""),
+    ]
+    if head.reference and head.child_reference:
+        references.append(combine_reference(head.reference, head.child_reference))
+    references.append(str(head.reference or ""))
+    node = None
+    for reference in dict.fromkeys(value for value in references if value):
+        candidates = [
+            candidate
+            for candidate in index.get(reference, [])
+            if candidate.page == head.page
+        ]
+        unique = {candidate.node_id: candidate for candidate in candidates}
+        if len(unique) == 1:
+            node = next(iter(unique.values()))
+            break
+    if node is None:
+        table.reasons.append("note_structure_node_unmatched")
+        return
+    table.parent_node_id = node.node_id
+    table.context_path = document_structure.context_path(node.node_id)
+    table.context_kind = "note_continuation" if head.continuation else "note"
+    table.evidence[0].update({
+        "note_node_id": node.node_id,
+        "note_path": list(table.context_path),
+        "heading_start_line": head.start,
+        "heading_segment_line_count": len(head.lines),
+        "segment_policy": "heading_order_on_page",
+    })
+
+
 def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scope="unknown",
                         default_currency="", default_unit="", document_structure=None
                         ) -> tuple[list[Any], list[NoteHead], dict[str, Any]]:
@@ -605,6 +662,7 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
         pages, note_page_numbers, fallback_scope=fallback_scope,
     )
     page_by_number = {page.page_number: page for page in pages}
+    structure_index = _note_structure_index(document_structure)
     tables, rejected = [], []
     for head in heads:
         page = page_by_number.get(head.page)
@@ -615,8 +673,20 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
             head, page, grammar, default_currency=default_currency, default_unit=default_unit
         )
         if table is None:
-            rejected.append({"page": head.page, "reference": head.reference, "reason": reason})
+            rejected.append({
+                "page": head.page,
+                "reference": head.reference,
+                "child_reference": head.child_reference,
+                "title": head.title,
+                "heading_start_line": head.start,
+                "heading_segment_line_count": len(head.lines),
+                "reason": (
+                    "heading_segment_has_no_numeric_rows"
+                    if reason == "no_numeric_rows" else reason
+                ),
+            })
             continue
+        _attach_note_structure(table, head, document_structure, structure_index)
         tables.append(table)
     by_signature: dict[tuple[str, str, str], Any] = {}
     for table in tables:

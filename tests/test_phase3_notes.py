@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from audit_core.contracts.document import DocumentPage
+from audit_core.extractor.structure_tree import build_document_structure
 from audit_core.extractor.notes import (
     _main_fallback,
     discover_note_heads,
@@ -79,6 +80,85 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         self.assertEqual(2, len(tables[0].columns))
         self.assertEqual([2024, 2023], [int(item.period["year"]) for item in tables[0].columns])
         self.assertEqual("generic_note_extractor", diagnostics["producer"])
+
+    def test_single_row_note_table_with_numeric_term_label_is_recovered(self):
+        page = DocumentPage(
+            page_number=166,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 60, 300, 16),
+                _word("2.买入返售金融资产", 70, 90, 220, 16),
+                _word("到期期限", 70, 120, 100, 14),
+                _word("2025年12月31日", 470, 120, 120, 14),
+                _word("2024年12月31日", 620, 120, 120, 14),
+                _word("30天以内（含30天）", 70, 155, 180, 14),
+                _word("50,879", 480, 155, 70, 14),
+                _word("30,560", 630, 155, 70, 14),
+            ],
+        )
+
+        tables, heads, diagnostics = extract_note_tables(
+            [page], [166], fallback_scope="合并",
+            default_currency="人民币", default_unit="百万元",
+        )
+
+        self.assertEqual(1, len(heads))
+        self.assertEqual("2", heads[0].child_reference)
+        self.assertEqual(1, len(tables))
+        self.assertEqual(["30天以内（含30天）"], [row.label for row in tables[0].rows])
+        self.assertEqual(["50,879", "30,560"], [
+            cell.raw_text for cell in tables[0].rows[0].cells
+        ])
+        self.assertEqual([], diagnostics["rejected_heads"])
+
+    def test_same_page_sibling_note_tables_are_separate(self):
+        page = DocumentPage(
+            page_number=174,
+            width=1000,
+            height=500,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 50, 300, 16),
+                _word("10.存出资本保证金", 70, 80, 220, 16),
+                _word("项目", 70, 110, 60, 14),
+                _word("2025年12月31日", 470, 110, 120, 14),
+                _word("2024年12月31日", 620, 110, 120, 14),
+                _word("合计", 70, 145, 60, 14),
+                _word("6,620", 480, 145, 70, 14),
+                _word("6,591", 630, 145, 70, 14),
+                _word("11.投资性房地产", 70, 210, 220, 16),
+                _word("项目", 70, 240, 60, 14),
+                _word("2025年12月31日", 470, 240, 120, 14),
+                _word("2024年12月31日", 620, 240, 120, 14),
+                _word("净额", 70, 275, 60, 14),
+                _word("11,702", 480, 275, 70, 14),
+                _word("12,319", 630, 275, 70, 14),
+            ],
+        )
+        structure = build_document_structure(
+            [page],
+            navigation={"targets": [{"name": "附注", "pages": [174]}]},
+            document_sha256="hash",
+        )
+
+        tables, heads, diagnostics = extract_note_tables(
+            [page], [174], fallback_scope="合并", document_structure=structure,
+        )
+
+        self.assertEqual(["10", "11"], [head.child_reference for head in heads])
+        self.assertEqual(["10", "11"], [
+            table.evidence[0]["note_child_reference"] for table in tables
+        ])
+        self.assertTrue(all(table.parent_node_id for table in tables))
+        self.assertEqual([], diagnostics["rejected_heads"])
 
     def test_note_total_links_to_main_fact_by_metadata(self):
         page = _note_page()

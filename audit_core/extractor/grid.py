@@ -281,14 +281,34 @@ def _data_groups(lines):
             if re.search(r"[\u3400-\u9fffA-Za-z]", line.text) and len(normalize_text(line.text)) <= 80:
                 previous_label_line = line
             continue
-        label = _label_from_line(line, amounts[0])
+        amount_start = 0
+        label = ""
+        for index in range(len(amounts)):
+            parent_text = normalize_text(str(amounts[index].get("text") or ""))
+            if re.search(r"[\u3400-\u9fff]", parent_text):
+                continue
+            candidate_label = _label_from_line(line, amounts[index])
+            if candidate_label and _row_signal(line):
+                amount_start = index
+                label = candidate_label
+                break
+        data_amounts = amounts[amount_start:] if label else amounts
         group = line
         if not label and previous_label_line is not None:
             label = re.sub(r"\s+", "", previous_label_line.text).strip(" |:：-—_")
             group = GridLine(index=line.index, text=previous_label_line.text + " " + line.text,
                              bbox=_union_bbox(previous_label_line.bbox, line.bbox),
                              tokens=previous_label_line.tokens + line.tokens,
-                             numeric_tokens=amounts, confidence=min(previous_label_line.confidence, line.confidence))
+                             numeric_tokens=data_amounts, confidence=min(previous_label_line.confidence, line.confidence))
+        elif amount_start:
+            group = GridLine(
+                index=line.index,
+                text=line.text,
+                bbox=line.bbox,
+                tokens=line.tokens,
+                numeric_tokens=data_amounts,
+                confidence=line.confidence,
+            )
         if not label or not _row_signal(group):
             previous_label_line = None
             continue

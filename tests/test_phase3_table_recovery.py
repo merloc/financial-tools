@@ -235,7 +235,8 @@ class Phase3TableRecoveryTests(unittest.TestCase):
         tables, diagnostics = build_table_grids([page])
         self.assertEqual([], tables)
         self.assertIn(diagnostics["rejected_pages"][0]["reason"],
-                      {"low_numeric_ratio", "too_few_numeric_rows", "too_few_data_columns"})
+                      {"low_numeric_ratio", "too_few_numeric_rows",
+                       "too_few_data_columns", "no_aligned_columns"})
 
 
 if __name__ == "__main__":
