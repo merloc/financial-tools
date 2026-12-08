@@ -282,6 +282,33 @@ class BatchInventoryAndMetricTests(unittest.TestCase):
             metrics["main_note_fact_need_resolution_rate"].value,
         )
 
+    def test_metric_evaluator_prefers_canonical_envelope_organizer(self):
+        envelope = make_envelope()
+        envelope.diagnostics = {"organizer": {
+            "note_link_gap_count": 2,
+            "main_fact_note_link_gap_count": 2,
+            "unique_note_need_unresolved_count": 1,
+            "table_relations": {"summary": {
+                "main_note_reference_count": 2,
+                "main_note_resolved_count": 1,
+                "main_note_missing_count": 1,
+            }},
+        }}
+        source = {
+            "pages": 1,
+            "diagnostics": {
+                "input": {"sha256": "x", "size_bytes": 1},
+                "organizer": {
+                    "note_link_gap_count": 99,
+                    "unique_note_need_unresolved_count": 99,
+                },
+            },
+            "generic_extraction": {"counts": {"amount_cells": 0}},
+        }
+        metrics = MetricEvaluator().file_metrics(source, envelope)
+        self.assertEqual(2, metrics["main_fact_note_link_gap_count"].value)
+        self.assertEqual(1, metrics["unique_note_need_unresolved_count"].value)
+
     def test_fingerprint_ignores_task_and_source_identity(self):
         first = make_envelope(source_id="source-a")
         second = make_envelope(source_id="source-b")

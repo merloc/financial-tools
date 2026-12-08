@@ -162,11 +162,16 @@ def _main_statement_types(source: dict[str, Any], envelope: UnifiedResultEnvelop
 
 
 def _organizer(source: dict[str, Any], envelope: UnifiedResultEnvelope | None) -> dict[str, Any]:
+    envelope_value = _dict(
+        _dict(envelope.diagnostics if envelope else {}).get("organizer")
+    )
+    if envelope_value:
+        return envelope_value
     diagnostics = _dict(source.get("diagnostics"))
     value = _dict(diagnostics.get("organizer"))
     if value:
         return value
-    return _dict(_dict(envelope.diagnostics if envelope else {}).get("organizer"))
+    return {}
 
 
 def _note_diagnostics(source: dict[str, Any], envelope: UnifiedResultEnvelope | None) -> dict[str, Any]:
