@@ -761,20 +761,22 @@ def _markdown_bytes(view: BatchReportView) -> bytes:
         "",
         "## 文件结果",
         "",
-        "| 文件 | 状态 | 页数 | 事实 | 检查项 | 绑定率 | 唯一注号未解决 | 主表事实缺口 | 验收 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| 文件 | 状态 | 页数 | 事实 | 检查项 | 绑定率 | 唯一注号未解决 | 事实需求未解决 | 主表事实缺口 | 验收 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for file in view.files:
         fact_count = file.metrics.get("fact_count")
         check_count = file.metrics.get("check_count")
         bound_rate = file.metrics.get("bound_rate")
         unique_note_gap = file.metrics.get("unique_note_need_unresolved_count")
+        fact_need_gap = file.metrics.get("main_note_fact_need_unresolved_count")
         fact_link_gap = file.metrics.get("main_fact_note_link_gap_count")
         lines.append(
             f"| {file.relative_path} | {file.status} | {file.page_count or ''} | "
             f"{fact_count.value if fact_count else ''} | {check_count.value if check_count else ''} | "
             f"{bound_rate.value if bound_rate else ''} | "
             f"{unique_note_gap.value if unique_note_gap else ''} | "
+            f"{fact_need_gap.value if fact_need_gap else ''} | "
             f"{fact_link_gap.value if fact_link_gap else ''} | "
             f"{file.acceptance_status} |"
         )
