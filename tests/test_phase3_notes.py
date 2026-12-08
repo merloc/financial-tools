@@ -161,6 +161,38 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         ])
         self.assertEqual([], diagnostics["rejected_heads"])
 
+    def test_label_before_date_amount_row_is_preserved(self):
+        page = DocumentPage(
+            page_number=174,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=[
+                _word("十、合并财务报表项目附注", 250, 60, 300, 16),
+                _word("11.投资性房地产", 70, 90, 220, 16),
+                _word("净额", 70, 125, 60, 14),
+                _word("2025年12月31日", 470, 155, 120, 14),
+                _word("11,702", 500, 155, 70, 14),
+                _word("2024年12月31日", 620, 155, 120, 14),
+                _word("12,319", 650, 155, 70, 14),
+            ],
+        )
+
+        tables, _, diagnostics = extract_note_tables(
+            [page], [174], fallback_scope="合并",
+        )
+
+        self.assertEqual(1, len(tables))
+        self.assertEqual(["净额"], [row.label for row in tables[0].rows])
+        self.assertEqual(
+            ["11,702", "12,319"],
+            [cell.raw_text for cell in tables[0].rows[0].cells],
+        )
+        self.assertEqual([], diagnostics["rejected_heads"])
+
     def test_same_page_sibling_note_tables_are_separate(self):
         page = DocumentPage(
             page_number=174,

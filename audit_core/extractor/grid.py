@@ -268,32 +268,73 @@ def _is_note_header_line(line, amounts):
     )
 
 
-def _data_groups(lines):
+def _data_groups(lines, grammar=None):
     groups = []
     previous_label_line = None
     for line in lines:
         amounts = _line_amount_tokens(line)
-        if amounts and (_is_date_header_line(line, amounts) or _is_split_date_header(line, amounts)
-                        or _is_note_header_line(line, amounts)):
-            previous_label_line = None
-            continue
+        date_header = bool(
+            amounts and (
+                _is_date_header_line(line, amounts)
+                or _is_split_date_header(line, amounts)
+            )
+        )
+        reusable_label = False
+        reusable_amounts = []
+        if previous_label_line is not None and amounts:
+            prior_text = normalize_text(previous_label_line.text)
+            terminal_label = prior_text in {
+                "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
+            }
+            row_role = _row_role(previous_label_line.text, grammar) if grammar else "item"
+            reusable_amounts = [
+                amount for amount in amounts
+                if not re.search(
+                    r"[\u3400-\u9fff]",
+                    normalize_text(str(amount.get("text") or "")),
+                )
+            ]
+            reusable_label = bool(reusable_amounts) and (
+                bool(re.search(r"[\u3400-\u9fff]", prior_text))
+                and len(prior_text) <= 30
+                and not re.match(r"^\d+[.．、]", prior_text)
+                and (terminal_label or row_role in {"total", "subtotal"})
+            )
+        if amounts and (date_header or _is_note_header_line(line, amounts)):
+            if not reusable_label:
+                previous_label_line = None
+                continue
         if not amounts:
             if re.search(r"[\u3400-\u9fffA-Za-z]", line.text) and len(normalize_text(line.text)) <= 80:
                 previous_label_line = line
             continue
         amount_start = 0
         label = ""
-        for index in range(len(amounts)):
-            parent_text = normalize_text(str(amounts[index].get("text") or ""))
-            if re.search(r"[\u3400-\u9fff]", parent_text):
-                continue
-            candidate_label = _label_from_line(line, amounts[index])
-            if candidate_label and _row_signal(line):
-                amount_start = index
-                label = candidate_label
-                break
-        data_amounts = amounts[amount_start:] if label else amounts
-        group = line
+        if reusable_label and previous_label_line is not None:
+            label = re.sub(
+                r"\s+", "", previous_label_line.text
+            ).strip(" |:：-—_")
+            data_amounts = reusable_amounts
+            group = GridLine(
+                index=line.index,
+                text=previous_label_line.text + " " + line.text,
+                bbox=_union_bbox(previous_label_line.bbox, line.bbox),
+                tokens=previous_label_line.tokens + line.tokens,
+                numeric_tokens=data_amounts,
+                confidence=min(previous_label_line.confidence, line.confidence),
+            )
+        else:
+            for index in range(len(amounts)):
+                parent_text = normalize_text(str(amounts[index].get("text") or ""))
+                if re.search(r"[\u3400-\u9fff]", parent_text):
+                    continue
+                candidate_label = _label_from_line(line, amounts[index])
+                if candidate_label and _row_signal(line):
+                    amount_start = index
+                    label = candidate_label
+                    break
+            data_amounts = amounts[amount_start:] if label else amounts
+            group = line
         if not label and previous_label_line is not None:
             label = re.sub(r"\s+", "", previous_label_line.text).strip(" |:：-—_")
             group = GridLine(index=line.index, text=previous_label_line.text + " " + line.text,
@@ -445,7 +486,7 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
     if supplied_title:
         title = supplied_title
     start = title_index
-    data_groups = _data_groups(lines[start:])
+    data_groups = _data_groups(lines[start:], grammar)
     amount_rows = [(line, label) for line, label in data_groups]
     if not amount_rows:
         return None, "no_numeric_rows"
