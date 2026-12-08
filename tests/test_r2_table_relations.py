@@ -341,13 +341,13 @@ class R2TableRelationTests(unittest.TestCase):
             "bs-cash", 100, fact_id="child-a", table_id="NOTE-10-1",
             statement="附注", source_type="CITED_NOTE",
             measure_role="note_total", note_reference="10", note_child="1",
-            row_role="total", label="合计", table_title="货币资金",
+            row_role="total", label="合计", table_title="其他资产",
         )
         child_b = _fact(
             "bs-cash", 200, fact_id="child-b", table_id="NOTE-10-2",
             statement="附注", source_type="CITED_NOTE",
             measure_role="note_total", note_reference="10", note_child="2",
-            row_role="total", label="合计", table_title="货币资金",
+            row_role="total", label="合计", table_title="其他资产",
         )
 
         report = evaluate_table_relations(
@@ -360,6 +360,34 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual("parent_number_multiple", row["reference_match_basis"])
         self.assertEqual(2, len(row["note_family_ids"]))
         self.assertEqual([], report.main_note_checks)
+
+    def test_parent_only_main_uses_title_to_choose_unique_parent_candidate(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10", label="货币资金",
+        )
+        cash_note = _fact(
+            "bs-cash", 100, fact_id="cash-note", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+        other_note = _fact(
+            "bs-other", 200, fact_id="other-note", table_id="NOTE-10-2",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="2",
+            row_role="total", label="合计", table_title="其他资产",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, cash_note, other_note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("parent_number_and_title", row["reference_match_basis"])
+        self.assertEqual("passed", row["comparison_status"])
 
     def test_parent_only_main_uses_unique_note_family_with_child_metadata(self):
         main = _fact(

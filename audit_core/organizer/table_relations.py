@@ -766,27 +766,28 @@ def _main_note_rows(
                 if main_child_reference else "parent_number_unique"
             )
         elif len(referenced_families) > 1:
-            if main_child_reference:
-                title_matches = [
-                    family_id for family_id in referenced_families
-                    if any(
-                        _main_label_matches_title(main, title)
-                        for title in family_titles.get(family_id, set())
-                    )
-                ]
-                if len(title_matches) == 1:
-                    note_family = title_matches[0]
-                    note_family_ids = [note_family]
-                    reference_status = "resolved"
-                    reference_basis = "note_path_and_title"
-                else:
-                    note_family_ids = sorted(referenced_families)
-                    reference_status = "ambiguous"
-                    reference_basis = "note_path_multiple"
+            title_matches = [
+                family_id for family_id in referenced_families
+                if any(
+                    _main_label_matches_title(main, title)
+                    for title in family_titles.get(family_id, set())
+                )
+            ]
+            if len(title_matches) == 1:
+                note_family = title_matches[0]
+                note_family_ids = [note_family]
+                reference_status = "resolved"
+                reference_basis = (
+                    "note_path_and_title"
+                    if main_child_reference else "parent_number_and_title"
+                )
             else:
                 note_family_ids = sorted(referenced_families)
                 reference_status = "ambiguous"
-                reference_basis = "parent_number_multiple"
+                reference_basis = (
+                    "note_path_multiple"
+                    if main_child_reference else "parent_number_multiple"
+                )
 
         linked_note = linked.get(main.id)
         candidate_facts: list[AmountFact] = []
