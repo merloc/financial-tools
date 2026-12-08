@@ -997,14 +997,71 @@ def _pending_from_cell(table, cell, reasons):
     }
 
 
+def _year_from_text(value) -> str:
+    match = re.search(r"(20\d{2})年", str(value or ""))
+    return match.group(1) if match else ""
+
+
+def _period_from_label(label, kind="as_of"):
+    year = _year_from_text(label)
+    if not year:
+        return {}
+    if kind == "flow" or "年度" in str(label or ""):
+        return {"year": year, "kind": "flow", "restatement": "unknown"}
+    return {"year": year, "kind": "as_of", "restatement": "unknown"}
+
+
+def _period_from_column_header(table, column_index, kind="as_of"):
+    if not 0 <= column_index < len(table.columns):
+        return {}
+    header = " ".join(table.columns[column_index].header_texts or [])
+    return _period_from_label(header, kind=kind)
+
+
+def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
+    period = dict(cell.period or {})
+    if period.get("year"):
+        return period, "column_bound"
+    label_period = _period_from_label(cell.label, kind=period_kind)
+    if label_period:
+        return label_period, "row_label"
+    header_period = _period_from_column_header(table, cell.column, kind=period_kind)
+    if header_period:
+        return header_period, "column_header"
+    if default_year:
+        try:
+            current_year = int(default_year)
+        except ValueError:
+            current_year = 0
+        if len(table.columns) == 2 and cell.column in (0, 1):
+            year = current_year - cell.column
+            return {
+                "year": str(year),
+                "kind": period_kind,
+                "restatement": "unknown",
+            }, "report_year_two_column"
+    return period, "unbound"
+
+
 def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unknown",
-                           document_sha256="") -> tuple[list[AmountFact], list[dict[str, Any]], dict[str, Any]]:
+                           document_sha256="", default_year=""
+                           ) -> tuple[list[AmountFact], list[dict[str, Any]], dict[str, Any]]:
     from .facts import amount_cells_from_table
 
     note_facts: list[AmountFact] = []
     pending: list[dict[str, Any]] = []
     projected_amount_count = 0
     title_concepts = {}
+    period_kind_by_reference = {}
+    for main in main_facts:
+        evidence = dict(main.evidence or {})
+        parent, child = parse_reference(evidence.get("note_reference"))
+        child = child or parse_reference(evidence.get("note_child_reference"))[0]
+        if parent:
+            period_kind_by_reference.setdefault(
+                (parent, child),
+                main.period.kind if main.period.kind in {"as_of", "flow"} else "as_of",
+            )
     for table in tables:
         title_ids = {
             _term(terminology, text)[:2]
@@ -1027,6 +1084,24 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         projected_amount_count += len(table_cells)
         for cell in table_cells:
             row = row_by_index.get(cell.row)
+            table_parent, table_child = parse_reference(
+                table.evidence[0].get("note_reference")
+            )
+            table_child = table_child or str(
+                table.evidence[0].get("note_child_reference") or ""
+            )
+            period_kind = period_kind_by_reference.get(
+                (table_parent, table_child),
+                "flow" if table.columns and table.columns[0].role == "flow" else "as_of",
+            )
+            period, period_basis = _fallback_period(
+                table,
+                cell,
+                default_year=default_year,
+                period_kind=period_kind,
+            )
+            if period:
+                cell.period = period
             role = _note_role(row.label if row is not None else cell.label)
             role_basis = "row_label"
             if role == "note_detail" and len(numeric_rows) == 1:
@@ -1114,6 +1189,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "column_role": table.columns[cell.column].role
                     if 0 <= cell.column < len(table.columns) else "",
                     "period": cell.period,
+                    "period_basis": period_basis,
                     "restatement": str(cell.period.get("restatement") or "unknown"),
                     "note_reference": note_reference,
                     "table_note_reference": "",
@@ -1233,6 +1309,7 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
     facts, pending, fact_diagnostics = facts_from_note_tables(
         tables, list(main_facts), terminology, entity=entity,
         document_sha256=document_sha256,
+        default_year=str(meta.get("year") or source.get("year") or ""),
     )
     diagnostics = {
         **table_diagnostics,

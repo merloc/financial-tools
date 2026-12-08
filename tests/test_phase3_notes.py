@@ -3,11 +3,13 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
-from audit_core.contracts.document import DocumentPage
+from audit_core.contracts.document import DocumentPage, TableGrid, TableGridColumn
 from audit_core.extractor.structure_tree import build_document_structure
 from audit_core.extractor.notes import (
     _main_fallback,
+    _fallback_period,
     discover_note_heads,
     extract_note_facts,
     extract_note_tables,
@@ -68,6 +70,47 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_note_period_fallback_uses_label_header_and_report_year(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            columns=[
+                TableGridColumn(index=0, header_texts=["2024年12月31日"]),
+                TableGridColumn(index=1, header_texts=["2025年12月31日"]),
+            ],
+        )
+        label_cell = SimpleNamespace(column=0, label="2025年12月31日", period={})
+        header_cell = SimpleNamespace(column=0, label="账面价值", period={})
+        report_cell = SimpleNamespace(column=1, label="净利润", period={})
+        report_table = TableGrid(
+            id="NOTE-FLOW",
+            page=1,
+            columns=[TableGridColumn(index=0), TableGridColumn(index=1)],
+        )
+
+        label_period, label_basis = _fallback_period(
+            table, label_cell, default_year="2025", period_kind="as_of",
+        )
+        header_period, header_basis = _fallback_period(
+            table, header_cell, default_year="2025", period_kind="as_of",
+        )
+        report_period, report_basis = _fallback_period(
+            report_table, report_cell, default_year="2025", period_kind="flow",
+        )
+
+        self.assertEqual(("2025", "as_of"), (
+            label_period["year"], label_period["kind"],
+        ))
+        self.assertEqual("row_label", label_basis)
+        self.assertEqual(("2024", "as_of"), (
+            header_period["year"], header_period["kind"],
+        ))
+        self.assertEqual("column_header", header_basis)
+        self.assertEqual(("2024", "flow"), (
+            report_period["year"], report_period["kind"],
+        ))
+        self.assertEqual("report_year_two_column", report_basis)
+
     def test_note_tables_are_discovered_with_scope_note_number_and_total_roles(self):
         page = _note_page()
         tables, heads, diagnostics = extract_note_tables(
