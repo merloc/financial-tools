@@ -8,6 +8,7 @@ from typing import Any
 
 from audit_core.contracts.structure import DocumentStructure, StructureNode
 from audit_core.extraction.amounts import detect_currency_unit
+from audit_core.note_refs import combine_reference
 
 from .grammar import load_grammar
 from .headers import YEAR_RE, classify_statement, normalize_text
@@ -187,9 +188,15 @@ def _add_note_nodes(
             "note_reference": str(head.reference or ""),
             "note_title": str(head.title or ""),
             "sequence_reference": sequence_reference,
+            "normalized_reference": (
+                combine_reference(head.reference, head.child_reference)
+                if head.child_reference else str(head.reference or "")
+            ),
             "parent_note_reference": str(head.parent_reference or ""),
+            "child_reference": str(head.child_reference or ""),
             "continuation": bool(head.continuation),
             "scope_basis": str(head.scope_basis or ""),
+            "heading_start_y": _node_start_y(head, head.page),
         })
         parent_node_id = note_section_id
         if head.parent_title:

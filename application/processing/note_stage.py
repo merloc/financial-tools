@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
 from audit_core.extraction.note_refinement import refine_note_ocr_pages
+from audit_core.contracts.structure import DocumentStructure
 from audit_core.extractor.note_locator import NotePageDiscovery, resolve_note_pages
 from audit_core.facts import FactCollection
 from .extraction_stage import ExtractionOutput
@@ -102,10 +103,15 @@ class FactAssemblyStage:
         note_fact_diagnostics: dict[str, Any] = {}
         if not extraction_mode:
             started = perf_counter()
+            document_structure = (
+                DocumentStructure.from_dict(extracted.generic.document_structure)
+                if getattr(extracted.generic, "document_structure", None) else None
+            )
             discovery = resolve_note_pages(
                 pages=extracted.pages,
                 main_facts=main_facts,
                 navigation=source.get("navigation"),
+                structure=document_structure,
             )
             if document_path is not None and discovery.pages:
                 stage = perf_counter()
@@ -137,6 +143,7 @@ class FactAssemblyStage:
                     pages=extracted.pages,
                     main_facts=main_facts,
                     navigation=source.get("navigation"),
+                    structure=document_structure,
                 )
             source["diagnostics"]["note_page_locator"] = discovery.to_dict()
             producer_kwargs = {
@@ -147,6 +154,7 @@ class FactAssemblyStage:
                 "main_facts": main_facts,
                 "note_rules": note_rules,
                 "presentation_rules": presentation_rules,
+                "document_structure": document_structure,
             }
             if discovery.pages:
                 producer_kwargs["note_page_numbers"] = discovery.pages

@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from audit_core.contracts.document import DocumentPage
+from audit_core.contracts.structure import DocumentStructure
 from audit_core.facts import AmountFact
+from audit_core.note_refs import combine_reference
 
 from .headers import normalize_text
 from .notes import discover_note_heads
@@ -172,13 +174,67 @@ def _merge_ranges(ranges: Iterable[list[int]]) -> list[list[int]]:
 
 
 def _head_references(head: Any) -> set[str]:
+    identity = getattr(head, "identity", None)
     values = {
         str(getattr(head, "reference", "") or "").strip(),
         str(getattr(head, "parent_reference", "") or "").strip(),
+        str(getattr(identity, "sequence_reference", "") or "").strip(),
     }
-    if getattr(head, "parent_reference", "") and getattr(head, "reference", ""):
-        values.add(f"{head.parent_reference}({head.reference})")
+    parent = str(
+        getattr(head, "parent_reference", "")
+        or getattr(head, "reference", "")
+        or ""
+    )
+    child = str(
+        getattr(head, "child_reference", "")
+        or getattr(identity, "child_reference", "")
+        or ""
+    )
+    if parent and child:
+        values.add(combine_reference(parent, child))
+    if getattr(head, "reference", "") and child:
+        values.add(combine_reference(getattr(head, "reference", ""), child))
     return {value for value in values if value}
+
+
+def _structure_heading_map(
+    structure: DocumentStructure | None,
+    available_pages: set[int],
+    selected_pages: set[int],
+) -> dict[str, list[int]]:
+    if structure is None:
+        return {}
+    heading_map: dict[str, list[int]] = {}
+    for node in structure.of_kind("note_heading", "note_continuation"):
+        page = node.page
+        if page is None or int(page) not in available_pages:
+            continue
+        if selected_pages and int(page) not in selected_pages:
+            continue
+        context = dict(node.context or {})
+        parent = str(
+            context.get("note_reference")
+            or context.get("parent_note_reference")
+            or ""
+        )
+        child = str(context.get("child_reference") or "")
+        references = {
+            parent,
+            str(context.get("sequence_reference") or ""),
+            str(context.get("normalized_reference") or ""),
+        }
+        if parent and child:
+            references.add(combine_reference(parent, child))
+        identity = (node.evidence[0].get("identity") or {}) if node.evidence else {}
+        identity_parent = str(identity.get("explicit_reference") or parent)
+        identity_child = str(identity.get("child_reference") or child)
+        references.add(str(identity.get("sequence_reference") or ""))
+        if identity_parent and identity_child:
+            references.add(combine_reference(identity_parent, identity_child))
+        for reference in references:
+            if reference:
+                heading_map.setdefault(reference, []).append(int(page))
+    return heading_map
 
 
 def resolve_note_pages(
@@ -186,6 +242,7 @@ def resolve_note_pages(
     pages: Iterable[Any],
     main_facts: Iterable[AmountFact],
     navigation: dict[str, Any] | None,
+    structure: DocumentStructure | None = None,
 ) -> NotePageDiscovery:
     """Resolve a complete note extraction range and heading evidence."""
     materialized = list(pages)
@@ -238,19 +295,25 @@ def resolve_note_pages(
     selected_pages = list(selected) if source == "navigation" else available_selected
     heading_map: dict[str, list[int]] = {}
     if available_selected:
-        structured_pages = [
-            page if isinstance(page, DocumentPage) else DocumentPage.from_dict(dict(page))
-            for page in materialized
-        ]
-        heads = discover_note_heads(
-            structured_pages, available_selected, fallback_scope="unknown",
+        heading_map = _structure_heading_map(
+            structure,
+            set(page_by_number),
+            set(available_selected),
         )
-        for head in heads:
-            page = getattr(head, "page", None)
-            if page is None:
-                continue
-            for reference in _head_references(head):
-                heading_map.setdefault(reference, []).append(int(page))
+        if not heading_map:
+            structured_pages = [
+                page if isinstance(page, DocumentPage) else DocumentPage.from_dict(dict(page))
+                for page in materialized
+            ]
+            heads = discover_note_heads(
+                structured_pages, available_selected, fallback_scope="unknown",
+            )
+            for head in heads:
+                page = getattr(head, "page", None)
+                if page is None:
+                    continue
+                for reference in _head_references(head):
+                    heading_map.setdefault(reference, []).append(int(page))
     for values in heading_map.values():
         values[:] = sorted(set(values))
     resolved = sorted(set(required) & set(heading_map))

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 from application.processing.note_stage import FactAssemblyStage
 from audit_core.contracts.document import DocumentPage
+from audit_core.contracts.structure import DocumentStructure, StructureNode
 from audit_core.extractor.note_locator import resolve_note_pages
 from audit_core.facts import AmountFact, Period
 
@@ -91,6 +92,68 @@ class R2NoteLocatorTests(unittest.TestCase):
         self.assertFalse(discovery.fallback)
         self.assertEqual(["1"], discovery.missing_references)
 
+    def test_fallback_heading_identity_resolves_explicit_child_reference(self):
+        pages = [
+            _page(
+                166,
+                "2025年度财务报表附注（续）\n"
+                "十、 合并财务报表项目附注\n"
+                "1. 货币资金\n"
+                "合计 100",
+            ),
+        ]
+        main = _main("1")
+        main.evidence["note_reference"] = "10(1)"
+        main.evidence["note_child_reference"] = "1"
+
+        discovery = resolve_note_pages(
+            pages=pages,
+            main_facts=[main],
+            navigation={"targets": [{"name": "附注", "pages": [166]}]},
+        )
+
+        self.assertEqual(["10(1)"], discovery.resolved_references)
+        self.assertEqual([], discovery.missing_references)
+        self.assertEqual([166], discovery.heading_pages["10(1)"])
+
+    def test_structure_note_nodes_drive_child_reference_resolution(self):
+        pages = [_page(166, "2025年度财务报表附注\n十、合并财务报表项目附注\n1.货币资金")]
+        structure = DocumentStructure(document_sha256="hash")
+        section = structure.add_node(StructureNode(
+            node_id="NOTE-SECTION", kind="note_section", title="财务报表附注",
+        ))
+        structure.add_node(StructureNode(
+            node_id="NOTE-10-1",
+            kind="note_heading",
+            title="10.1 货币资金",
+            page=166,
+            parent_id=section.node_id,
+            context={
+                "note_reference": "10",
+                "sequence_reference": "10(1)",
+                "normalized_reference": "10(1)",
+                "child_reference": "1",
+            },
+            evidence=[{"identity": {
+                "explicit_reference": "10",
+                "sequence_reference": "10(1)",
+                "child_reference": "1",
+            }}],
+        ))
+        main = _main("1")
+        main.evidence["note_reference"] = "10(1)"
+        main.evidence["note_child_reference"] = "1"
+
+        discovery = resolve_note_pages(
+            pages=pages,
+            main_facts=[main],
+            navigation={"targets": [{"name": "附注", "pages": [166]}]},
+            structure=structure,
+        )
+
+        self.assertEqual(["10(1)"], discovery.resolved_references)
+        self.assertEqual([], discovery.missing_references)
+
     def test_fact_assembly_runs_bounded_note_ocr_before_note_extraction(self):
         main = _main(1)
         pages = [
@@ -122,7 +185,26 @@ class R2NoteLocatorTests(unittest.TestCase):
         source = {"diagnostics": {}, "navigation": {"targets": []}}
         extracted = SimpleNamespace(
             pages=pages,
-            generic=SimpleNamespace(facts=[main], pending_items=[], diagnostics={}),
+            generic=SimpleNamespace(
+                facts=[main],
+                pending_items=[],
+                diagnostics={},
+                document_structure=DocumentStructure(
+                    document_sha256="hash",
+                    root_node_ids=["NOTE-1"],
+                    nodes=[StructureNode(
+                        node_id="NOTE-1",
+                        kind="note_heading",
+                        title="1.货币资金",
+                        page=3,
+                        context={
+                            "note_reference": "1",
+                            "sequence_reference": "1",
+                            "normalized_reference": "1",
+                        },
+                    )],
+                ).to_dict(),
+            ),
             meta={},
         )
         timings = {}
@@ -144,6 +226,10 @@ class R2NoteLocatorTests(unittest.TestCase):
         self.assertIn("note_ocr_refinement_seconds", timings)
         self.assertEqual([2, 3], producer.call_args.kwargs["note_page_numbers"])
         self.assertIn("note_page_locator", source["diagnostics"])
+        self.assertEqual(
+            "NOTE-1",
+            producer.call_args.kwargs["document_structure"].nodes[0].node_id,
+        )
         self.assertEqual(
             "explicit_note_chapter",
             source["diagnostics"]["note_page_locator"]["range_source"],

@@ -597,7 +597,8 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
 
 
 def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scope="unknown",
-                        default_currency="", default_unit="") -> tuple[list[Any], list[NoteHead], dict[str, Any]]:
+                        default_currency="", default_unit="", document_structure=None
+                        ) -> tuple[list[Any], list[NoteHead], dict[str, Any]]:
     grammar = grammar or load_grammar()[0]
     pages = coerce_pages(pages)
     heads, structure_records, unresolved_records = _discover_note_heads(
@@ -654,6 +655,9 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
             head.identity.to_dict() for head in heads if head.identity is not None
         ],
         "boundary": "GENERIC NOTE TABLES ONLY; no issuer-specific analyzer was called",
+        "structure_note_heading_count": len(
+            document_structure.of_kind("note_heading", "note_continuation")
+        ) if document_structure is not None else 0,
     }
     return tables, heads, diagnostics
 
@@ -1033,7 +1037,8 @@ def _fallback_note_page_numbers(pages):
 def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
                        main_facts=(), meta=None, source=None, terminology=None,
                        note_rules=None, presentation_rules=None,
-                       range_source: str | None = None) -> tuple[list[AmountFact], dict[str, Any]]:
+                       range_source: str | None = None,
+                       document_structure=None) -> tuple[list[AmountFact], dict[str, Any]]:
     """Production entry point used by the processing service."""
     meta = meta or {}
     source = source or {}
@@ -1062,6 +1067,7 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
         pages, note_page_numbers, fallback_scope=fallback_scope,
         default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
         default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
+        document_structure=document_structure,
     )
     entity = str(meta.get("company") or source.get("company") or "unknown")
     document_sha256 = str(
