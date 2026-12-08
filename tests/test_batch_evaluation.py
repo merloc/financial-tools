@@ -134,6 +134,16 @@ def make_result(*, run_id="run", bound_rate=0.5, conclusion="一致", acceptance
             "main_fact_note_link_gap_rate", 1.0,
             numerator=3, denominator=3,
         ),
+        "main_note_fact_need_count": MetricValue(
+            "main_note_fact_need_count", 2,
+        ),
+        "main_note_fact_need_unresolved_count": MetricValue(
+            "main_note_fact_need_unresolved_count", 1,
+        ),
+        "main_note_fact_need_resolution_rate": MetricValue(
+            "main_note_fact_need_resolution_rate", 0.5,
+            numerator=1, denominator=2,
+        ),
         "pending_cell_count": MetricValue("pending_cell_count", 0),
         "note_pending_count": MetricValue("note_pending_count", 0),
         "result_fingerprint": MetricValue("result_fingerprint", stable_result_fingerprint(envelope)),
@@ -238,6 +248,9 @@ class BatchInventoryAndMetricTests(unittest.TestCase):
                         "main_note_resolved_count": 1,
                         "main_note_ambiguous_count": 0,
                         "main_note_missing_count": 1,
+                        "main_note_fact_need_count": 4,
+                        "main_note_fact_need_unresolved_count": 3,
+                        "main_note_fact_need_resolution_rate": 0.25,
                     }},
                 },
                 "note_fact_producer": {"linked_main_fact_count": 1},
@@ -259,6 +272,15 @@ class BatchInventoryAndMetricTests(unittest.TestCase):
         self.assertEqual(0.75, metrics["main_fact_note_link_gap_rate"].value)
         self.assertEqual(4, metrics["main_fact_note_link_gap_rate"].denominator)
         self.assertEqual(3, metrics["note_link_gap_count"].value)
+        self.assertEqual(4, metrics["main_note_fact_need_count"].value)
+        self.assertEqual(
+            3,
+            metrics["main_note_fact_need_unresolved_count"].value,
+        )
+        self.assertEqual(
+            0.25,
+            metrics["main_note_fact_need_resolution_rate"].value,
+        )
 
     def test_fingerprint_ignores_task_and_source_identity(self):
         first = make_envelope(source_id="source-a")
@@ -536,6 +558,9 @@ class BatchExportTests(unittest.TestCase):
             )
             self.assertEqual(
                 "3", file_rows[0]["main_fact_note_link_gap_count"],
+            )
+            self.assertEqual(
+                "1", file_rows[0]["main_note_fact_need_unresolved_count"],
             )
             payload = json.loads(Path(json_artifact.path).read_text(encoding="utf-8"))
             self.assertEqual("run", payload["report"]["run_id"])

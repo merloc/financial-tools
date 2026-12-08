@@ -32,6 +32,7 @@ LOWER_IS_BETTER = {
     "note_link_gap_count", "note_link_gap_rate",
     "unique_note_need_unresolved_count", "unique_note_need_unresolved_rate",
     "main_fact_note_link_gap_count", "main_fact_note_link_gap_rate",
+    "main_note_fact_need_unresolved_count",
     "concept_unknown_rate",
     "low_confidence_rate", "invalid_amount_cell_count", "period_unbound_rate",
     "scope_unbound_rate", "currency_unbound_rate", "unit_unbound_rate",

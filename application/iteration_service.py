@@ -27,6 +27,8 @@ EXTRACTION_METRICS = (
     "main_table_count", "verified_main_table_count", "main_table_identity_rate",
     "main_note_reference_count", "main_note_resolved_count",
     "main_note_missing_count", "unique_note_need_unresolved_count",
+    "main_note_fact_need_count", "main_note_fact_need_unresolved_count",
+    "main_note_fact_need_resolution_rate",
     "unique_note_need_unresolved_rate", "main_fact_note_link_gap_count",
     "main_fact_note_link_gap_rate", "note_link_gap_count",
     "main_note_resolution_rate",
@@ -159,6 +161,12 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         new_main_fact_gap = new_organizer.get("main_fact_note_link_gap_count")
         if new_main_fact_gap is None:
             new_main_fact_gap = new_organizer.get("note_link_gap_count") or 0
+        old_fact_need_unresolved = int(
+            old_table_summary.get("main_note_fact_need_unresolved_count") or 0
+        )
+        new_fact_need_unresolved = int(
+            table_summary.get("main_note_fact_need_unresolved_count") or 0
+        )
         ledger = list(envelope.coverage.get("reconciliation_items") or [])
         for item in ledger:
             rule_rows.append([
@@ -182,6 +190,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             "unique_note_need_unresolved_after": int(new_unique_unresolved or 0),
             "main_fact_note_link_gap_before": int(old_main_fact_gap or 0),
             "main_fact_note_link_gap_after": int(new_main_fact_gap or 0),
+            "main_note_fact_need_unresolved_before": old_fact_need_unresolved,
+            "main_note_fact_need_unresolved_after": new_fact_need_unresolved,
             "relation_gap_before": int(old_organizer.get("relation_gap_count") or 0),
             "relation_gap_after": int(new_organizer.get("relation_gap_count") or 0),
             "rule_executed": int(
@@ -221,6 +231,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             table_summary.get("main_note_missing_count", 0),
             new_unique_unresolved,
             new_main_fact_gap,
+            table_summary.get("main_note_fact_need_count", 0),
+            new_fact_need_unresolved,
             table_summary.get("table_total_candidate_count", 0),
             table_summary.get("table_total_checked_count", 0),
             table_summary.get("table_total_passed_count", 0),
@@ -266,7 +278,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             "main_note_reference_count", "main_note_resolved_count",
             "main_note_ambiguous_count", "main_note_missing_count",
             "unique_note_need_unresolved_count",
-            "main_fact_note_link_gap_count", "table_total_candidate_count",
+            "main_fact_note_link_gap_count", "main_note_fact_need_count",
+            "main_note_fact_need_unresolved_count", "table_total_candidate_count",
             "table_total_checked_count", "table_total_passed_count",
             "table_total_failed_count", "table_total_not_verifiable_count",
             "note_sum_candidate_count", "note_sum_checked_count",
@@ -296,8 +309,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
         f"- 规则台账行：{len(rule_rows)}",
         f"- 负向/复核用例：{len(negative_rows)}",
         "",
-        "| 文件 | 检查后 | 主表注号 | 注号已解析 | 唯一注号未解决前 | 唯一注号未解决后 | 主表事实缺口前 | 主表事实缺口后 | 表合计已验证 | 表合计通过 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 文件 | 检查后 | 主表注号 | 注号已解析 | 唯一注号未解决前 | 唯一注号未解决后 | 事实需求未解决前 | 事实需求未解决后 | 主表事实缺口前 | 主表事实缺口后 | 表合计已验证 | 表合计通过 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in comparisons:
         lines.append(
@@ -305,6 +318,8 @@ def write_reports(index: dict[str, tuple[Path, int]], output_dir: Path) -> dict[
             f"{item['main_note_reference_count']} | {item['main_note_resolved_count']} | "
             f"{item['unique_note_need_unresolved_before']} | "
             f"{item['unique_note_need_unresolved_after']} | "
+            f"{item['main_note_fact_need_unresolved_before']} | "
+            f"{item['main_note_fact_need_unresolved_after']} | "
             f"{item['main_fact_note_link_gap_before']} | "
             f"{item['main_fact_note_link_gap_after']} | "
             f"{item['table_total_checked_count']} | {item['table_total_passed_count']} |"

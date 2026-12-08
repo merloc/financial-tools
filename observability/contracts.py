@@ -53,6 +53,7 @@ _DATA_KEYS = frozenset({
     "extracted_main_table_count", "known_main_table_count",
     "extracted_note_table_count", "linked_note_table_count",
     "main_note_reference_count", "main_note_resolved_count",
+    "main_note_fact_need_count", "main_note_fact_need_unresolved_count",
     "main_note_ambiguous_count", "main_note_missing_count",
 })
 

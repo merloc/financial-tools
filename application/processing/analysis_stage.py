@@ -146,6 +146,12 @@ class AnalysisStage:
             "linked_note_table_count": len(linked_note_tables),
             "main_note_reference_count": main_note_reference_count,
             "main_note_resolved_count": main_note_resolved_count,
+            "main_note_fact_need_count": int(
+                table_summary.get("main_note_fact_need_count") or 0
+            ),
+            "main_note_fact_need_unresolved_count": int(
+                table_summary.get("main_note_fact_need_unresolved_count") or 0
+            ),
             "main_note_ambiguous_count": main_note_ambiguous_count,
             "main_note_missing_count": main_note_missing_count,
             "main_table_locations": [page_range_label(row) for row in main_tables],

@@ -690,6 +690,18 @@ class MetricEvaluator:
             "main_note_reference_count": table_metric("main_note_reference_count"),
             "main_note_resolved_count": table_metric("main_note_resolved_count"),
             "main_note_missing_count": table_metric("main_note_missing_count"),
+            "main_note_fact_need_count": table_metric("main_note_fact_need_count"),
+            "main_note_fact_need_unresolved_count": table_metric(
+                "main_note_fact_need_unresolved_count",
+            ),
+            "main_note_fact_need_resolution_rate": table_metric(
+                "main_note_fact_need_resolution_rate",
+                numerator=(
+                    _int(table_summary.get("main_note_fact_need_count"))
+                    - _int(table_summary.get("main_note_fact_need_unresolved_count"))
+                ),
+                denominator=_int(table_summary.get("main_note_fact_need_count")),
+            ),
             "unique_note_need_unresolved_count": _metric(
                 "unique_note_need_unresolved_count",
                 unique_note_need_unresolved,
@@ -891,6 +903,21 @@ METRIC_DEFINITIONS: dict[str, dict[str, str]] = {
     "main_fact_note_link_gap_rate": {
         "formula": "main_fact_note_link_gap_count / (main_fact_note_link_gap_count + linked_main_fact_count)",
         "denominator": "main_fact_note_link_gap_count + linked_main_fact_count",
+        "zero_policy": "N/A",
+    },
+    "main_note_fact_need_count": {
+        "formula": "按路径、科目、行身份和目标角色去重的事实需求数",
+        "denominator": "无",
+        "zero_policy": "0",
+    },
+    "main_note_fact_need_unresolved_count": {
+        "formula": "comparison_status=not_verifiable 的 fact need 数",
+        "denominator": "无",
+        "zero_policy": "0",
+    },
+    "main_note_fact_need_resolution_rate": {
+        "formula": "(fact_need_count - unresolved) / fact_need_count",
+        "denominator": "main_note_fact_need_count",
         "zero_policy": "N/A",
     },
     "note_check_coverage": {"formula": "note_check_count / (note_check_count + note_link_gap_count)", "denominator": "note_check_count + note_link_gap_count", "zero_policy": "N/A"},

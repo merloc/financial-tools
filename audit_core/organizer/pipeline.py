@@ -144,6 +144,20 @@ class DataOrganizer:
             relation_checks=checks,
         )
         table_relation_summary = dict(table_relations.summary)
+        usage_by_main_fact = {
+            str(row.get("main_fact_id") or ""): dict(row)
+            for row in table_relations.main_note_usage_ledger
+        }
+        for gap in note_gaps:
+            usage = usage_by_main_fact.get(str(gap.get("main_fact_id") or ""))
+            gap["legacy_reason"] = str(gap.get("reason") or "")
+            if usage:
+                gap["reason"] = (
+                    str(usage.get("gap_reason") or "")
+                    or gap["legacy_reason"]
+                )
+                gap["path_need_id"] = str(usage.get("path_need_id") or "")
+                gap["fact_need_id"] = str(usage.get("fact_need_id") or "")
         coverage["table_relations"] = dict(table_relation_summary)
         unique_note_need_unresolved_count = (
             int(table_relation_summary.get("main_note_ambiguous_count") or 0)

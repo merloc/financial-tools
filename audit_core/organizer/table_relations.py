@@ -719,6 +719,42 @@ def _note_reference_index(
     return references, titles
 
 
+def _note_heading_reference_index(book: FactBook) -> set[tuple[str, str]]:
+    diagnostics = dict(book.collection.diagnostics or {})
+    note_diagnostics = dict(diagnostics.get("note_fact_producer") or {})
+    records = list(note_diagnostics.get("identity_records") or [])
+    references: set[tuple[str, str]] = set()
+    for record in records:
+        scope = str(record.get("chapter_scope") or "unknown")
+        parent = str(record.get("explicit_reference") or "")
+        child = str(record.get("child_reference") or "")
+        values = {
+            parent,
+            str(record.get("sequence_reference") or ""),
+        }
+        if parent and child:
+            values.add(combine_reference(parent, child))
+        for value in values:
+            if value:
+                references.add((scope, value))
+                if scope in {"", "unknown"}:
+                    references.add(("*", value))
+    return references
+
+
+def _heading_exists(
+    references: set[tuple[str, str]],
+    scope: str,
+    *values: str,
+) -> bool:
+    normalized_scope = str(scope or "unknown")
+    return any(
+        (normalized_scope, value) in references or ("*", value) in references
+        for value in values
+        if value
+    )
+
+
 def _family_by_fact_lookup(
     fact: AmountFact,
     families: dict[str, TableFamily],
@@ -739,6 +775,7 @@ def _main_note_rows(
     families: dict[str, TableFamily],
     references: dict[str, set[str]],
     family_titles: dict[str, set[str]],
+    heading_references: set[tuple[str, str]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     exact, loose, parent_loose, linked = _note_total_index(note_facts)
     usage: list[dict[str, Any]] = []
@@ -866,6 +903,7 @@ def _main_note_rows(
                     note_fact = candidate_facts[0]
         comparison_status = "not_verifiable"
         missing_reasons: list[str] = []
+        gap_reason = ""
         difference = None
         if note_fact is not None and _note_title_matches(main, note_fact):
             multiplier = Decimal("1")
@@ -877,17 +915,38 @@ def _main_note_rows(
             comparison_status = "passed" if abs(difference) <= DEFAULT_TOLERANCE else "failed"
         elif reference_status == "ambiguous":
             missing_reasons.append("multiple_note_candidates")
+            gap_reason = "NOTE_TABLE_BOUNDARY_AMBIGUOUS"
         elif len(candidate_facts) > 1:
             missing_reasons.append("multiple_note_candidates")
+            gap_reason = "MULTIPLE_TARGET_TOTALS"
         elif candidate_facts:
             missing_reasons.append("note_title_mismatch")
+            gap_reason = "TITLE_MISMATCH"
         else:
             missing_reasons.append("note_total_missing")
+            gap_reason = (
+                "NOTE_TABLE_NOT_RECOVERED"
+                if _heading_exists(
+                    heading_references,
+                    str(main.scope or "unknown"),
+                    full_reference,
+                    parent_reference,
+                )
+                else "NOTE_HEADING_MISSING"
+            )
         note_family = note_family or (
             family_by_fact_id.get(note_fact.id, "") if note_fact is not None else ""
         )
         family = families.get(note_family)
         note_page_ranges = list(family.page_ranges) if family else []
+        path_need_id = (
+            f"{main_family}:{main.scope or 'unknown'}:"
+            f"{parent_reference}:{main_child_reference}"
+        )
+        fact_need_id = (
+            f"{path_need_id}:{main.concept_id}:"
+            f"{_row_index(main)}:{_column_index(main)}"
+        )
         usage.append({
             "main_table_family_id": main_family,
             "main_fact_id": main.id,
@@ -903,6 +962,8 @@ def _main_note_rows(
                 f"{main_family}:{parent_reference}:"
                 f"{main_child_reference}"
             ),
+            "path_need_id": path_need_id,
+            "fact_need_id": fact_need_id,
             "note_reference": note_reference,
             "note_child_reference": main_child_reference,
             "note_family_id": note_family,
@@ -922,6 +983,8 @@ def _main_note_rows(
             "resolution_status": reference_status,
             "reference_match_basis": reference_basis,
             "comparison_status": comparison_status,
+            "gap_reason": gap_reason,
+            "legacy_missing_reasons": list(missing_reasons),
             "difference": _decimal_text(difference),
             "missing_reasons": missing_reasons,
             "candidate_fact_ids": [fact.id for fact in candidate_facts],
@@ -1068,9 +1131,10 @@ def evaluate_table_relations(
         facts_by_family, fact_by_id, note_only=True, allow_inference=False,
     )
     note_references, family_titles = _note_reference_index(families, catalog, note_facts)
+    heading_references = _note_heading_reference_index(book)
     usage, main_note_checks = _main_note_rows(
         main_facts, note_facts, family_by_fact_id,
-        families, note_references, family_titles,
+        families, note_references, family_titles, heading_references,
     )
 
     gap_rows: list[dict[str, Any]] = []
@@ -1090,6 +1154,8 @@ def evaluate_table_relations(
                 "table_family_id": row["main_table_family_id"],
                 "fact_id": row["main_fact_id"],
                 "status": row["resolution_status"],
+                "gap_reason": row["gap_reason"],
+                "legacy_reasons": list(row["missing_reasons"]),
                 "reasons": list(row["missing_reasons"]),
             })
         elif row["comparison_status"] == "not_verifiable":
@@ -1098,6 +1164,8 @@ def evaluate_table_relations(
                 "table_family_id": row["main_table_family_id"],
                 "fact_id": row["main_fact_id"],
                 "status": "not_verifiable",
+                "gap_reason": row["gap_reason"],
+                "legacy_reasons": list(row["missing_reasons"]),
                 "reasons": list(row["missing_reasons"]),
             })
     for row in note_internal:
@@ -1120,8 +1188,16 @@ def evaluate_table_relations(
         str(row.get("reference_need_id") or row.get("main_fact_id") or ""): row
         for row in usage
     }
+    usage_by_fact_need = {
+        str(row.get("fact_need_id") or row.get("main_fact_id") or ""): row
+        for row in usage
+    }
     usage_counts = Counter(row["resolution_status"] for row in usage_by_need.values())
     comparison_counts = Counter(row["status"] for row in main_note_checks)
+    fact_need_unresolved = sum(
+        row["comparison_status"] == "not_verifiable"
+        for row in usage_by_fact_need.values()
+    )
     linked_note_families = {
         str(family_id)
         for row in usage_by_need.values()
@@ -1133,7 +1209,10 @@ def evaluate_table_relations(
         if family_id
     }
     reason_counts = Counter(
-        reason for row in gap_rows for reason in row.get("reasons") or []
+        str(row.get("gap_reason") or reason)
+        for row in gap_rows
+        for reason in (row.get("reasons") or [row.get("gap_reason")])
+        if reason
     )
     summary = {
         "schema_version": 1,
@@ -1151,6 +1230,12 @@ def evaluate_table_relations(
         "main_note_resolved_count": usage_counts["resolved"],
         "main_note_ambiguous_count": usage_counts["ambiguous"],
         "main_note_missing_count": usage_counts["missing"],
+        "main_note_fact_need_count": len(usage_by_fact_need),
+        "main_note_fact_need_unresolved_count": fact_need_unresolved,
+        "main_note_fact_need_resolution_rate": _ratio(
+            len(usage_by_fact_need) - fact_need_unresolved,
+            len(usage_by_fact_need),
+        ),
         "main_note_resolution_rate": _ratio(usage_counts["resolved"], len(usage_by_need)),
         "linked_note_table_count": len(linked_note_families),
         "main_note_checked_count": comparison_counts["passed"] + comparison_counts["failed"],

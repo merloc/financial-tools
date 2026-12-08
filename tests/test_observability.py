@@ -62,6 +62,14 @@ class ObservabilityTests(unittest.TestCase):
                     "resolution_status": "resolved",
                 },
             ],
+            "summary": {
+                "main_note_reference_count": 0,
+                "main_note_resolved_count": 0,
+                "main_note_ambiguous_count": 0,
+                "main_note_missing_count": 0,
+                "main_note_fact_need_count": 2,
+                "main_note_fact_need_unresolved_count": 1,
+            },
         }
         envelope = UnifiedResultEnvelope(
             source={"id": "src", "name": "sample.pdf"},
@@ -94,6 +102,8 @@ class ObservabilityTests(unittest.TestCase):
         self.assertEqual(1, data["unique_note_need_unresolved_count"])
         self.assertEqual(3, data["main_fact_note_link_gap_count"])
         self.assertEqual(3, data["note_link_gap_count"])
+        self.assertEqual(2, data["main_note_fact_need_count"])
+        self.assertEqual(1, data["main_note_fact_need_unresolved_count"])
         self.assertIn("资产负债表:合并:p.10-11", data["main_table_locations"])
         self.assertIn("附注:合并:p.30-31", data["note_table_locations"])
         self.assertIn("附注:合并:p.30-31", data["linked_note_table_locations"])

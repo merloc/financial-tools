@@ -247,6 +247,10 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual(2, len(report.main_note_usage_ledger[0]["candidate_fact_ids"]))
         self.assertEqual("multiple_note_candidates",
                          report.main_note_usage_ledger[0]["missing_reasons"][0])
+        self.assertEqual(
+            "MULTIPLE_TARGET_TOTALS",
+            report.main_note_usage_ledger[0]["gap_reason"],
+        )
 
     def test_prebound_link_resolves_reference_without_claiming_amount_check(self):
         main = _fact(
@@ -271,6 +275,10 @@ class R2TableRelationTests(unittest.TestCase):
                          report.main_note_usage_ledger[0]["comparison_status"])
         self.assertEqual("note_title_mismatch",
                          report.main_note_usage_ledger[0]["missing_reasons"][0])
+        self.assertEqual(
+            "TITLE_MISMATCH",
+            report.main_note_usage_ledger[0]["gap_reason"],
+        )
         self.assertEqual([], report.main_note_checks)
 
     def test_linked_table_count_means_reference_found_not_amount_verified(self):
@@ -358,8 +366,66 @@ class R2TableRelationTests(unittest.TestCase):
         row = report.main_note_usage_ledger[0]
         self.assertEqual("ambiguous", row["resolution_status"])
         self.assertEqual("parent_number_multiple", row["reference_match_basis"])
+        self.assertEqual("NOTE_TABLE_BOUNDARY_AMBIGUOUS", row["gap_reason"])
         self.assertEqual(2, len(row["note_family_ids"]))
         self.assertEqual([], report.main_note_checks)
+
+    def test_missing_note_reason_distinguishes_heading_and_table_recovery(self):
+        main_with_heading = _fact(
+            "bs-reverse-repo-assets", 100, fact_id="main-heading",
+            table_id="MAIN-BS", row=0, note_reference="10(2)",
+            note_child="2", label="买入返售金融资产",
+        )
+        main_without_heading = _fact(
+            "bs-loan", 50, fact_id="main-no-heading", table_id="MAIN-BS",
+            row=1, note_reference="9(1)", note_child="1", label="贷款",
+        )
+        diagnostics = {"note_fact_producer": {"identity_records": [{
+            "chapter_scope": "合并",
+            "explicit_reference": "10",
+            "sequence_reference": "10(2)",
+            "child_reference": "2",
+        }]}}
+        report = evaluate_table_relations(
+            FactBook(FactCollection(
+                [main_with_heading, main_without_heading],
+                diagnostics=diagnostics,
+            )),
+            source_id="src", source_name="sample.pdf",
+        )
+        by_label = {
+            row["main_row_label"]: row
+            for row in report.main_note_usage_ledger
+        }
+        self.assertEqual(
+            "NOTE_TABLE_NOT_RECOVERED",
+            by_label["买入返售金融资产"]["gap_reason"],
+        )
+        self.assertEqual(
+            "NOTE_HEADING_MISSING",
+            by_label["贷款"]["gap_reason"],
+        )
+
+    def test_path_and_fact_need_ids_are_distinct(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        note = _fact(
+            "bs-cash", 100, fact_id="note", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+        )
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note])),
+            source_id="src", source_name="sample.pdf",
+        )
+        row = report.main_note_usage_ledger[0]
+        self.assertIn(":合并:10:1", row["path_need_id"])
+        self.assertIn("bs-cash", row["fact_need_id"])
+        self.assertNotEqual(row["path_need_id"], row["fact_need_id"])
+        self.assertEqual(1, report.summary["main_note_fact_need_count"])
 
     def test_parent_only_main_uses_title_to_choose_unique_parent_candidate(self):
         main = _fact(
@@ -569,6 +635,10 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual(
             1,
             envelope.diagnostics["organizer"]["main_fact_note_link_gap_count"],
+        )
+        self.assertEqual(
+            "NOTE_HEADING_MISSING",
+            envelope.diagnostics["organizer"]["main_fact_note_link_gaps"][0]["reason"],
         )
         self.assertEqual(
             envelope.diagnostics["organizer"]["main_fact_note_link_gap_count"],

@@ -165,6 +165,9 @@
     "unique_note_need_unresolved_count",
     "unique_note_need_unresolved_rate",
     "main_fact_note_link_gap_count",
-    "main_fact_note_link_gap_rate"
+    "main_fact_note_link_gap_rate",
+    "main_note_fact_need_count",
+    "main_note_fact_need_unresolved_count",
+    "main_note_fact_need_resolution_rate"
   ]
 }

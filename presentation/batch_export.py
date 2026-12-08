@@ -419,6 +419,8 @@ def _write_csv_files(
                 "main_table_count", "verified_main_table_count",
                 "main_table_identity_rate", "main_note_reference_count",
                 "main_note_resolved_count", "main_note_missing_count",
+                "main_note_fact_need_count", "main_note_fact_need_unresolved_count",
+                "main_note_fact_need_resolution_rate",
                 "main_note_resolution_rate", "main_note_checked_count",
                 "main_note_passed_count", "main_note_failed_count",
                 "main_note_pass_rate", "unique_note_need_unresolved_count",
@@ -625,10 +627,13 @@ def _write_xlsx(
             file.metrics.get("fact_count").value if file.metrics.get("fact_count") else None,
             file.metrics.get("check_count").value if file.metrics.get("check_count") else None,
             ("bound_rate={}; unique_note_need_unresolved_count={}; "
+             "main_note_fact_need_unresolved_count={}; "
              "main_fact_note_link_gap_count={}; review_required_count={}").format(
                 file.metrics.get("bound_rate").value if file.metrics.get("bound_rate") else None,
                 file.metrics.get("unique_note_need_unresolved_count").value
                 if file.metrics.get("unique_note_need_unresolved_count") else None,
+                file.metrics.get("main_note_fact_need_unresolved_count").value
+                if file.metrics.get("main_note_fact_need_unresolved_count") else None,
                 file.metrics.get("main_fact_note_link_gap_count").value
                 if file.metrics.get("main_fact_note_link_gap_count") else None,
                 file.metrics.get("review_required_count").value if file.metrics.get("review_required_count") else None,
