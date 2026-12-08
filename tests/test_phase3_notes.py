@@ -82,6 +82,7 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         label_cell = SimpleNamespace(column=0, label="2025年12月31日", period={})
         header_cell = SimpleNamespace(column=0, label="账面价值", period={})
         report_cell = SimpleNamespace(column=1, label="净利润", period={})
+        terminal_cell = SimpleNamespace(column=0, label="净额", period={})
         report_table = TableGrid(
             id="NOTE-FLOW",
             page=1,
@@ -97,6 +98,9 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         report_period, report_basis = _fallback_period(
             report_table, report_cell, default_year="2025", period_kind="flow",
         )
+        terminal_period, terminal_basis = _fallback_period(
+            report_table, terminal_cell, default_year="2025", period_kind="as_of",
+        )
 
         self.assertEqual(("2025", "as_of"), (
             label_period["year"], label_period["kind"],
@@ -110,6 +114,10 @@ class Phase3NoteExtractionTests(unittest.TestCase):
             report_period["year"], report_period["kind"],
         ))
         self.assertEqual("report_year_two_column", report_basis)
+        self.assertEqual(("2025", "as_of"), (
+            terminal_period["year"], terminal_period["kind"],
+        ))
+        self.assertEqual("report_year_two_column", terminal_basis)
 
     def test_note_tables_are_discovered_with_scope_note_number_and_total_roles(self):
         page = _note_page()

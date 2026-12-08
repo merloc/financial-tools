@@ -1033,6 +1033,24 @@ def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
             current_year = int(default_year)
         except ValueError:
             current_year = 0
+        compact_label = _compact(cell.label)
+        terminal_label = compact_label in {
+            "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
+            "合计", "小计",
+        }
+        table_has_current_year = any(
+            str(default_year) in str(row.label or "")
+            for row in table.rows
+        ) or any(
+            str(default_year) in " ".join(column.header_texts or [])
+            for column in table.columns
+        )
+        if current_year and terminal_label and table_has_current_year:
+            return {
+                "year": str(current_year),
+                "kind": period_kind,
+                "restatement": "unknown",
+            }, "report_year_terminal_label"
         if len(table.columns) == 2 and cell.column in (0, 1):
             year = current_year - cell.column
             return {
