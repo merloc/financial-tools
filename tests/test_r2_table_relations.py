@@ -406,6 +406,36 @@ class R2TableRelationTests(unittest.TestCase):
             by_label["贷款"]["gap_reason"],
         )
 
+    def test_resolved_note_without_target_total_is_target_total_missing(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        catalog = [{
+            "table_id": "NOTE-10-1",
+            "page": 166,
+            "title": "货币资金",
+            "statement_type": "附注",
+            "scope": "合并",
+            "currency": "人民币",
+            "unit": "百万元",
+            "context_kind": "note",
+            "note_reference": "10",
+            "note_child_reference": "1",
+            "note_title": "货币资金",
+            "status": "structure_recovered",
+        }]
+        report = evaluate_table_relations(
+            FactBook(FactCollection(
+                [main], diagnostics={"table_catalog": catalog},
+            )),
+            source_id="src", source_name="sample.pdf",
+        )
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("not_verifiable", row["comparison_status"])
+        self.assertEqual("TARGET_TOTAL_MISSING", row["gap_reason"])
+
     def test_path_and_fact_need_ids_are_distinct(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",

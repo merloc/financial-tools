@@ -924,16 +924,17 @@ def _main_note_rows(
             gap_reason = "TITLE_MISMATCH"
         else:
             missing_reasons.append("note_total_missing")
-            gap_reason = (
-                "NOTE_TABLE_NOT_RECOVERED"
-                if _heading_exists(
-                    heading_references,
-                    str(main.scope or "unknown"),
-                    full_reference,
-                    parent_reference,
-                )
-                else "NOTE_HEADING_MISSING"
-            )
+            if reference_status == "resolved":
+                gap_reason = "TARGET_TOTAL_MISSING"
+            elif _heading_exists(
+                heading_references,
+                str(main.scope or "unknown"),
+                full_reference,
+                parent_reference,
+            ):
+                gap_reason = "NOTE_TABLE_NOT_RECOVERED"
+            else:
+                gap_reason = "NOTE_HEADING_MISSING"
         note_family = note_family or (
             family_by_fact_id.get(note_fact.id, "") if note_fact is not None else ""
         )
