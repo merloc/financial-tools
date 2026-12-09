@@ -247,7 +247,7 @@ class R2TableRelationTests(unittest.TestCase):
             for row in report.relation_gap_ledger
         }
         self.assertEqual(
-            "FORMULA_NOT_DECLARED",
+            "INTERNAL_COMPONENT_MISSING",
             by_kind["table_total_sum"]["gap_reason"],
         )
         self.assertEqual(
@@ -256,15 +256,13 @@ class R2TableRelationTests(unittest.TestCase):
         )
         self.assertEqual(
             {
-                "FORMULA_NOT_DECLARED": 1,
-                "INTERNAL_COMPONENT_MISSING": 1,
+                "INTERNAL_COMPONENT_MISSING": 2,
             },
             report.summary["not_verifiable_reason_counts"],
         )
         self.assertEqual(
             {
-                "formula_not_declared": 1,
-                "component_missing": 1,
+                "component_missing": 2,
             },
             report.summary["not_verifiable_gap_subreason_counts"],
         )

@@ -69,7 +69,7 @@ def evaluate_table_relations(
     ]
     note_facts = [fact for fact in facts if _is_note_fact(fact)]
     explicit_table_total_checks = _sum_check_rows(
-        facts_by_family, fact_by_id, main_only=True, allow_inference=False,
+        facts_by_family, fact_by_id, main_only=True, allow_inference=True,
     )
     relation_total_checks = _relation_total_rows(
         relation_checks, fact_by_id, family_by_fact_id,

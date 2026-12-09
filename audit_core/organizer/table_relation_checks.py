@@ -123,18 +123,23 @@ def build_sum_check_rows(
             ]
             if declared:
                 component_ids, reason = declared, ""
+                component_source = "declared"
             elif allow_inference:
                 component_ids, reason = component_fact_ids(total, family_facts)
+                component_source = "inferred"
             else:
                 component_ids, reason = [], (
                     "formula_not_declared" if main_only else "component_mapping_missing"
                 )
+                component_source = "none"
             if note_only and len(component_ids) < 2:
                 component_ids = []
                 reason = "component_missing"
             elif not declared and allow_inference and len(component_ids) < 2:
                 component_ids = []
                 reason = "component_missing"
+            if not component_ids:
+                component_source = "none"
             component_facts = [
                 fact_by_id[fact_id] for fact_id in component_ids
                 if fact_id in fact_by_id
@@ -171,6 +176,8 @@ def build_sum_check_rows(
                     "note_subtotal" if total.measure_role == "note_subtotal" else _row_role(total)
                 ),
                 "component_fact_ids": list(component_ids),
+                "component_source": component_source,
+                "component_inference_reason": reason,
                 "formula": "sum(components)",
                 "calculated": _decimal_text(calculated),
                 "disclosed": _decimal_text(total.value),
