@@ -226,9 +226,30 @@ def build_families(
     return families, facts_by_family, family_by_fact_id
 
 
+def table_row(family: TableFamily) -> dict[str, Any]:
+    return {
+        "table_family_id": family.table_family_id,
+        "statement_type": family.statement_type,
+        "role": family.role,
+        "scope": family.scope,
+        "periods": list(family.periods),
+        "currency": family.currency,
+        "unit": family.unit,
+        "page_ranges": list(family.page_ranges),
+        "table_ids": list(family.table_ids),
+        "row_count": family.row_count,
+        "fact_count": family.fact_count,
+        "note_reference_row_count": family.note_reference_row_count,
+        "identity_status": family.status,
+        "identity_evidence_pages": list(family.identity_evidence_pages),
+        "missing_reasons": list(family.missing_reasons),
+    }
+
+
 __all__ = [
     "fact_family_key",
     "fact_family_role",
     "family_key_from_table",
     "build_families",
+    "table_row",
 ]
