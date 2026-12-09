@@ -34,7 +34,7 @@ from audit_core.contracts.audit_api import (
 from audit_core.contracts.results import UnifiedResultEnvelope
 from audit_core.extractor import GenericExtractionPipeline
 
-from application.evaluation_metrics import MetricEvaluator
+from application.evaluation_metrics import MetricEvaluator, stable_result_fingerprint
 from application.evaluation_rules import (
     AcceptanceConfig,
     compare_reconciliation_results,
@@ -296,6 +296,7 @@ def _write_table_relation_artifacts(
         ("note_internal_sum_checks", "note_internal_sum_checks.csv", "note_internal_sum_checks"),
         ("table_verification_summary", "table_verification_summary.csv", "table_verification_summary"),
         ("relation_gap_ledger", "relation_gap_ledger.csv", "relation_gap_ledger"),
+        ("amount_binding_gaps", "amount_binding_gaps.csv", "amount_binding_gaps"),
     )
     artifacts: dict[str, str] = {}
     for key, filename, report_key in definitions:
@@ -396,6 +397,38 @@ def _write_file_artifacts(
         artifacts.update(_write_table_relation_artifacts(
             artifact_root, table_relations, relative_root,
         ))
+    artifact_entries = []
+    for key, location in sorted(artifacts.items()):
+        target = artifact_root / Path(str(location)).name
+        if target.is_file():
+            artifact_entries.append({
+                "key": key,
+                "path": str(location),
+                "sha256": _sha256(target),
+                "size_bytes": target.stat().st_size,
+            })
+    manifest_payload = {
+        "schema_version": 1,
+        "source_sha256": str(file_result.sha256 or ""),
+        "relative_path": relative_path,
+        "run_fingerprint": run_fingerprint,
+        "result_fingerprint": stable_result_fingerprint(file_result.envelope),
+        "table_relation_schema_version": (
+            table_relations.get("schema_version")
+            if isinstance(table_relations, dict) else None
+        ),
+        "check_metric_contract_version": (
+            (table_relations.get("summary") or {}).get("check_metric_contract_version")
+            if isinstance(table_relations, dict) else ""
+        ),
+        "artifacts": artifact_entries,
+    }
+    manifest_path = artifact_root / "artifact_manifest.json"
+    _atomic_json(manifest_path, manifest_payload)
+    artifacts["artifact_manifest"] = (
+        f"{relative_root}/artifact_manifest.json"
+        if relative_root else str(manifest_path)
+    )
     return artifacts
 
 

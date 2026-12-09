@@ -34,6 +34,35 @@ def _pending_domain(
     return "unknown"
 
 
+def build_amount_binding_gap_rows(
+    pending: Iterable[PendingAmount],
+    families: dict[str, Any],
+) -> list[dict[str, Any]]:
+    role_by_table_id = {
+        str(table_id): str(getattr(family, "role", "") or "")
+        for family in families.values()
+        for table_id in getattr(family, "table_ids", []) or []
+    }
+    rows = []
+    for item in pending:
+        evidence = dict(item.evidence or {})
+        rows.append({
+            "domain": _pending_domain(item, role_by_table_id),
+            "table_id": str(item.table_id or ""),
+            "page": item.page,
+            "row": item.row,
+            "column": item.column,
+            "label": str(item.label or ""),
+            "raw_amount": str(item.raw_amount or ""),
+            "reasons": list(item.reasons or []),
+            "statement_type": str(evidence.get("statement_type") or ""),
+            "note_reference": str(evidence.get("note_reference") or ""),
+            "method": str(item.method or ""),
+            "confidence": item.confidence,
+        })
+    return rows
+
+
 def build_amount_binding_gap_summary(
     facts: Iterable[AmountFact],
     pending: Iterable[PendingAmount],
@@ -240,6 +269,7 @@ def build_data_completeness(
 
 
 __all__ = [
+    "build_amount_binding_gap_rows",
     "build_amount_binding_gap_summary",
     "build_data_completeness",
 ]

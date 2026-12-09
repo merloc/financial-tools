@@ -68,6 +68,7 @@ class TableRelationReport:
     table_verification_summary: list[dict[str, Any]] = field(default_factory=list)
     relation_gap_ledger: list[dict[str, Any]] = field(default_factory=list)
     data_completeness: dict[str, Any] = field(default_factory=dict)
+    amount_binding_gaps: list[dict[str, Any]] = field(default_factory=list)
     amount_binding_gap_summary: dict[str, Any] = field(default_factory=dict)
     summary: dict[str, Any] = field(default_factory=dict)
 
@@ -82,6 +83,7 @@ class TableRelationReport:
             "table_verification_summary": list(self.table_verification_summary),
             "relation_gap_ledger": list(self.relation_gap_ledger),
             "data_completeness": dict(self.data_completeness),
+            "amount_binding_gaps": list(self.amount_binding_gaps),
             "amount_binding_gap_summary": dict(self.amount_binding_gap_summary),
             "summary": dict(self.summary),
         }
@@ -98,6 +100,7 @@ class TableRelationReport:
             table_verification_summary=list(data.get("table_verification_summary") or []),
             relation_gap_ledger=list(data.get("relation_gap_ledger") or []),
             data_completeness=dict(data.get("data_completeness") or {}),
+            amount_binding_gaps=list(data.get("amount_binding_gaps") or []),
             amount_binding_gap_summary=dict(data.get("amount_binding_gap_summary") or {}),
             summary=dict(data.get("summary") or {}),
         )

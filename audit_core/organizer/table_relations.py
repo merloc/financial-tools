@@ -15,6 +15,7 @@ from .note_pending_index import (
 from .note_reference_index import build_note_reference_index as _note_reference_index
 from .note_relation_resolver import build_main_note_rows as _main_note_rows
 from .relation_data_quality import (
+    build_amount_binding_gap_rows,
     build_amount_binding_gap_summary,
     build_data_completeness,
 )
@@ -94,6 +95,7 @@ def evaluate_table_relations(
         table_total_checks, usage, note_internal,
         gap_taxonomy_policy=gap_taxonomy_policy,
     )
+    amount_binding_gap_rows = build_amount_binding_gap_rows(pending, families)
     amount_binding_gap_summary = build_amount_binding_gap_summary(
         facts, pending, families, collection_diagnostics,
     )
@@ -135,6 +137,7 @@ def evaluate_table_relations(
         table_verification_summary=table_summary,
         relation_gap_ledger=gap_rows,
         data_completeness=data_completeness,
+        amount_binding_gaps=amount_binding_gap_rows,
         amount_binding_gap_summary=amount_binding_gap_summary,
         summary=summary,
     )

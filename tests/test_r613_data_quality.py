@@ -91,6 +91,9 @@ class R613DataQualityTests(unittest.TestCase):
             {row["kind"] for row in report.relation_gap_ledger},
         )
         self.assertEqual("incomplete", summary["status"])
+        rows = report.amount_binding_gaps
+        self.assertEqual(["main", "note", "unknown"], [row["domain"] for row in rows])
+        self.assertEqual(["period_unbound", "unit_unbound"], rows[0]["reasons"])
 
     def test_data_completeness_exposes_zero_values_as_invalid(self):
         empty = evaluate_table_relations(

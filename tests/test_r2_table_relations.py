@@ -1028,10 +1028,21 @@ class R2TableRelationTests(unittest.TestCase):
                 run_fingerprint="fingerprint",
             )
             self.assertIn("main_note_usage", artifacts)
+            self.assertIn("amount_binding_gaps", artifacts)
+            self.assertIn("artifact_manifest", artifacts)
             self.assertTrue((root / "main_note_usage_ledger.csv").is_file())
             self.assertTrue((root / "table_total_checks.csv").is_file())
+            self.assertTrue((root / "amount_binding_gaps.csv").is_file())
             summary = json.loads((root / "r2_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(1, summary["main_note_reference_count"])
+            manifest = json.loads(
+                (root / "artifact_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual("fingerprint", manifest["run_fingerprint"])
+            self.assertEqual(64, len(manifest["result_fingerprint"]))
+            artifact_keys = {item["key"] for item in manifest["artifacts"]}
+            self.assertIn("relation_gap_ledger", artifact_keys)
+            self.assertIn("amount_binding_gaps", artifact_keys)
 
 
 if __name__ == "__main__":
