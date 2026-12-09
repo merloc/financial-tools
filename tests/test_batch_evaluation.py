@@ -609,6 +609,7 @@ class BatchExportTests(unittest.TestCase):
                 "main_fact_note_link_gap_count=3",
                 summary[1][9],
             )
+            workbook.close()
             self.assertIn("批量抽取验收报告", Path(markdown_artifact.path).read_text(encoding="utf-8"))
 
 
