@@ -17,6 +17,28 @@ from audit_core.facts import MAIN_STATEMENTS, AmountFact
 from audit_core.note_refs import combine_reference, parse_reference
 
 from .fact_book import FactBook, period_key, period_label
+from .table_relation_common import (
+    DEFAULT_TOLERANCE,
+    NOTE_STATEMENT,
+    SUBTOTAL_LABELS,
+    TOTAL_LABELS,
+    fact_column_index as _column_index,
+    compact as _compact,
+    decimal_text as _decimal_text,
+    decimal_value as _decimal,
+    fact_evidence as _evidence,
+    is_note_fact as _is_note_fact,
+    page_ranges as _page_ranges,
+    fact_period_label as _period_label,
+    fact_period_sort as _period_sort,
+    ratio as _ratio,
+    fact_row_index as _row_index,
+    fact_row_role as _row_role,
+    stable_id as _stable_id,
+    fact_statement as _statement,
+    fact_table_id as _table_id,
+    to_int as _int,
+)
 from .note_pending_index import (
     build_note_heading_reference_index,
     build_note_pending_index,
@@ -37,112 +59,36 @@ from .gap_taxonomy import (
 )
 
 
-TOTAL_LABELS = {"合计", "合計", "总计", "總計", "总额", "總額"}
-SUBTOTAL_LABELS = {"小计", "小計"}
-NOTE_STATEMENT = "附注"
-DEFAULT_TOLERANCE = Decimal("1")
 
 
-def _compact(value: Any) -> str:
-    return re.sub(r"[\s\u1160\uffa0\ufff0\u200b]+", "", str(value or ""))
 
 
-def _decimal(value: Any) -> Decimal | None:
-    if value in (None, ""):
-        return None
-    try:
-        return Decimal(str(value))
-    except Exception:
-        return None
 
 
-def _decimal_text(value: Decimal | None) -> str:
-    if value is None:
-        return ""
-    text = format(value, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text or "0"
 
 
-def _stable_id(prefix: str, payload: Any) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
-    return prefix + "-" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
-def _int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
-def _evidence(fact: AmountFact) -> dict[str, Any]:
-    return dict(fact.evidence or {})
 
 
-def _statement(fact: AmountFact) -> str:
-    return str(_evidence(fact).get("statement_type") or "")
 
 
-def _table_id(fact: AmountFact) -> str:
-    table_id = str(_evidence(fact).get("table_id") or "")
-    if table_id:
-        return table_id
-    return str(fact.source_path[0]) if fact.source_path else ""
 
 
-def _row_index(fact: AmountFact) -> int:
-    return _int(_evidence(fact).get("row_index"), 10**9)
 
 
-def _column_index(fact: AmountFact) -> int:
-    return _int(_evidence(fact).get("column_index"), -1)
 
 
-def _row_role(fact: AmountFact) -> str:
-    evidence = _evidence(fact)
-    role = str(evidence.get("row_role") or "")
-    if role:
-        return role
-    if fact.measure_role == "note_total":
-        return "total"
-    if fact.measure_role == "note_subtotal":
-        return "subtotal"
-    label = _compact(evidence.get("raw_label") or fact.concept_id)
-    if label in TOTAL_LABELS:
-        return "total"
-    if label in SUBTOTAL_LABELS:
-        return "subtotal"
-    return "item"
 
 
-def _is_note_fact(fact: AmountFact) -> bool:
-    return fact.source_type == "CITED_NOTE" or _statement(fact) == NOTE_STATEMENT
 
 
-def _period_label(fact: AmountFact) -> str:
-    return period_label(fact.period)
 
 
-def _period_sort(fact: AmountFact) -> str:
-    return period_key(fact.period)
 
 
-def _page_ranges(pages: Iterable[int]) -> list[list[int]]:
-    numbers = sorted({int(page) for page in pages if page is not None})
-    if not numbers:
-        return []
-    ranges = []
-    start = previous = numbers[0]
-    for number in numbers[1:]:
-        if number == previous + 1:
-            previous = number
-            continue
-        ranges.append([start, previous])
-        start = previous = number
-    ranges.append([start, previous])
-    return ranges
 
 
 def _family_key(fact: AmountFact) -> tuple[Any, ...]:
@@ -1095,8 +1041,6 @@ def _main_note_rows(
     return usage, checks
 
 
-def _ratio(numerator: int, denominator: int) -> float:
-    return round(numerator / denominator, 6) if denominator else 0.0
 
 
 def _table_summary(
