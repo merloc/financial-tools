@@ -625,7 +625,7 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertIn("unit_unbound", row["gap_detail_reasons"])
         self.assertEqual("NOTE_TABLE_NOT_RECOVERED", row["legacy_gap_reason"])
 
-    def test_resolved_note_without_total_uses_target_no_total(self):
+    def test_resolved_note_detail_is_used_when_total_missing(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
             note_reference="10(1)", note_child="1", label="货币资金",
@@ -643,9 +643,12 @@ class R2TableRelationTests(unittest.TestCase):
         )
 
         row = report.main_note_usage_ledger[0]
-        self.assertEqual("TARGET_FACT_NOT_FOUND", row["gap_reason"])
-        self.assertEqual("no_total", row["gap_subreason"])
-        self.assertEqual("TARGET_TOTAL_MISSING", row["legacy_gap_reason"])
+        self.assertEqual("resolved", row["resolution_status"])
+        self.assertEqual("passed", row["comparison_status"])
+        self.assertEqual("note_detail", row["note_measure_role"])
+        self.assertEqual("", row["gap_reason"])
+        self.assertEqual("", row["gap_subreason"])
+        self.assertEqual("", row["legacy_gap_reason"])
 
     def test_target_fact_diagnosis_splits_concept_period_and_restatement(self):
         cases = (

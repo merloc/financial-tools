@@ -33,7 +33,10 @@ def build_note_total_index(
     linked: dict[str, AmountFact] = {}
     for fact in note_facts:
         evidence = _evidence(fact)
-        if fact.measure_role != "note_total" and not evidence.get("note_links"):
+        if (
+            fact.measure_role not in {"note_total", "note_subtotal", "note_detail"}
+            and not evidence.get("note_links")
+        ):
             continue
         note_reference = str(evidence.get("note_reference") or "")
         parent_reference, parsed_child = parse_reference(note_reference)

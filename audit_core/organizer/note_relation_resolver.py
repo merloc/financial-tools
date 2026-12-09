@@ -101,6 +101,16 @@ def resolve_note_reference(
         basis=basis,
     )
 
+def _preferred_role_candidates(
+    facts: list[AmountFact],
+) -> list[AmountFact]:
+    for role in ("note_total", "note_subtotal", "note_detail"):
+        candidates = [fact for fact in facts if fact.measure_role == role]
+        if candidates:
+            return candidates
+    return facts
+
+
 def _select_unlinked_target(
     main: AmountFact,
     reference: NoteReferenceResolution,
@@ -129,6 +139,7 @@ def _select_unlinked_target(
         ]
         if family_candidates:
             candidate_facts = family_candidates
+    candidate_facts = _preferred_role_candidates(candidate_facts)
     if len(candidate_facts) == 1:
         note_fact = candidate_facts[0]
     else:
@@ -146,6 +157,7 @@ def _select_unlinked_target(
                 fact for fact in loose_candidates
                 if family_by_fact_id.get(fact.id, "") in target_families
             ]
+        loose_candidates = _preferred_role_candidates(loose_candidates)
         if loose_candidates:
             candidate_facts = loose_candidates
             if len(loose_candidates) == 1:
@@ -165,6 +177,7 @@ def _select_unlinked_target(
                 fact for fact in candidate_facts
                 if family_by_fact_id.get(fact.id, "") in target_families
             ]
+        candidate_facts = _preferred_role_candidates(candidate_facts)
         if len(candidate_facts) == 1:
             note_fact = candidate_facts[0]
     return NoteTargetSelection(
