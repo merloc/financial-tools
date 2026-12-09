@@ -11,10 +11,8 @@ from .note_pending_index import (
     build_note_heading_reference_index,
     build_note_pending_index,
 )
-from .note_relation_resolver import (
-    build_main_note_rows as _main_note_rows,
-    build_note_reference_index as _note_reference_index,
-)
+from .note_reference_index import build_note_reference_index as _note_reference_index
+from .note_relation_resolver import build_main_note_rows as _main_note_rows
 from .relation_ledger_builder import (
     build_relation_gap_ledger,
     build_table_relation_summary,
