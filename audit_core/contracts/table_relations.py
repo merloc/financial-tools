@@ -67,6 +67,8 @@ class TableRelationReport:
     note_internal_sum_checks: list[dict[str, Any]] = field(default_factory=list)
     table_verification_summary: list[dict[str, Any]] = field(default_factory=list)
     relation_gap_ledger: list[dict[str, Any]] = field(default_factory=list)
+    data_completeness: dict[str, Any] = field(default_factory=dict)
+    amount_binding_gap_summary: dict[str, Any] = field(default_factory=dict)
     summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -79,6 +81,8 @@ class TableRelationReport:
             "note_internal_sum_checks": list(self.note_internal_sum_checks),
             "table_verification_summary": list(self.table_verification_summary),
             "relation_gap_ledger": list(self.relation_gap_ledger),
+            "data_completeness": dict(self.data_completeness),
+            "amount_binding_gap_summary": dict(self.amount_binding_gap_summary),
             "summary": dict(self.summary),
         }
 
@@ -93,6 +97,8 @@ class TableRelationReport:
             note_internal_sum_checks=list(data.get("note_internal_sum_checks") or []),
             table_verification_summary=list(data.get("table_verification_summary") or []),
             relation_gap_ledger=list(data.get("relation_gap_ledger") or []),
+            data_completeness=dict(data.get("data_completeness") or {}),
+            amount_binding_gap_summary=dict(data.get("amount_binding_gap_summary") or {}),
             summary=dict(data.get("summary") or {}),
         )
 

@@ -313,9 +313,13 @@ def build_table_relation_summary(
     note_internal: list[dict[str, Any]],
     gap_rows: list[dict[str, Any]],
     gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+    data_completeness: dict[str, Any] | None = None,
+    amount_binding_gap_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     reason_counts, subreason_counts = _gap_reason_counts(gap_rows)
     reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
+    data_completeness = dict(data_completeness or {})
+    amount_binding_gap_summary = dict(amount_binding_gap_summary or {})
     return {
         "schema_version": TABLE_RELATION_SCHEMA_VERSION,
         "check_metric_contract_version": CHECK_METRIC_CONTRACT_VERSION,
@@ -347,6 +351,24 @@ def build_table_relation_summary(
             reason_by_kind=reason_by_kind,
             subreason_by_kind=subreason_by_kind,
         ),
+        "data_completeness": data_completeness,
+        "amount_binding_gap_summary": amount_binding_gap_summary,
+        "total_fact_count": int(data_completeness.get("total_fact_count") or 0),
+        "main_fact_count": int(data_completeness.get("main_fact_count") or 0),
+        "note_fact_count": int(data_completeness.get("note_fact_count") or 0),
+        "total_pending_count": int(data_completeness.get("total_pending_count") or 0),
+        "main_pending_count": int(data_completeness.get("main_pending_count") or 0),
+        "note_pending_count": int(data_completeness.get("note_pending_count") or 0),
+        "data_completeness_status": str(data_completeness.get("overall_status") or ""),
+        "binding_gap_count": int(amount_binding_gap_summary.get("binding_gap_count") or 0),
+        "binding_gap_rate": amount_binding_gap_summary.get("binding_gap_rate"),
+        "main_binding_gap_count": int(
+            amount_binding_gap_summary.get("main_binding_gap_count") or 0
+        ),
+        "note_binding_gap_count": int(
+            amount_binding_gap_summary.get("note_binding_gap_count") or 0
+        ),
+        "binding_gap_status": str(amount_binding_gap_summary.get("status") or ""),
     }
 
 

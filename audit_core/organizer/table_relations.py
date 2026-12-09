@@ -14,6 +14,10 @@ from .note_pending_index import (
 )
 from .note_reference_index import build_note_reference_index as _note_reference_index
 from .note_relation_resolver import build_main_note_rows as _main_note_rows
+from .relation_data_quality import (
+    build_amount_binding_gap_summary,
+    build_data_completeness,
+)
 from .relation_ledger_builder import (
     build_relation_gap_ledger,
     build_table_relation_summary,
@@ -50,6 +54,8 @@ def evaluate_table_relations(
     """Build additive R2 ledgers without changing fact values or selection."""
     gap_taxonomy_policy = gap_taxonomy_policy or DEFAULT_GAP_TAXONOMY_POLICY
     facts = list(book.facts)
+    pending = list(book.collection.pending)
+    collection_diagnostics = dict(book.collection.diagnostics)
     fact_by_id = {fact.id: fact for fact in facts}
     catalog = list(
         table_catalog
@@ -88,6 +94,17 @@ def evaluate_table_relations(
         table_total_checks, usage, note_internal,
         gap_taxonomy_policy=gap_taxonomy_policy,
     )
+    amount_binding_gap_summary = build_amount_binding_gap_summary(
+        facts, pending, families, collection_diagnostics,
+    )
+    data_completeness = build_data_completeness(
+        facts=facts,
+        families=families,
+        usage=usage,
+        table_total_checks=table_total_checks,
+        note_internal=note_internal,
+        amount_binding_gap_summary=amount_binding_gap_summary,
+    )
     main_tables = [
         _table_row(family) for family in families.values()
         if family.role == "main_statement"
@@ -106,6 +123,8 @@ def evaluate_table_relations(
         note_internal=note_internal,
         gap_rows=gap_rows,
         gap_taxonomy_policy=gap_taxonomy_policy,
+        data_completeness=data_completeness,
+        amount_binding_gap_summary=amount_binding_gap_summary,
     )
     return TableRelationReport(
         main_statement_tables=main_tables,
@@ -115,6 +134,8 @@ def evaluate_table_relations(
         note_internal_sum_checks=note_internal,
         table_verification_summary=table_summary,
         relation_gap_ledger=gap_rows,
+        data_completeness=data_completeness,
+        amount_binding_gap_summary=amount_binding_gap_summary,
         summary=summary,
     )
 
