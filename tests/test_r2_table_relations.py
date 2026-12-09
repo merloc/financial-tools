@@ -269,6 +269,122 @@ class R2TableRelationTests(unittest.TestCase):
             report.summary["not_verifiable_gap_subreason_counts"],
         )
 
+    def test_characterization_report_projection_stays_stable(self):
+        main_cash = _fact(
+            "bs-cash", 100, fact_id="main-cash", table_id="MAIN-BS",
+            row=0, note_reference="9",
+        )
+        main_loan = _fact(
+            "bs-loan", 50, fact_id="main-loan", table_id="MAIN-BS",
+            row=1, note_reference="10",
+        )
+        note_cash = _fact(
+            "bs-cash", 100, fact_id="note-cash", table_id="NOTE-9",
+            statement="\u8d44\u4ea7\u8d1f\u503a\u8868",
+            source_type="CITED_NOTE", measure_role="note_total",
+            note_reference="9", row=0, row_role="total",
+            table_title="bs-cash",
+        )
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main_cash, main_loan, note_cash])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        usage_core = [
+            {
+                key: row[key]
+                for key in (
+                    "main_fact_id", "resolution_status", "comparison_status",
+                    "gap_reason", "gap_subreason", "legacy_gap_reason",
+                    "missing_reasons", "candidate_fact_ids",
+                )
+            }
+            for row in report.main_note_usage_ledger
+        ]
+        gap_core = [
+            {
+                key: row.get(key)
+                for key in (
+                    "kind", "status", "gap_reason", "gap_subreason", "reasons",
+                )
+            }
+            for row in report.relation_gap_ledger
+        ]
+        summary_core = {
+            key: report.summary[key]
+            for key in (
+                "main_note_reference_count", "main_note_resolved_count",
+                "main_note_missing_count", "main_note_checked_count",
+                "main_note_passed_count", "main_note_fact_need_count",
+                "main_note_fact_need_unresolved_count",
+                "not_verifiable_reason_counts",
+                "not_verifiable_gap_subreason_counts",
+                "table_total_candidate_count", "note_sum_candidate_count",
+                "note_sum_not_verifiable_count",
+            )
+        }
+
+        self.assertEqual([
+            {
+                "main_fact_id": "main-cash",
+                "resolution_status": "resolved",
+                "comparison_status": "passed",
+                "gap_reason": "",
+                "gap_subreason": "",
+                "legacy_gap_reason": "",
+                "missing_reasons": [],
+                "candidate_fact_ids": ["note-cash"],
+            },
+            {
+                "main_fact_id": "main-loan",
+                "resolution_status": "missing",
+                "comparison_status": "not_verifiable",
+                "gap_reason": "NOTE_HEADING_MISSING",
+                "gap_subreason": "heading_not_found",
+                "legacy_gap_reason": "NOTE_HEADING_MISSING",
+                "missing_reasons": ["note_total_missing", "note_heading_missing"],
+                "candidate_fact_ids": [],
+            },
+        ], usage_core)
+        self.assertEqual([
+            {
+                "kind": "main_note_usage",
+                "status": "missing",
+                "gap_reason": "NOTE_HEADING_MISSING",
+                "gap_subreason": "heading_not_found",
+                "reasons": ["note_total_missing", "note_heading_missing"],
+            },
+            {
+                "kind": "note_internal_sum",
+                "status": "not_verifiable",
+                "gap_reason": "INTERNAL_COMPONENT_MISSING",
+                "gap_subreason": "component_missing",
+                "reasons": ["component_missing"],
+            },
+        ], gap_core)
+        self.assertEqual({
+            "main_note_reference_count": 2,
+            "main_note_resolved_count": 1,
+            "main_note_missing_count": 1,
+            "main_note_checked_count": 1,
+            "main_note_passed_count": 1,
+            "main_note_fact_need_count": 2,
+            "main_note_fact_need_unresolved_count": 1,
+            "not_verifiable_reason_counts": {
+                "INTERNAL_COMPONENT_MISSING": 1,
+                "NOTE_HEADING_MISSING": 1,
+            },
+            "not_verifiable_gap_subreason_counts": {
+                "component_missing": 1,
+                "heading_not_found": 1,
+            },
+            "table_total_candidate_count": 0,
+            "note_sum_candidate_count": 1,
+            "note_sum_not_verifiable_count": 1,
+        }, summary_core)
+        self.assertEqual("passed", report.main_note_checks[0]["status"])
+        self.assertEqual("0", report.main_note_checks[0]["difference"])
+
     def test_same_note_family_resolves_reference_but_keeps_amount_ambiguous(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
