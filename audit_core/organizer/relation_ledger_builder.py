@@ -260,7 +260,11 @@ def build_table_relation_summary(
         "not_verifiable_gap_subreason_counts": dict(subreason_counts.most_common()),
         "relation_gap_counts_by_kind": reason_by_kind,
         "relation_gap_subreason_counts_by_kind": subreason_by_kind,
-        "relation_gap_domain_summary": build_gap_domain_summary(gap_rows),
+        "relation_gap_domain_summary": build_gap_domain_summary(
+            gap_rows,
+            reason_by_kind=reason_by_kind,
+            subreason_by_kind=subreason_by_kind,
+        ),
     }
 
 

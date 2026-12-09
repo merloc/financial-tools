@@ -55,8 +55,12 @@ def build_gap_counts_by_kind(
 
 def build_gap_domain_summary(
     gap_rows: list[dict[str, Any]],
+    *,
+    reason_by_kind: dict[str, dict[str, int]] | None = None,
+    subreason_by_kind: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
+    if reason_by_kind is None or subreason_by_kind is None:
+        reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
     kind_counts = Counter(str(row.get("kind") or "unknown") for row in gap_rows)
     summary: dict[str, dict[str, Any]] = {}
     for domain, kinds in GAP_KIND_DOMAINS.items():
