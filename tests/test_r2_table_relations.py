@@ -261,6 +261,13 @@ class R2TableRelationTests(unittest.TestCase):
             },
             report.summary["not_verifiable_reason_counts"],
         )
+        self.assertEqual(
+            {
+                "formula_not_declared": 1,
+                "component_missing": 1,
+            },
+            report.summary["not_verifiable_gap_subreason_counts"],
+        )
 
     def test_same_note_family_resolves_reference_but_keeps_amount_ambiguous(self):
         main = _fact(
