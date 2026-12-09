@@ -268,6 +268,14 @@ class R2TableRelationTests(unittest.TestCase):
             },
             report.summary["not_verifiable_gap_subreason_counts"],
         )
+        self.assertEqual(
+            2,
+            report.summary["relation_gap_domain_summary"]["internal_check"]["count"],
+        )
+        self.assertEqual(
+            0,
+            report.summary["relation_gap_domain_summary"]["main_note_relation"]["count"],
+        )
 
     def test_characterization_report_projection_stays_stable(self):
         main_cash = _fact(

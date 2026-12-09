@@ -82,5 +82,31 @@ class R0ArchitectureTests(unittest.TestCase):
         self.assertEqual(1, acceptance["schema_version"])
 
 
+    def test_relation_diagnostics_facade_stays_small(self):
+        path = ROOT / "audit_core" / "organizer" / "table_relations.py"
+        source = path.read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), 200)
+
+    def test_pipeline_delegates_legacy_gap_projection_to_builder(self):
+        pipeline = (ROOT / "audit_core" / "organizer" / "pipeline.py").read_text(
+            encoding="utf-8",
+        )
+        builder = (ROOT / "audit_core" / "organizer" / "relation_ledger_builder.py").read_text(
+            encoding="utf-8",
+        )
+        self.assertNotIn("legacy_gap_reason", pipeline)
+        self.assertIn("def apply_usage_gap_fields(", builder)
+
+    def test_report_layers_do_not_read_legacy_gap_fields(self):
+        roots = (ROOT / "application", ROOT / "presentation", ROOT / "web")
+        for root in roots:
+            for path in root.rglob("*"):
+                if not path.is_file() or path.suffix not in {".py", ".js"}:
+                    continue
+                source = path.read_text(encoding="utf-8")
+                self.assertNotIn("legacy_gap_reason", source, path)
+                self.assertNotIn("legacy_missing_reasons", source, path)
+
+
 if __name__ == "__main__":
     unittest.main()

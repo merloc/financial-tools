@@ -80,6 +80,81 @@ def build_relation_gap_ledger(
     return gap_rows
 
 
+GAP_KIND_DOMAINS = {
+    "main_note_relation": (
+        "main_note_usage",
+        "main_note_correspondence",
+    ),
+    "internal_check": (
+        "table_total_sum",
+        "note_internal_sum",
+    ),
+}
+
+
+def _row_reason_counts(row: dict[str, Any]) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    gap_reason = str(row.get("gap_reason") or "")
+    if gap_reason:
+        counts[gap_reason] += 1
+        return counts
+    for reason in row.get("reasons") or []:
+        if reason:
+            counts[str(reason)] += 1
+    return counts
+
+
+def build_gap_counts_by_kind(
+    gap_rows: list[dict[str, Any]],
+) -> tuple[
+    dict[str, dict[str, int]],
+    dict[str, dict[str, int]],
+]:
+    reason_counts_by_kind: dict[str, Counter[str]] = {}
+    subreason_counts_by_kind: dict[str, Counter[str]] = {}
+    for row in gap_rows:
+        kind = str(row.get("kind") or "unknown")
+        reason_counts_by_kind.setdefault(kind, Counter()).update(
+            _row_reason_counts(row),
+        )
+        subreason = str(row.get("gap_subreason") or "")
+        if subreason:
+            subreason_counts_by_kind.setdefault(kind, Counter())[subreason] += 1
+    reasons = {
+        kind: dict(counts.most_common())
+        for kind, counts in sorted(reason_counts_by_kind.items())
+    }
+    subreasons = {
+        kind: dict(counts.most_common())
+        for kind, counts in sorted(subreason_counts_by_kind.items())
+    }
+    return reasons, subreasons
+
+
+def build_gap_domain_summary(
+    gap_rows: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
+    kind_counts = Counter(str(row.get("kind") or "unknown") for row in gap_rows)
+    summary: dict[str, dict[str, Any]] = {}
+    for domain, kinds in GAP_KIND_DOMAINS.items():
+        reason_counts: Counter[str] = Counter()
+        subreason_counts: Counter[str] = Counter()
+        for kind in kinds:
+            reason_counts.update(reason_by_kind.get(kind, {}))
+            subreason_counts.update(subreason_by_kind.get(kind, {}))
+        summary[domain] = {
+            "kinds": list(kinds),
+            "count": sum(kind_counts[kind] for kind in kinds),
+            "kind_counts": {
+                kind: kind_counts[kind] for kind in kinds if kind_counts[kind]
+            },
+            "reason_counts": dict(reason_counts.most_common()),
+            "subreason_counts": dict(subreason_counts.most_common()),
+        }
+    return summary
+
+
 def _gap_reason_counts(
     gap_rows: list[dict[str, Any]],
 ) -> tuple[Counter[str], Counter[str]]:
@@ -98,6 +173,23 @@ def _gap_reason_counts(
         if row.get("gap_subreason")
     )
     return reason_counts, subreason_counts
+
+
+def apply_usage_gap_fields(
+    gap: dict[str, Any],
+    usage: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Apply canonical and legacy gap fields to a note-rule diagnostic."""
+    gap["legacy_reason"] = str(gap.get("reason") or "")
+    if usage is None:
+        return gap
+    gap["reason"] = str(usage.get("gap_reason") or "") or gap["legacy_reason"]
+    gap["subreason"] = str(usage.get("gap_subreason") or "")
+    gap["detail_reasons"] = list(usage.get("gap_detail_reasons") or [])
+    gap["legacy_gap_reason"] = str(usage.get("legacy_gap_reason") or "")
+    gap["path_need_id"] = str(usage.get("path_need_id") or "")
+    gap["fact_need_id"] = str(usage.get("fact_need_id") or "")
+    return gap
 
 
 def build_table_relation_summary(
@@ -140,6 +232,8 @@ def build_table_relation_summary(
         if family_id
     }
     reason_counts, subreason_counts = _gap_reason_counts(gap_rows)
+    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
+    domain_summary = build_gap_domain_summary(gap_rows)
     verified_main_tables = sum(
         row["identity_status"] == "verified" for row in main_tables
     )
@@ -218,6 +312,9 @@ def build_table_relation_summary(
         ),
         "not_verifiable_reason_counts": dict(reason_counts.most_common()),
         "not_verifiable_gap_subreason_counts": dict(subreason_counts.most_common()),
+        "relation_gap_counts_by_kind": reason_by_kind,
+        "relation_gap_subreason_counts_by_kind": subreason_by_kind,
+        "relation_gap_domain_summary": domain_summary,
     }
 
 

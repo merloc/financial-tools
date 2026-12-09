@@ -19,6 +19,7 @@ from .coverage import build_coverage
 from .fact_book import FactBook
 from .gap_taxonomy import GapTaxonomyPolicy
 from .gap_taxonomy_config import load_gap_taxonomy_policy
+from .relation_ledger_builder import apply_usage_gap_fields
 from .relations import load_relation_rules
 from .table_relations import evaluate_table_relations
 from .rules import (
@@ -157,23 +158,7 @@ class DataOrganizer:
         }
         for gap in note_gaps:
             usage = usage_by_main_fact.get(str(gap.get("main_fact_id") or ""))
-            gap["legacy_reason"] = str(gap.get("reason") or "")
-            if usage:
-                gap["reason"] = (
-                    str(usage.get("gap_reason") or "")
-                    or gap["legacy_reason"]
-                )
-                gap["subreason"] = str(
-                    usage.get("gap_subreason") or ""
-                )
-                gap["detail_reasons"] = list(
-                    usage.get("gap_detail_reasons") or []
-                )
-                gap["legacy_gap_reason"] = str(
-                    usage.get("legacy_gap_reason") or ""
-                )
-                gap["path_need_id"] = str(usage.get("path_need_id") or "")
-                gap["fact_need_id"] = str(usage.get("fact_need_id") or "")
+            apply_usage_gap_fields(gap, usage)
         coverage["table_relations"] = dict(table_relation_summary)
         unique_note_need_unresolved_count = (
             int(table_relation_summary.get("main_note_ambiguous_count") or 0)
