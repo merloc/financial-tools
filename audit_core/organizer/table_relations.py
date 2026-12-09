@@ -78,7 +78,7 @@ def evaluate_table_relations(
         explicit_table_total_checks, relation_total_checks,
     )
     note_internal = _sum_check_rows(
-        facts_by_family, fact_by_id, note_only=True, allow_inference=False,
+        facts_by_family, fact_by_id, note_only=True, allow_inference=True,
     )
     note_references, family_titles = _note_reference_index(families, catalog, note_facts)
     heading_references = build_note_heading_reference_index(book)

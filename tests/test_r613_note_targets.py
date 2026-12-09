@@ -85,6 +85,30 @@ class R613NoteTargetTests(unittest.TestCase):
         self.assertEqual("note_total", usage["note_measure_role"])
         self.assertEqual(["total"], usage["candidate_fact_ids"])
 
+    def test_note_internal_total_infers_components_from_same_column(self):
+        detail_a = _fact(
+            "detail-a", 40, table_id="NOTE-9", statement="附注",
+            source_type="CITED_NOTE", role="note_detail", row=0, label="库存现金",
+        )
+        detail_b = _fact(
+            "detail-b", 60, table_id="NOTE-9", statement="附注",
+            source_type="CITED_NOTE", role="note_detail", row=1, label="银行存款",
+        )
+        total = _fact(
+            "total", 100, table_id="NOTE-9", statement="附注",
+            source_type="CITED_NOTE", role="note_total", row=2, label="合计",
+        )
+        report = _report([detail_a, detail_b, total])
+
+        row = report.note_internal_sum_checks[0]
+        self.assertEqual("passed", row["status"])
+        self.assertEqual("inferred", row["component_source"])
+        self.assertEqual(
+            {detail_a.id, detail_b.id}, set(row["component_fact_ids"]),
+        )
+        self.assertEqual(1, report.summary["note_sum_checked_count"])
+        self.assertEqual(1, report.summary["note_sum_passed_count"])
+
     def test_note_subtotal_is_preferred_when_total_is_absent(self):
         main = _fact("main", 100, table_id="MAIN-BS")
         detail = _fact(
