@@ -16,6 +16,56 @@ from .relation_gap_summary import (
 from .table_relation_common import ratio as _ratio
 
 
+CHECK_METRIC_CONTRACT_VERSION = "R6.1.3-1"
+
+
+def _state_counts(
+    candidate: int,
+    passed: int,
+    failed: int,
+    not_verifiable: int,
+    *,
+    not_applicable: int = 0,
+) -> dict[str, Any]:
+    executed = passed + failed
+    if candidate == 0:
+        status = "invalid"
+    elif executed == 0:
+        status = "incomplete"
+    else:
+        status = "ok"
+    return {
+        "candidate": candidate,
+        "eligible": candidate,
+        "executed": executed,
+        "passed": passed,
+        "failed": failed,
+        "not_verifiable": not_verifiable,
+        "not_applicable": not_applicable,
+        "status": status,
+    }
+
+
+def _fact_need_state_counts(
+    required: int,
+    resolved: int,
+    not_verifiable: int,
+) -> dict[str, Any]:
+    if required == 0:
+        status = "invalid"
+    elif resolved == 0:
+        status = "incomplete"
+    else:
+        status = "ok"
+    return {
+        "required": required,
+        "resolved": resolved,
+        "not_verifiable": not_verifiable,
+        "resolution_rate": _ratio(resolved, required),
+        "status": status,
+    }
+
+
 def build_relation_gap_ledger(
     table_total_checks: list[dict[str, Any]],
     usage: list[dict[str, Any]],
@@ -134,6 +184,9 @@ def _main_note_metrics(
         row["comparison_status"] == "not_verifiable"
         for row in usage_by_fact_need.values()
     )
+    comparison_status_counts = Counter(
+        row["comparison_status"] for row in usage
+    )
     linked_note_families = {
         str(family_id)
         for row in usage_by_need.values()
@@ -148,6 +201,7 @@ def _main_note_metrics(
         row["identity_status"] == "verified" for row in main_tables
     )
     return {
+        "check_metric_contract_version": CHECK_METRIC_CONTRACT_VERSION,
         "table_family_count": family_count,
         "main_table_count": len(main_tables),
         "verified_main_table_count": verified_main_tables,
@@ -172,6 +226,9 @@ def _main_note_metrics(
         ),
         "main_note_passed_count": comparison_counts["passed"],
         "main_note_failed_count": comparison_counts["failed"],
+        "main_note_not_verifiable_count": comparison_status_counts[
+            "not_verifiable"
+        ],
         "main_note_check_coverage": _ratio(
             comparison_counts["passed"] + comparison_counts["failed"],
             usage_counts["resolved"],
@@ -181,6 +238,17 @@ def _main_note_metrics(
             comparison_counts["passed"] + comparison_counts["failed"],
         ),
         "main_note_false_link_count": 0,
+        "main_note_check_state_counts": _state_counts(
+            len(usage),
+            comparison_status_counts["passed"],
+            comparison_status_counts["failed"],
+            comparison_status_counts["not_verifiable"],
+        ),
+        "main_note_fact_need_state_counts": _fact_need_state_counts(
+            len(usage_by_fact_need),
+            len(usage_by_fact_need) - fact_need_unresolved,
+            fact_need_unresolved,
+        ),
     }
 
 
@@ -191,6 +259,13 @@ def _verification_metrics(
     total_counts = Counter(row["status"] for row in table_total_checks)
     note_counts = Counter(row["status"] for row in note_internal)
     return {
+        "check_metric_contract_version": CHECK_METRIC_CONTRACT_VERSION,
+        "table_total_check_state_counts": _state_counts(
+            len(table_total_checks),
+            total_counts["passed"],
+            total_counts["failed"],
+            total_counts["not_verifiable"],
+        ),
         "table_total_candidate_count": len(table_total_checks),
         "table_total_checked_count": total_counts["passed"] + total_counts["failed"],
         "table_total_passed_count": total_counts["passed"],
@@ -217,6 +292,12 @@ def _verification_metrics(
             note_counts["passed"],
             note_counts["passed"] + note_counts["failed"],
         ),
+        "note_sum_check_state_counts": _state_counts(
+            len(note_internal),
+            note_counts["passed"],
+            note_counts["failed"],
+            note_counts["not_verifiable"],
+        ),
     }
 
 
@@ -237,6 +318,7 @@ def build_table_relation_summary(
     reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
     return {
         "schema_version": TABLE_RELATION_SCHEMA_VERSION,
+        "check_metric_contract_version": CHECK_METRIC_CONTRACT_VERSION,
         "gap_taxonomy_version": (
             gap_taxonomy_policy.taxonomy_version
             if gap_taxonomy_policy is not None else ""

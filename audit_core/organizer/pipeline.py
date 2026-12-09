@@ -31,6 +31,39 @@ from .rules import (
     summarize_rule_ledger,
     validate_executable_rules,
 )
+
+
+def _formal_check_metrics(checks: list[Any]) -> dict[str, Any]:
+    conclusions = Counter(
+        str(
+            getattr(check, "effective_conclusion", "")
+            or getattr(check, "conclusion", "")
+            or "未判定"
+        )
+        for check in checks
+    )
+    passed = conclusions.get("一致", 0)
+    failed = conclusions.get("不一致", 0)
+    generated = len(checks)
+    executed = passed + failed
+    if generated == 0:
+        status = "invalid"
+    elif executed == 0:
+        status = "incomplete"
+    else:
+        status = "ok"
+    return {
+        "contract_version": "R6.1.3-1",
+        "generated": generated,
+        "eligible": generated,
+        "executed": executed,
+        "passed": passed,
+        "failed": failed,
+        "not_verifiable": generated - executed,
+        "not_applicable": 0,
+        "status": status,
+        "conclusion_counts": dict(conclusions.most_common()),
+    }
 from observability.contracts import LogEmitter, emit_safely
 
 ORGANIZER_VERSION = "data-organizer-phase1"
@@ -152,6 +185,10 @@ class DataOrganizer:
             gap_taxonomy_policy=self.gap_taxonomy_policy,
         )
         table_relation_summary = dict(table_relations.summary)
+        formal_check_metrics = _formal_check_metrics(checks)
+        fact_need_metrics = dict(
+            table_relation_summary.get("main_note_fact_need_state_counts") or {}
+        )
         usage_by_main_fact = {
             str(row.get("main_fact_id") or ""): dict(row)
             for row in table_relations.main_note_usage_ledger
@@ -160,6 +197,8 @@ class DataOrganizer:
             usage = usage_by_main_fact.get(str(gap.get("main_fact_id") or ""))
             apply_usage_gap_fields(gap, usage)
         coverage["table_relations"] = dict(table_relation_summary)
+        coverage["formal_check_metrics"] = dict(formal_check_metrics)
+        coverage["fact_need_metrics"] = dict(fact_need_metrics)
         unique_note_need_unresolved_count = (
             int(table_relation_summary.get("main_note_ambiguous_count") or 0)
             + int(table_relation_summary.get("main_note_missing_count") or 0)
@@ -225,6 +264,8 @@ class DataOrganizer:
                 item for item in compact_ledger
                 if item.get("execution_status") != "executed"
             ],
+            "formal_check_metrics": formal_check_metrics,
+            "fact_need_metrics": fact_need_metrics,
             "table_relations": table_relations.to_dict(),
             "boundary": "FACT_ONLY; no PDF, OCR or extraction record was read",
         }
