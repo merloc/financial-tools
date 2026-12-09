@@ -7,7 +7,9 @@ outside this module so historical artifacts remain comparable.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Iterable
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Iterable, Mapping
 
 from audit_core.facts import AmountFact
 
@@ -43,9 +45,34 @@ CELL_BINDING_REASON_ALIASES = {
 TARGET_FACT_SUBREASONS = (
     "no_total",
     "concept_mismatch",
-    "period_mismatch",
     "restatement_mismatch",
+    "period_mismatch",
 )
+
+INTERNAL_SUBREASONS = (
+    "component_missing",
+    "formula_not_declared",
+)
+
+
+def _default_aliases() -> Mapping[str, str]:
+    return MappingProxyType(dict(CELL_BINDING_REASON_ALIASES))
+
+
+@dataclass(frozen=True)
+class GapTaxonomyPolicy:
+    taxonomy_version: str = "2026.12.09"
+    cell_binding_subreason_priority: tuple[str, ...] = CELL_BINDING_SUBREASONS
+    cell_binding_reason_aliases: Mapping[str, str] = field(
+        default_factory=_default_aliases,
+    )
+    target_fact_subreason_priority: tuple[str, ...] = TARGET_FACT_SUBREASONS
+    internal_subreason_priority: tuple[str, ...] = INTERNAL_SUBREASONS
+    sha256: str = ""
+    source_path: str = ""
+
+
+DEFAULT_GAP_TAXONOMY_POLICY = GapTaxonomyPolicy()
 
 
 def _unique(values: Iterable[Any]) -> list[str]:
@@ -54,17 +81,35 @@ def _unique(values: Iterable[Any]) -> list[str]:
     ))
 
 
-def binding_diagnosis(reasons: Iterable[Any]) -> tuple[str, list[str]]:
+def _select_subreason(
+    candidates: Mapping[str, list[str]],
+    priority: tuple[str, ...],
+) -> tuple[str, list[str]]:
+    for subreason in priority:
+        details = candidates.get(subreason)
+        if details is not None:
+            return subreason, details
+    return "", []
+
+
+def binding_diagnosis(
+    reasons: Iterable[Any],
+    *,
+    policy: GapTaxonomyPolicy | None = None,
+) -> tuple[str, list[str]]:
     """Return the first actionable note-cell binding subreason."""
+    active = policy or DEFAULT_GAP_TAXONOMY_POLICY
     details = _unique(reasons)
     normalized = {
-        CELL_BINDING_REASON_ALIASES.get(reason, reason)
+        active.cell_binding_reason_aliases.get(reason, reason)
         for reason in details
     }
-    for subreason in CELL_BINDING_SUBREASONS:
-        if subreason in normalized:
-            return subreason, details
-    return "", details
+    candidates = {
+        subreason: details
+        for subreason in active.cell_binding_subreason_priority
+        if subreason in normalized
+    }
+    return _select_subreason(candidates, active.cell_binding_subreason_priority)
 
 
 def _period_without_restatement(fact: AmountFact) -> tuple[str, str, str, str]:
@@ -87,38 +132,38 @@ def _target_key_matches(main: AmountFact, note: AmountFact) -> bool:
     )
 
 
-def target_fact_diagnosis(
+def _target_diagnosis_candidates(
     main: AmountFact,
     target_facts: Iterable[AmountFact],
-) -> tuple[str, list[str]]:
-    """Classify why a resolved note path has no selectable target fact."""
+) -> dict[str, list[str]]:
     totals = [
         fact for fact in target_facts
         if fact.measure_role in {"note_total", "note_subtotal"}
     ]
     if not totals:
-        return "no_total", ["note_total_missing"]
+        return {"no_total": ["note_total_missing"]}
 
     same_concept = [
         fact for fact in totals
         if str(fact.concept_id or "") == str(main.concept_id or "")
     ]
     if not same_concept:
-        return "concept_mismatch", [
+        return {"concept_mismatch": [
             "target_concept_mismatch",
             *[
                 f"target_concept:{fact.concept_id}"
                 for fact in totals[:5]
                 if fact.concept_id
             ],
-        ]
+        ]}
 
+    candidates: dict[str, list[str]] = {}
     relaxed_matches = [
         fact for fact in same_concept
         if _target_key_matches(main, fact)
     ]
     if relaxed_matches:
-        return "restatement_mismatch", [
+        candidates["restatement_mismatch"] = [
             "target_restatement_mismatch",
             *[
                 f"target_restatement:{fact.period.restatement}"
@@ -126,31 +171,69 @@ def target_fact_diagnosis(
                 if fact.period.restatement
             ],
         ]
-    return "period_mismatch", [
-        "target_period_mismatch",
-        *[
-            f"target_period:{fact.period.kind}:{fact.period.as_of}:"
-            f"{fact.period.start_date}:{fact.period.end_date}"
-            for fact in same_concept[:5]
-        ],
+    period_mismatches = [
+        fact for fact in same_concept
+        if not _target_key_matches(main, fact)
     ]
+    if period_mismatches:
+        candidates["period_mismatch"] = [
+            "target_period_mismatch",
+            *[
+                f"target_period:{fact.period.kind}:{fact.period.as_of}:"
+                f"{fact.period.start_date}:{fact.period.end_date}"
+                for fact in same_concept[:5]
+            ],
+        ]
+    if not candidates:
+        candidates["period_mismatch"] = ["target_period_mismatch"]
+    return candidates
 
 
-def internal_gap_diagnosis(reasons: Iterable[Any]) -> tuple[str, str, list[str]]:
+def target_fact_diagnosis(
+    main: AmountFact,
+    target_facts: Iterable[AmountFact],
+    *,
+    policy: GapTaxonomyPolicy | None = None,
+) -> tuple[str, list[str]]:
+    """Classify why a resolved note path has no selectable target fact."""
+    active = policy or DEFAULT_GAP_TAXONOMY_POLICY
+    candidates = _target_diagnosis_candidates(main, target_facts)
+    return _select_subreason(candidates, active.target_fact_subreason_priority)
+
+
+def internal_gap_diagnosis(
+    reasons: Iterable[Any],
+    *,
+    policy: GapTaxonomyPolicy | None = None,
+) -> tuple[str, str, list[str]]:
     """Map internal table-check reasons to the shared top-level taxonomy."""
+    active = policy or DEFAULT_GAP_TAXONOMY_POLICY
     details = _unique(reasons)
     counts = Counter(details)
+    candidates: dict[str, tuple[str, list[str]]] = {}
     if counts["component_missing"] or counts["component_mapping_missing"]:
-        return INTERNAL_COMPONENT_MISSING, "component_missing", details
+        candidates["component_missing"] = (
+            INTERNAL_COMPONENT_MISSING, "component_missing",
+        )
     if counts["formula_not_declared"]:
-        return FORMULA_NOT_DECLARED, "formula_not_declared", details
+        candidates["formula_not_declared"] = (
+            FORMULA_NOT_DECLARED, "formula_not_declared",
+        )
+    for subreason in active.internal_subreason_priority:
+        candidate = candidates.get(subreason)
+        if candidate is not None:
+            return candidate[0], candidate[1], details
     return "", "", details
 
 
 __all__ = [
+    "CELL_BINDING_REASON_ALIASES",
     "CELL_BINDING_SUBREASONS",
+    "DEFAULT_GAP_TAXONOMY_POLICY",
     "FORMULA_NOT_DECLARED",
+    "GapTaxonomyPolicy",
     "INTERNAL_COMPONENT_MISSING",
+    "INTERNAL_SUBREASONS",
     "MULTIPLE_TARGETS",
     "NOTE_CELL_BINDING_INCOMPLETE",
     "NOTE_HEADING_MISSING",

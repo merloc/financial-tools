@@ -48,8 +48,9 @@ class R0ConfigTests(unittest.TestCase):
     def test_manifest_loads_all_iteration_configs_and_digests(self):
         manifest = load_manifest()
         self.assertEqual(1, manifest["schema_version"])
-        for name in ("context_rules", "iteration_policy", "iteration_backlog",
-                     "reconciliation_items", "reconciliation_acceptance"):
+        for name in ("context_rules", "gap_taxonomy", "iteration_policy",
+                     "iteration_backlog", "reconciliation_items",
+                     "reconciliation_acceptance"):
             self.assertIn(name, manifest["configs"])
             artifact = load_config(name)
             self.assertTrue(artifact.payload)

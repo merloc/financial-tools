@@ -17,6 +17,8 @@ from audit_core.facts import AmountFact, CandidateDecision, FactCollection
 from .catalog import build_catalog
 from .coverage import build_coverage
 from .fact_book import FactBook
+from .gap_taxonomy import GapTaxonomyPolicy
+from .gap_taxonomy_config import load_gap_taxonomy_policy
 from .relations import load_relation_rules
 from .table_relations import evaluate_table_relations
 from .rules import (
@@ -78,8 +80,12 @@ class DataOrganizer:
     version = ORGANIZER_VERSION
 
     def __init__(self, terminology: Any = None, *, rules_path: str | None = None,
-                 movement_threshold: Decimal = Decimal("1")):
+                 movement_threshold: Decimal = Decimal("1"),
+                 gap_taxonomy_policy: GapTaxonomyPolicy | None = None):
         self.terminology = terminology
+        self.gap_taxonomy_policy = (
+            gap_taxonomy_policy or load_gap_taxonomy_policy()
+        )
         self.rule_items, self.reconciliation_catalog_meta = load_reconciliation_items()
         if rules_path:
             self.rules, self.rules_meta = load_relation_rules(rules_path)
@@ -142,6 +148,7 @@ class DataOrganizer:
         table_relations = evaluate_table_relations(
             book, source_id=source_id, source_name=source_name,
             relation_checks=checks,
+            gap_taxonomy_policy=self.gap_taxonomy_policy,
         )
         table_relation_summary = dict(table_relations.summary)
         usage_by_main_fact = {

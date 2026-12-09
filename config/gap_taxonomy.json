@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "taxonomy_version": "2026.12.09",
+  "cell_binding_subreason_priority": [
+    "period_unbound",
+    "scope_unbound",
+    "currency_unbound",
+    "unit_unbound",
+    "invalid_amount",
+    "concept_ambiguous"
+  ],
+  "cell_binding_reason_aliases": {
+    "concept_candidate_review": "concept_ambiguous",
+    "concept_unknown": "concept_ambiguous",
+    "statement_title_unbound": "concept_ambiguous",
+    "coordinate_unbound": "invalid_amount",
+    "column_alignment_uncertain": "invalid_amount",
+    "low_confidence": "invalid_amount",
+    "source_conflict": "invalid_amount"
+  },
+  "target_fact_subreason_priority": [
+    "no_total",
+    "concept_mismatch",
+    "restatement_mismatch",
+    "period_mismatch"
+  ],
+  "internal_subreason_priority": [
+    "component_missing",
+    "formula_not_declared"
+  ]
+}

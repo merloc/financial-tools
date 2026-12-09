@@ -10,6 +10,7 @@ from audit_core.note_refs import combine_reference, parse_reference
 
 from .fact_book import period_key
 from .gap_taxonomy import (
+    GapTaxonomyPolicy,
     MULTIPLE_TARGETS,
     NOTE_CELL_BINDING_INCOMPLETE,
     NOTE_HEADING_MISSING,
@@ -206,6 +207,8 @@ def diagnose_note_gap(
     facts_by_family: dict[str, list[AmountFact]],
     heading_references: set[tuple[str, str]],
     pending_by_reference: dict[tuple[str, str, str], list[dict[str, Any]]],
+    *,
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> NoteGapResult:
     if comparison.status in {"passed", "failed"}:
         return NoteGapResult("", "", (), (), "")
@@ -240,7 +243,9 @@ def diagnose_note_gap(
         for reason in (item.get("reasons") or [])
         if reason
     ]
-    binding_subreason, binding_details = binding_diagnosis(pending_reasons)
+    binding_subreason, binding_details = binding_diagnosis(
+        pending_reasons, policy=gap_taxonomy_policy,
+    )
     family_facts = list(facts_by_family.get(reference.note_family, []))
     if reference.status == "resolved":
         if not family_facts and binding_subreason:
@@ -257,7 +262,9 @@ def diagnose_note_gap(
                 ("note_total_missing", "note_table_not_found"),
                 "NOTE_TABLE_NOT_RECOVERED",
             )
-        subreason, details = target_fact_diagnosis(main, family_facts)
+        subreason, details = target_fact_diagnosis(
+            main, family_facts, policy=gap_taxonomy_policy,
+        )
         return NoteGapResult(
             TARGET_FACT_NOT_FOUND, subreason, tuple(details),
             ("note_total_missing", subreason, *details),
@@ -299,6 +306,8 @@ def build_main_note_rows(
     family_titles: dict[str, set[str]],
     heading_references: set[tuple[str, str]],
     pending_by_reference: dict[tuple[str, str, str], list[dict[str, Any]]],
+    *,
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     exact, loose, parent_loose, linked = build_note_total_index(note_facts)
     usage: list[dict[str, Any]] = []
@@ -317,6 +326,7 @@ def build_main_note_rows(
         gap = diagnose_note_gap(
             main, reference, selection, comparison, facts_by_family,
             heading_references, pending_by_reference,
+            gap_taxonomy_policy=gap_taxonomy_policy,
         )
         note_family = reference.note_family or (
             family_by_fact_id.get(selection.note_fact.id, "")

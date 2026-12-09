@@ -7,6 +7,7 @@ from audit_core.contracts.table_relations import TableRelationReport
 from audit_core.facts import MAIN_STATEMENTS
 
 from .fact_book import FactBook
+from .gap_taxonomy import DEFAULT_GAP_TAXONOMY_POLICY, GapTaxonomyPolicy
 from .note_pending_index import (
     build_note_heading_reference_index,
     build_note_pending_index,
@@ -43,8 +44,10 @@ def evaluate_table_relations(
     source_name: str,
     table_catalog: Iterable[dict[str, Any]] | None = None,
     relation_checks: Iterable[Any] = (),
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> TableRelationReport:
     """Build additive R2 ledgers without changing fact values or selection."""
+    gap_taxonomy_policy = gap_taxonomy_policy or DEFAULT_GAP_TAXONOMY_POLICY
     facts = list(book.facts)
     fact_by_id = {fact.id: fact for fact in facts}
     catalog = list(
@@ -80,10 +83,12 @@ def evaluate_table_relations(
         main_facts, note_facts, family_by_fact_id,
         families, facts_by_family, note_references, family_titles,
         heading_references, pending_by_reference,
+        gap_taxonomy_policy=gap_taxonomy_policy,
     )
 
     gap_rows = build_relation_gap_ledger(
         table_total_checks, usage, note_internal,
+        gap_taxonomy_policy=gap_taxonomy_policy,
     )
     main_tables = [
         _table_row(family) for family in families.values()
@@ -102,6 +107,7 @@ def evaluate_table_relations(
         main_note_checks=main_note_checks,
         note_internal=note_internal,
         gap_rows=gap_rows,
+        gap_taxonomy_policy=gap_taxonomy_policy,
     )
     return TableRelationReport(
         main_statement_tables=main_tables,

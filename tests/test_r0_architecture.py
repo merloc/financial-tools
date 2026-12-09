@@ -26,6 +26,7 @@ class R0ArchitectureTests(unittest.TestCase):
             ROOT / "audit_core" / "extraction" / "coverage.py",
             ROOT / "audit_core" / "organizer" / "relations.py",
             ROOT / "audit_core" / "organizer" / "rules" / "registry.py",
+            ROOT / "audit_core" / "organizer" / "gap_taxonomy_config.py",
         )
         for path in modules:
             source = path.read_text(encoding="utf-8")
@@ -61,8 +62,8 @@ class R0ArchitectureTests(unittest.TestCase):
 
     def test_production_rule_configs_are_issuer_and_sample_independent(self):
         for name in (
-            "context_rules.json", "reconciliation_items.json",
-            "generic_relation_rules.json",
+            "context_rules.json", "gap_taxonomy.json",
+            "reconciliation_items.json", "generic_relation_rules.json",
         ):
             text = (ROOT / "config" / name).read_text(encoding="utf-8")
             for issuer in ("中国人保", "中国人寿", "新华保险", "友邦保险"):

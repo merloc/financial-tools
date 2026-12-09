@@ -6,7 +6,7 @@ from typing import Any
 
 from audit_core.contracts.table_relations import TABLE_RELATION_SCHEMA_VERSION
 
-from .gap_taxonomy import internal_gap_diagnosis
+from .gap_taxonomy import GapTaxonomyPolicy, internal_gap_diagnosis
 from .table_relation_common import ratio as _ratio
 
 
@@ -14,12 +14,15 @@ def build_relation_gap_ledger(
     table_total_checks: list[dict[str, Any]],
     usage: list[dict[str, Any]],
     note_internal: list[dict[str, Any]],
+    *,
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> list[dict[str, Any]]:
     gap_rows: list[dict[str, Any]] = []
     for row in table_total_checks:
         if row["status"] == "not_verifiable":
             gap_reason, gap_subreason, details = internal_gap_diagnosis(
                 row["missing_reasons"],
+                policy=gap_taxonomy_policy,
             )
             gap_rows.append({
                 "kind": "table_total_sum",
@@ -62,6 +65,7 @@ def build_relation_gap_ledger(
         if row["status"] == "not_verifiable":
             gap_reason, gap_subreason, details = internal_gap_diagnosis(
                 row["missing_reasons"],
+                policy=gap_taxonomy_policy,
             )
             gap_rows.append({
                 "kind": "note_internal_sum",
@@ -107,6 +111,7 @@ def build_table_relation_summary(
     main_note_checks: list[dict[str, Any]],
     note_internal: list[dict[str, Any]],
     gap_rows: list[dict[str, Any]],
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> dict[str, Any]:
     total_counts = Counter(row["status"] for row in table_total_checks)
     note_counts = Counter(row["status"] for row in note_internal)
@@ -140,6 +145,16 @@ def build_table_relation_summary(
     )
     return {
         "schema_version": TABLE_RELATION_SCHEMA_VERSION,
+        "gap_taxonomy_version": (
+            gap_taxonomy_policy.taxonomy_version
+            if gap_taxonomy_policy is not None else ""
+        ),
+        "gap_taxonomy_sha256": (
+            gap_taxonomy_policy.sha256 if gap_taxonomy_policy is not None else ""
+        ),
+        "gap_taxonomy_source_path": (
+            gap_taxonomy_policy.source_path if gap_taxonomy_policy is not None else ""
+        ),
         "source_id": source_id,
         "source_name": source_name,
         "table_family_count": family_count,

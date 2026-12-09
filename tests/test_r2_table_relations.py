@@ -904,6 +904,8 @@ class R2TableRelationTests(unittest.TestCase):
 
         report = envelope.diagnostics["organizer"]["table_relations"]
         self.assertEqual(1, report["summary"]["main_note_reference_count"])
+        self.assertEqual("2026.12.09", report["summary"]["gap_taxonomy_version"])
+        self.assertEqual(64, len(report["summary"]["gap_taxonomy_sha256"]))
         self.assertEqual(
             1,
             envelope.coverage["table_relations"]["main_note_reference_count"],
