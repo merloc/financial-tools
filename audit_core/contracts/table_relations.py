@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
-TABLE_RELATION_SCHEMA_VERSION = 1
+TABLE_RELATION_SCHEMA_VERSION = 2
 
 
 @dataclass

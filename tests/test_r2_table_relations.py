@@ -44,12 +44,14 @@ def _fact(
     components=(),
     period_year="2025",
     table_title="测试表",
+    restatement="unknown",
 ):
     period = Period(
         "as_of" if statement in {"资产负债表", "附注"} else "flow",
         as_of=f"{period_year}-12-31" if statement in {"资产负债表", "附注"} else "",
         start_date=f"{period_year}-01-01" if statement not in {"资产负债表", "附注"} else "",
         end_date=f"{period_year}-12-31",
+        restatement=restatement,
     )
     evidence = {
         "raw_label": label or concept,
@@ -221,6 +223,45 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual(1, main_summary["total_passed_count"])
         self.assertEqual(1, main_summary["main_note_resolved_count"])
 
+    def test_internal_check_gaps_use_stage_taxonomy(self):
+        main_total = _fact(
+            "bs-current-assets-total", 100, fact_id="main-total",
+            table_id="MAIN-BS", row=0, row_role="total",
+            note_reference="6", label="流动资产合计",
+        )
+        note_total = _fact(
+            "bs-current-assets-total", 100, fact_id="note-total",
+            table_id="NOTE-6", statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="6",
+            row=0, row_role="total", label="合计",
+            table_title="流动资产合计",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main_total, note_total])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        by_kind = {
+            row["kind"]: row
+            for row in report.relation_gap_ledger
+        }
+        self.assertEqual(
+            "FORMULA_NOT_DECLARED",
+            by_kind["table_total_sum"]["gap_reason"],
+        )
+        self.assertEqual(
+            "INTERNAL_COMPONENT_MISSING",
+            by_kind["note_internal_sum"]["gap_reason"],
+        )
+        self.assertEqual(
+            {
+                "FORMULA_NOT_DECLARED": 1,
+                "INTERNAL_COMPONENT_MISSING": 1,
+            },
+            report.summary["not_verifiable_reason_counts"],
+        )
+
     def test_same_note_family_resolves_reference_but_keeps_amount_ambiguous(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
@@ -248,8 +289,12 @@ class R2TableRelationTests(unittest.TestCase):
         self.assertEqual("multiple_note_candidates",
                          report.main_note_usage_ledger[0]["missing_reasons"][0])
         self.assertEqual(
-            "MULTIPLE_TARGET_TOTALS",
+            "MULTIPLE_TARGETS",
             report.main_note_usage_ledger[0]["gap_reason"],
+        )
+        self.assertEqual(
+            "MULTIPLE_TARGET_TOTALS",
+            report.main_note_usage_ledger[0]["legacy_gap_reason"],
         )
 
     def test_prebound_link_resolves_reference_without_claiming_amount_check(self):
@@ -366,7 +411,11 @@ class R2TableRelationTests(unittest.TestCase):
         row = report.main_note_usage_ledger[0]
         self.assertEqual("ambiguous", row["resolution_status"])
         self.assertEqual("parent_number_multiple", row["reference_match_basis"])
-        self.assertEqual("NOTE_TABLE_BOUNDARY_AMBIGUOUS", row["gap_reason"])
+        self.assertEqual("MULTIPLE_TARGETS", row["gap_reason"])
+        self.assertEqual(
+            "NOTE_TABLE_BOUNDARY_AMBIGUOUS",
+            row["legacy_gap_reason"],
+        )
         self.assertEqual(2, len(row["note_family_ids"]))
         self.assertEqual([], report.main_note_checks)
 
@@ -398,15 +447,106 @@ class R2TableRelationTests(unittest.TestCase):
             for row in report.main_note_usage_ledger
         }
         self.assertEqual(
-            "NOTE_TABLE_NOT_RECOVERED",
+            "NOTE_TABLE_NOT_FOUND",
             by_label["买入返售金融资产"]["gap_reason"],
+        )
+        self.assertEqual(
+            "NOTE_TABLE_NOT_RECOVERED",
+            by_label["买入返售金融资产"]["legacy_gap_reason"],
         )
         self.assertEqual(
             "NOTE_HEADING_MISSING",
             by_label["贷款"]["gap_reason"],
         )
 
-    def test_resolved_note_without_target_total_is_target_total_missing(self):
+    def test_note_pending_cells_are_cell_binding_incomplete_not_table_missing(self):
+        main = _fact(
+            "bs-reverse-repo-assets", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(2)", note_child="2", label="买入返售金融资产",
+        )
+        diagnostics = {
+            "note_fact_producer": {
+                "identity_records": [{
+                    "chapter_scope": "合并",
+                    "explicit_reference": "10",
+                    "sequence_reference": "10(2)",
+                    "child_reference": "2",
+                }],
+                "pending_items": [{
+                    "page": 166,
+                    "reasons": ["currency_unbound", "unit_unbound"],
+                    "evidence": {
+                        "note_identity": {
+                            "chapter_scope": "合并",
+                            "explicit_reference": "10",
+                            "child_reference": "2",
+                        },
+                    },
+                }],
+            },
+        }
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main], diagnostics=diagnostics)),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("NOTE_CELL_BINDING_INCOMPLETE", row["gap_reason"])
+        self.assertEqual("currency_unbound", row["gap_subreason"])
+        self.assertIn("unit_unbound", row["gap_detail_reasons"])
+        self.assertEqual("NOTE_TABLE_NOT_RECOVERED", row["legacy_gap_reason"])
+
+    def test_resolved_note_without_total_uses_target_no_total(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1", label="货币资金",
+        )
+        note_detail = _fact(
+            "note-cash-detail", 100, fact_id="note", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_detail", note_reference="10", note_child="1",
+            row=0, label="明细", table_title="货币资金",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note_detail])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        row = report.main_note_usage_ledger[0]
+        self.assertEqual("TARGET_FACT_NOT_FOUND", row["gap_reason"])
+        self.assertEqual("no_total", row["gap_subreason"])
+        self.assertEqual("TARGET_TOTAL_MISSING", row["legacy_gap_reason"])
+
+    def test_target_fact_diagnosis_splits_concept_period_and_restatement(self):
+        cases = (
+            ("concept_mismatch", "not-cash", "2024", "unknown"),
+            ("period_mismatch", "bs-cash", "2024", "unknown"),
+            ("restatement_mismatch", "bs-cash", "2025", "restated"),
+        )
+        for expected, note_concept, note_year, note_restatement in cases:
+            with self.subTest(expected=expected):
+                main = _fact(
+                    "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+                    note_reference="10(1)", note_child="1",
+                    label="货币资金", period_year="2025",
+                )
+                note = _fact(
+                    note_concept, 100, fact_id="note", table_id="NOTE-10-1",
+                    statement="附注", source_type="CITED_NOTE",
+                    measure_role="note_total", note_reference="10", note_child="1",
+                    row_role="total", label="合计", table_title="货币资金",
+                    period_year=note_year, restatement=note_restatement,
+                )
+                report = evaluate_table_relations(
+                    FactBook(FactCollection([main, note])),
+                    source_id="src", source_name="sample.pdf",
+                )
+                row = report.main_note_usage_ledger[0]
+                self.assertEqual("TARGET_FACT_NOT_FOUND", row["gap_reason"])
+                self.assertEqual(expected, row["gap_subreason"])
+
+    def test_resolved_note_without_recovered_facts_is_table_not_found(self):
         main = _fact(
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
             note_reference="10(1)", note_child="1", label="货币资金",
@@ -434,7 +574,9 @@ class R2TableRelationTests(unittest.TestCase):
         row = report.main_note_usage_ledger[0]
         self.assertEqual("resolved", row["resolution_status"])
         self.assertEqual("not_verifiable", row["comparison_status"])
-        self.assertEqual("TARGET_TOTAL_MISSING", row["gap_reason"])
+        self.assertEqual("NOTE_TABLE_NOT_FOUND", row["gap_reason"])
+        self.assertEqual("table_has_no_facts", row["gap_subreason"])
+        self.assertEqual("NOTE_TABLE_NOT_RECOVERED", row["legacy_gap_reason"])
 
     def test_path_and_fact_need_ids_are_distinct(self):
         main = _fact(

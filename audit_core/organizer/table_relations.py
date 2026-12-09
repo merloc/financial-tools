@@ -8,11 +8,27 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.contracts.table_relations import TableFamily, TableRelationReport
+from audit_core.contracts.table_relations import (
+    TABLE_RELATION_SCHEMA_VERSION,
+    TableFamily,
+    TableRelationReport,
+)
 from audit_core.facts import MAIN_STATEMENTS, AmountFact
 from audit_core.note_refs import combine_reference, parse_reference
 
 from .fact_book import FactBook, period_key, period_label
+from .gap_taxonomy import (
+    INTERNAL_COMPONENT_MISSING,
+    MULTIPLE_TARGETS,
+    NOTE_CELL_BINDING_INCOMPLETE,
+    NOTE_HEADING_MISSING,
+    NOTE_TABLE_NOT_FOUND,
+    TARGET_FACT_NOT_FOUND,
+    TITLE_MISMATCH,
+    binding_diagnosis,
+    internal_gap_diagnosis,
+    target_fact_diagnosis,
+)
 
 
 TOTAL_LABELS = {"合计", "合計", "总计", "總計", "总额", "總額"}
@@ -742,6 +758,47 @@ def _note_heading_reference_index(book: FactBook) -> set[tuple[str, str]]:
     return references
 
 
+def _note_pending_index(
+    book: FactBook,
+) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
+    diagnostics = dict(book.collection.diagnostics or {})
+    note_diagnostics = dict(diagnostics.get("note_fact_producer") or {})
+    pending: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for item in note_diagnostics.get("pending_items") or []:
+        evidence = dict(item.get("evidence") or {})
+        identity = dict(evidence.get("note_identity") or {})
+        parent = str(
+            identity.get("explicit_reference")
+            or identity.get("section_reference")
+            or ""
+        )
+        child = str(identity.get("child_reference") or "")
+        scope = str(identity.get("chapter_scope") or "unknown")
+        if not parent:
+            continue
+        pending[(scope, parent, child)].append(dict(item))
+    return pending
+
+
+def _pending_note_details(
+    pending: dict[tuple[str, str, str], list[dict[str, Any]]],
+    scope: str,
+    parent: str,
+    child: str,
+) -> list[dict[str, Any]]:
+    normalized_scope = str(scope or "unknown")
+    keys = [
+        (normalized_scope, parent, child),
+        ("*", parent, child),
+    ]
+    if normalized_scope != "unknown":
+        keys.append(("unknown", parent, child))
+    details: list[dict[str, Any]] = []
+    for key in keys:
+        details.extend(pending.get(key, []))
+    return details
+
+
 def _heading_exists(
     references: set[tuple[str, str]],
     scope: str,
@@ -773,9 +830,11 @@ def _main_note_rows(
     note_facts: list[AmountFact],
     family_by_fact_id: dict[str, str],
     families: dict[str, TableFamily],
+    facts_by_family: dict[str, list[AmountFact]],
     references: dict[str, set[str]],
     family_titles: dict[str, set[str]],
     heading_references: set[tuple[str, str]],
+    pending_by_reference: dict[tuple[str, str, str], list[dict[str, Any]]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     exact, loose, parent_loose, linked = _note_total_index(note_facts)
     usage: list[dict[str, Any]] = []
@@ -904,6 +963,9 @@ def _main_note_rows(
         comparison_status = "not_verifiable"
         missing_reasons: list[str] = []
         gap_reason = ""
+        gap_subreason = ""
+        gap_detail_reasons: list[str] = []
+        legacy_gap_reason = ""
         difference = None
         if note_fact is not None and _note_title_matches(main, note_fact):
             multiplier = Decimal("1")
@@ -915,26 +977,101 @@ def _main_note_rows(
             comparison_status = "passed" if abs(difference) <= DEFAULT_TOLERANCE else "failed"
         elif reference_status == "ambiguous":
             missing_reasons.append("multiple_note_candidates")
-            gap_reason = "NOTE_TABLE_BOUNDARY_AMBIGUOUS"
+            gap_reason = MULTIPLE_TARGETS
+            gap_subreason = "multiple_note_candidates"
+            gap_detail_reasons = list(missing_reasons)
+            legacy_gap_reason = "NOTE_TABLE_BOUNDARY_AMBIGUOUS"
         elif len(candidate_facts) > 1:
             missing_reasons.append("multiple_note_candidates")
-            gap_reason = "MULTIPLE_TARGET_TOTALS"
+            gap_reason = MULTIPLE_TARGETS
+            gap_subreason = "multiple_note_candidates"
+            gap_detail_reasons = list(missing_reasons)
+            legacy_gap_reason = "MULTIPLE_TARGET_TOTALS"
         elif candidate_facts:
             missing_reasons.append("note_title_mismatch")
-            gap_reason = "TITLE_MISMATCH"
+            gap_reason = TITLE_MISMATCH
+            gap_subreason = "note_title_mismatch"
+            gap_detail_reasons = list(missing_reasons)
+            legacy_gap_reason = TITLE_MISMATCH
         else:
-            missing_reasons.append("note_total_missing")
+            pending_items = _pending_note_details(
+                pending_by_reference,
+                str(main.scope or "unknown"),
+                parent_reference,
+                main_child_reference,
+            )
+            pending_reasons = [
+                str(reason)
+                for item in pending_items
+                for reason in (item.get("reasons") or [])
+                if reason
+            ]
+            binding_subreason, binding_details = binding_diagnosis(pending_reasons)
+            family_facts = list(facts_by_family.get(note_family, []))
             if reference_status == "resolved":
-                gap_reason = "TARGET_TOTAL_MISSING"
+                if not family_facts and binding_subreason:
+                    gap_reason = NOTE_CELL_BINDING_INCOMPLETE
+                    gap_subreason = binding_subreason
+                    gap_detail_reasons = binding_details
+                    missing_reasons = [
+                        "note_total_missing",
+                        "note_cell_binding_incomplete",
+                        *binding_details,
+                    ]
+                    legacy_gap_reason = "NOTE_TABLE_NOT_RECOVERED"
+                elif not family_facts:
+                    gap_reason = NOTE_TABLE_NOT_FOUND
+                    gap_subreason = "table_has_no_facts"
+                    gap_detail_reasons = ["note_table_not_found"]
+                    missing_reasons = [
+                        "note_total_missing",
+                        "note_table_not_found",
+                    ]
+                    legacy_gap_reason = "NOTE_TABLE_NOT_RECOVERED"
+                else:
+                    gap_reason = TARGET_FACT_NOT_FOUND
+                    gap_subreason, gap_detail_reasons = target_fact_diagnosis(
+                        main, family_facts,
+                    )
+                    missing_reasons = [
+                        "note_total_missing",
+                        gap_subreason,
+                        *gap_detail_reasons,
+                    ]
+                    legacy_gap_reason = "TARGET_TOTAL_MISSING"
             elif _heading_exists(
                 heading_references,
                 str(main.scope or "unknown"),
                 full_reference,
                 parent_reference,
             ):
-                gap_reason = "NOTE_TABLE_NOT_RECOVERED"
+                if binding_subreason:
+                    gap_reason = NOTE_CELL_BINDING_INCOMPLETE
+                    gap_subreason = binding_subreason
+                    gap_detail_reasons = binding_details
+                    missing_reasons = [
+                        "note_total_missing",
+                        "note_cell_binding_incomplete",
+                        *binding_details,
+                    ]
+                else:
+                    gap_reason = NOTE_TABLE_NOT_FOUND
+                    gap_subreason = "note_table_not_found"
+                    gap_detail_reasons = ["note_table_not_found"]
+                    missing_reasons = [
+                        "note_total_missing",
+                        "note_table_not_found",
+                    ]
+                legacy_gap_reason = "NOTE_TABLE_NOT_RECOVERED"
             else:
-                gap_reason = "NOTE_HEADING_MISSING"
+                gap_reason = NOTE_HEADING_MISSING
+                gap_subreason = "heading_not_found"
+                gap_detail_reasons = ["note_heading_missing"]
+                missing_reasons = [
+                    "note_total_missing",
+                    "note_heading_missing",
+                ]
+                legacy_gap_reason = NOTE_HEADING_MISSING
         note_family = note_family or (
             family_by_fact_id.get(note_fact.id, "") if note_fact is not None else ""
         )
@@ -985,7 +1122,12 @@ def _main_note_rows(
             "reference_match_basis": reference_basis,
             "comparison_status": comparison_status,
             "gap_reason": gap_reason,
-            "legacy_missing_reasons": list(missing_reasons),
+            "gap_subreason": gap_subreason,
+            "gap_detail_reasons": gap_detail_reasons,
+            "legacy_gap_reason": legacy_gap_reason,
+            "legacy_missing_reasons": (
+                ["note_total_missing"] if legacy_gap_reason else []
+            ),
             "difference": _decimal_text(difference),
             "missing_reasons": missing_reasons,
             "candidate_fact_ids": [fact.id for fact in candidate_facts],
@@ -1133,19 +1275,27 @@ def evaluate_table_relations(
     )
     note_references, family_titles = _note_reference_index(families, catalog, note_facts)
     heading_references = _note_heading_reference_index(book)
+    pending_by_reference = _note_pending_index(book)
     usage, main_note_checks = _main_note_rows(
         main_facts, note_facts, family_by_fact_id,
-        families, note_references, family_titles, heading_references,
+        families, facts_by_family, note_references, family_titles,
+        heading_references, pending_by_reference,
     )
 
     gap_rows: list[dict[str, Any]] = []
     for row in table_total_checks:
         if row["status"] == "not_verifiable":
+            gap_reason, gap_subreason, details = internal_gap_diagnosis(
+                row["missing_reasons"],
+            )
             gap_rows.append({
                 "kind": "table_total_sum",
                 "table_family_id": row["table_family_id"],
                 "fact_id": row["total_fact_id"],
                 "status": "not_verifiable",
+                "gap_reason": gap_reason,
+                "gap_subreason": gap_subreason,
+                "gap_detail_reasons": details,
                 "reasons": list(row["missing_reasons"]),
             })
     for row in usage:
@@ -1156,6 +1306,9 @@ def evaluate_table_relations(
                 "fact_id": row["main_fact_id"],
                 "status": row["resolution_status"],
                 "gap_reason": row["gap_reason"],
+                "gap_subreason": row["gap_subreason"],
+                "gap_detail_reasons": list(row["gap_detail_reasons"]),
+                "legacy_gap_reason": row["legacy_gap_reason"],
                 "legacy_reasons": list(row["missing_reasons"]),
                 "reasons": list(row["missing_reasons"]),
             })
@@ -1166,16 +1319,25 @@ def evaluate_table_relations(
                 "fact_id": row["main_fact_id"],
                 "status": "not_verifiable",
                 "gap_reason": row["gap_reason"],
+                "gap_subreason": row["gap_subreason"],
+                "gap_detail_reasons": list(row["gap_detail_reasons"]),
+                "legacy_gap_reason": row["legacy_gap_reason"],
                 "legacy_reasons": list(row["missing_reasons"]),
                 "reasons": list(row["missing_reasons"]),
             })
     for row in note_internal:
         if row["status"] == "not_verifiable":
+            gap_reason, gap_subreason, details = internal_gap_diagnosis(
+                row["missing_reasons"],
+            )
             gap_rows.append({
                 "kind": "note_internal_sum",
                 "table_family_id": row["table_family_id"],
                 "fact_id": row["total_fact_id"],
                 "status": "not_verifiable",
+                "gap_reason": gap_reason,
+                "gap_subreason": gap_subreason,
+                "gap_detail_reasons": details,
                 "reasons": list(row["missing_reasons"]),
             })
 
@@ -1209,14 +1371,22 @@ def evaluate_table_relations(
         )
         if family_id
     }
-    reason_counts = Counter(
-        str(row.get("gap_reason") or reason)
+    reason_counts = Counter()
+    for row in gap_rows:
+        gap_reason = str(row.get("gap_reason") or "")
+        if gap_reason:
+            reason_counts[gap_reason] += 1
+            continue
+        for reason in row.get("reasons") or []:
+            if reason:
+                reason_counts[str(reason)] += 1
+    subreason_counts = Counter(
+        str(row.get("gap_subreason") or "")
         for row in gap_rows
-        for reason in (row.get("reasons") or [row.get("gap_reason")])
-        if reason
+        if row.get("gap_subreason")
     )
     summary = {
-        "schema_version": 1,
+        "schema_version": TABLE_RELATION_SCHEMA_VERSION,
         "source_id": source_id,
         "source_name": source_name,
         "table_family_count": len(families),
@@ -1278,6 +1448,7 @@ def evaluate_table_relations(
             note_counts["passed"] + note_counts["failed"],
         ),
         "not_verifiable_reason_counts": dict(reason_counts.most_common()),
+        "not_verifiable_gap_subreason_counts": dict(subreason_counts.most_common()),
     }
     return TableRelationReport(
         main_statement_tables=main_tables,

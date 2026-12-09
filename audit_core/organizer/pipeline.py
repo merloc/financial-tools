@@ -156,6 +156,15 @@ class DataOrganizer:
                     str(usage.get("gap_reason") or "")
                     or gap["legacy_reason"]
                 )
+                gap["subreason"] = str(
+                    usage.get("gap_subreason") or ""
+                )
+                gap["detail_reasons"] = list(
+                    usage.get("gap_detail_reasons") or []
+                )
+                gap["legacy_gap_reason"] = str(
+                    usage.get("legacy_gap_reason") or ""
+                )
                 gap["path_need_id"] = str(usage.get("path_need_id") or "")
                 gap["fact_need_id"] = str(usage.get("fact_need_id") or "")
         coverage["table_relations"] = dict(table_relation_summary)
