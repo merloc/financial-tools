@@ -7,6 +7,12 @@ from typing import Any
 from audit_core.contracts.table_relations import TABLE_RELATION_SCHEMA_VERSION
 
 from .gap_taxonomy import GapTaxonomyPolicy, internal_gap_diagnosis
+from .relation_gap_summary import (
+    GAP_KIND_DOMAINS,
+    _gap_reason_counts,
+    build_gap_counts_by_kind,
+    build_gap_domain_summary,
+)
 from .table_relation_common import ratio as _ratio
 
 
@@ -80,99 +86,14 @@ def build_relation_gap_ledger(
     return gap_rows
 
 
-GAP_KIND_DOMAINS = {
-    "main_note_relation": (
-        "main_note_usage",
-        "main_note_correspondence",
-    ),
-    "internal_check": (
-        "table_total_sum",
-        "note_internal_sum",
-    ),
-}
 
 
-def _row_reason_counts(row: dict[str, Any]) -> Counter[str]:
-    counts: Counter[str] = Counter()
-    gap_reason = str(row.get("gap_reason") or "")
-    if gap_reason:
-        counts[gap_reason] += 1
-        return counts
-    for reason in row.get("reasons") or []:
-        if reason:
-            counts[str(reason)] += 1
-    return counts
 
 
-def build_gap_counts_by_kind(
-    gap_rows: list[dict[str, Any]],
-) -> tuple[
-    dict[str, dict[str, int]],
-    dict[str, dict[str, int]],
-]:
-    reason_counts_by_kind: dict[str, Counter[str]] = {}
-    subreason_counts_by_kind: dict[str, Counter[str]] = {}
-    for row in gap_rows:
-        kind = str(row.get("kind") or "unknown")
-        reason_counts_by_kind.setdefault(kind, Counter()).update(
-            _row_reason_counts(row),
-        )
-        subreason = str(row.get("gap_subreason") or "")
-        if subreason:
-            subreason_counts_by_kind.setdefault(kind, Counter())[subreason] += 1
-    reasons = {
-        kind: dict(counts.most_common())
-        for kind, counts in sorted(reason_counts_by_kind.items())
-    }
-    subreasons = {
-        kind: dict(counts.most_common())
-        for kind, counts in sorted(subreason_counts_by_kind.items())
-    }
-    return reasons, subreasons
 
 
-def build_gap_domain_summary(
-    gap_rows: list[dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
-    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
-    kind_counts = Counter(str(row.get("kind") or "unknown") for row in gap_rows)
-    summary: dict[str, dict[str, Any]] = {}
-    for domain, kinds in GAP_KIND_DOMAINS.items():
-        reason_counts: Counter[str] = Counter()
-        subreason_counts: Counter[str] = Counter()
-        for kind in kinds:
-            reason_counts.update(reason_by_kind.get(kind, {}))
-            subreason_counts.update(subreason_by_kind.get(kind, {}))
-        summary[domain] = {
-            "kinds": list(kinds),
-            "count": sum(kind_counts[kind] for kind in kinds),
-            "kind_counts": {
-                kind: kind_counts[kind] for kind in kinds if kind_counts[kind]
-            },
-            "reason_counts": dict(reason_counts.most_common()),
-            "subreason_counts": dict(subreason_counts.most_common()),
-        }
-    return summary
 
 
-def _gap_reason_counts(
-    gap_rows: list[dict[str, Any]],
-) -> tuple[Counter[str], Counter[str]]:
-    reason_counts: Counter[str] = Counter()
-    for row in gap_rows:
-        gap_reason = str(row.get("gap_reason") or "")
-        if gap_reason:
-            reason_counts[gap_reason] += 1
-            continue
-        for reason in row.get("reasons") or []:
-            if reason:
-                reason_counts[str(reason)] += 1
-    subreason_counts = Counter(
-        str(row.get("gap_subreason") or "")
-        for row in gap_rows
-        if row.get("gap_subreason")
-    )
-    return reason_counts, subreason_counts
 
 
 def apply_usage_gap_fields(
@@ -192,21 +113,13 @@ def apply_usage_gap_fields(
     return gap
 
 
-def build_table_relation_summary(
+def _main_note_metrics(
     *,
-    source_id: str,
-    source_name: str,
     family_count: int,
     main_tables: list[dict[str, Any]],
-    table_total_checks: list[dict[str, Any]],
     usage: list[dict[str, Any]],
     main_note_checks: list[dict[str, Any]],
-    note_internal: list[dict[str, Any]],
-    gap_rows: list[dict[str, Any]],
-    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> dict[str, Any]:
-    total_counts = Counter(row["status"] for row in table_total_checks)
-    note_counts = Counter(row["status"] for row in note_internal)
     usage_by_need = {
         str(row.get("reference_need_id") or row.get("main_fact_id") or ""): row
         for row in usage
@@ -231,26 +144,10 @@ def build_table_relation_summary(
         )
         if family_id
     }
-    reason_counts, subreason_counts = _gap_reason_counts(gap_rows)
-    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
-    domain_summary = build_gap_domain_summary(gap_rows)
     verified_main_tables = sum(
         row["identity_status"] == "verified" for row in main_tables
     )
     return {
-        "schema_version": TABLE_RELATION_SCHEMA_VERSION,
-        "gap_taxonomy_version": (
-            gap_taxonomy_policy.taxonomy_version
-            if gap_taxonomy_policy is not None else ""
-        ),
-        "gap_taxonomy_sha256": (
-            gap_taxonomy_policy.sha256 if gap_taxonomy_policy is not None else ""
-        ),
-        "gap_taxonomy_source_path": (
-            gap_taxonomy_policy.source_path if gap_taxonomy_policy is not None else ""
-        ),
-        "source_id": source_id,
-        "source_name": source_name,
         "table_family_count": family_count,
         "main_table_count": len(main_tables),
         "verified_main_table_count": verified_main_tables,
@@ -284,6 +181,16 @@ def build_table_relation_summary(
             comparison_counts["passed"] + comparison_counts["failed"],
         ),
         "main_note_false_link_count": 0,
+    }
+
+
+def _verification_metrics(
+    table_total_checks: list[dict[str, Any]],
+    note_internal: list[dict[str, Any]],
+) -> dict[str, Any]:
+    total_counts = Counter(row["status"] for row in table_total_checks)
+    note_counts = Counter(row["status"] for row in note_internal)
+    return {
         "table_total_candidate_count": len(table_total_checks),
         "table_total_checked_count": total_counts["passed"] + total_counts["failed"],
         "table_total_passed_count": total_counts["passed"],
@@ -310,11 +217,50 @@ def build_table_relation_summary(
             note_counts["passed"],
             note_counts["passed"] + note_counts["failed"],
         ),
+    }
+
+
+def build_table_relation_summary(
+    *,
+    source_id: str,
+    source_name: str,
+    family_count: int,
+    main_tables: list[dict[str, Any]],
+    table_total_checks: list[dict[str, Any]],
+    usage: list[dict[str, Any]],
+    main_note_checks: list[dict[str, Any]],
+    note_internal: list[dict[str, Any]],
+    gap_rows: list[dict[str, Any]],
+    gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+) -> dict[str, Any]:
+    reason_counts, subreason_counts = _gap_reason_counts(gap_rows)
+    reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
+    return {
+        "schema_version": TABLE_RELATION_SCHEMA_VERSION,
+        "gap_taxonomy_version": (
+            gap_taxonomy_policy.taxonomy_version
+            if gap_taxonomy_policy is not None else ""
+        ),
+        "gap_taxonomy_sha256": (
+            gap_taxonomy_policy.sha256 if gap_taxonomy_policy is not None else ""
+        ),
+        "gap_taxonomy_source_path": (
+            gap_taxonomy_policy.source_path if gap_taxonomy_policy is not None else ""
+        ),
+        "source_id": source_id,
+        "source_name": source_name,
+        **_main_note_metrics(
+            family_count=family_count,
+            main_tables=main_tables,
+            usage=usage,
+            main_note_checks=main_note_checks,
+        ),
+        **_verification_metrics(table_total_checks, note_internal),
         "not_verifiable_reason_counts": dict(reason_counts.most_common()),
         "not_verifiable_gap_subreason_counts": dict(subreason_counts.most_common()),
         "relation_gap_counts_by_kind": reason_by_kind,
         "relation_gap_subreason_counts_by_kind": subreason_by_kind,
-        "relation_gap_domain_summary": domain_summary,
+        "relation_gap_domain_summary": build_gap_domain_summary(gap_rows),
     }
 
 

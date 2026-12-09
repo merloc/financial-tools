@@ -101,6 +101,78 @@ def resolve_note_reference(
         basis=basis,
     )
 
+def _select_unlinked_target(
+    main: AmountFact,
+    reference: NoteReferenceResolution,
+    exact: dict[tuple[Any, ...], list[AmountFact]],
+    loose: dict[tuple[Any, ...], list[AmountFact]],
+    parent_loose: dict[tuple[Any, ...], list[AmountFact]],
+    family_by_fact_id: dict[str, str],
+    target_families: set[str],
+) -> NoteTargetSelection:
+    candidate_facts: list[AmountFact] = []
+    note_fact: AmountFact | None = None
+    exact_key = (
+        reference.parent_reference,
+        reference.child_reference,
+        str(main.scope or "unknown"),
+        period_key(main.period),
+        main.concept_id,
+        str(main.currency or ""),
+        str(main.unit or ""),
+    )
+    candidate_facts = exact.get(exact_key, [])
+    if target_families:
+        family_candidates = [
+            fact for fact in candidate_facts
+            if family_by_fact_id.get(fact.id, "") in target_families
+        ]
+        if family_candidates:
+            candidate_facts = family_candidates
+    if len(candidate_facts) == 1:
+        note_fact = candidate_facts[0]
+    else:
+        loose_key = (
+            reference.parent_reference,
+            reference.child_reference,
+            str(main.scope or "unknown"),
+            period_key(main.period),
+            str(main.currency or ""),
+            str(main.unit or ""),
+        )
+        loose_candidates = loose.get(loose_key, [])
+        if target_families:
+            loose_candidates = [
+                fact for fact in loose_candidates
+                if family_by_fact_id.get(fact.id, "") in target_families
+            ]
+        if loose_candidates:
+            candidate_facts = loose_candidates
+            if len(loose_candidates) == 1:
+                note_fact = loose_candidates[0]
+    if not candidate_facts and not reference.child_reference:
+        parent_key = (
+            reference.parent_reference,
+            str(main.scope or "unknown"),
+            period_key(main.period),
+            main.concept_id,
+            str(main.currency or ""),
+            str(main.unit or ""),
+        )
+        candidate_facts = parent_loose.get(parent_key, [])
+        if target_families:
+            candidate_facts = [
+                fact for fact in candidate_facts
+                if family_by_fact_id.get(fact.id, "") in target_families
+            ]
+        if len(candidate_facts) == 1:
+            note_fact = candidate_facts[0]
+    return NoteTargetSelection(
+        candidate_facts=tuple(candidate_facts),
+        note_fact=note_fact,
+    )
+
+
 def select_note_target(
     main: AmountFact,
     reference: NoteReferenceResolution,
@@ -111,8 +183,6 @@ def select_note_target(
     family_by_fact_id: dict[str, str],
 ) -> NoteTargetSelection:
     linked_note = linked.get(main.id)
-    candidate_facts: list[AmountFact] = []
-    note_fact: AmountFact | None = None
     target_families = set(reference.note_family_ids) if reference.note_family_ids else (
         {reference.note_family} if reference.note_family else set()
     )
@@ -120,67 +190,13 @@ def select_note_target(
         not target_families
         or family_by_fact_id.get(linked_note.id, "") in target_families
     ):
-        note_fact = linked_note
-        candidate_facts = [linked_note]
-    else:
-        exact_key = (
-            reference.parent_reference,
-            reference.child_reference,
-            str(main.scope or "unknown"),
-            period_key(main.period),
-            main.concept_id,
-            str(main.currency or ""),
-            str(main.unit or ""),
+        return NoteTargetSelection(
+            note_fact=linked_note,
+            candidate_facts=(linked_note,),
         )
-        candidate_facts = exact.get(exact_key, [])
-        if target_families:
-            family_candidates = [
-                fact for fact in candidate_facts
-                if family_by_fact_id.get(fact.id, "") in target_families
-            ]
-            if family_candidates:
-                candidate_facts = family_candidates
-        if len(candidate_facts) == 1:
-            note_fact = candidate_facts[0]
-        else:
-            loose_key = (
-                reference.parent_reference,
-                reference.child_reference,
-                str(main.scope or "unknown"),
-                period_key(main.period),
-                str(main.currency or ""),
-                str(main.unit or ""),
-            )
-            loose_candidates = loose.get(loose_key, [])
-            if target_families:
-                loose_candidates = [
-                    fact for fact in loose_candidates
-                    if family_by_fact_id.get(fact.id, "") in target_families
-                ]
-            if loose_candidates:
-                candidate_facts = loose_candidates
-                if len(loose_candidates) == 1:
-                    note_fact = loose_candidates[0]
-        if not candidate_facts and not reference.child_reference:
-            parent_key = (
-                reference.parent_reference,
-                str(main.scope or "unknown"),
-                period_key(main.period),
-                main.concept_id,
-                str(main.currency or ""),
-                str(main.unit or ""),
-            )
-            candidate_facts = parent_loose.get(parent_key, [])
-            if target_families:
-                candidate_facts = [
-                    fact for fact in candidate_facts
-                    if family_by_fact_id.get(fact.id, "") in target_families
-                ]
-            if len(candidate_facts) == 1:
-                note_fact = candidate_facts[0]
-    return NoteTargetSelection(
-        note_fact=note_fact,
-        candidate_facts=tuple(candidate_facts),
+    return _select_unlinked_target(
+        main, reference, exact, loose, parent_loose,
+        family_by_fact_id, target_families,
     )
 
 def compare_note_target(
@@ -198,6 +214,70 @@ def compare_note_target(
     difference = note_fact.value * multiplier - main.value
     status = "passed" if abs(difference) <= DEFAULT_TOLERANCE else "failed"
     return NoteComparisonResult(status, difference)
+
+def _binding_gap(subreason: str, details: list[str]) -> NoteGapResult:
+    resolved_details = tuple(details)
+    return NoteGapResult(
+        NOTE_CELL_BINDING_INCOMPLETE, subreason, resolved_details,
+        ("note_total_missing", "note_cell_binding_incomplete", *resolved_details),
+        "NOTE_TABLE_NOT_RECOVERED",
+    )
+
+
+def _resolved_reference_gap(
+    main: AmountFact,
+    family_facts: list[AmountFact],
+    binding_subreason: str,
+    binding_details: list[str],
+    gap_taxonomy_policy: GapTaxonomyPolicy | None,
+) -> NoteGapResult:
+    if not family_facts and binding_subreason:
+        return _binding_gap(binding_subreason, binding_details)
+    if not family_facts:
+        return NoteGapResult(
+            NOTE_TABLE_NOT_FOUND, "table_has_no_facts",
+            ("note_table_not_found",),
+            ("note_total_missing", "note_table_not_found"),
+            "NOTE_TABLE_NOT_RECOVERED",
+        )
+    subreason, details = target_fact_diagnosis(
+        main, family_facts, policy=gap_taxonomy_policy,
+    )
+    return NoteGapResult(
+        TARGET_FACT_NOT_FOUND, subreason, tuple(details),
+        ("note_total_missing", subreason, *details),
+        "TARGET_TOTAL_MISSING",
+    )
+
+
+def _missing_reference_gap(
+    main: AmountFact,
+    reference: NoteReferenceResolution,
+    heading_references: set[tuple[str, str]],
+    binding_subreason: str,
+    binding_details: list[str],
+) -> NoteGapResult:
+    if heading_exists(
+        heading_references,
+        str(main.scope or "unknown"),
+        reference.full_reference,
+        reference.parent_reference,
+    ):
+        if binding_subreason:
+            return _binding_gap(binding_subreason, binding_details)
+        return NoteGapResult(
+            NOTE_TABLE_NOT_FOUND, "note_table_not_found",
+            ("note_table_not_found",),
+            ("note_total_missing", "note_table_not_found"),
+            "NOTE_TABLE_NOT_RECOVERED",
+        )
+    return NoteGapResult(
+        NOTE_HEADING_MISSING, "heading_not_found",
+        ("note_heading_missing",),
+        ("note_total_missing", "note_heading_missing"),
+        NOTE_HEADING_MISSING,
+    )
+
 
 def diagnose_note_gap(
     main: AmountFact,
@@ -248,52 +328,13 @@ def diagnose_note_gap(
     )
     family_facts = list(facts_by_family.get(reference.note_family, []))
     if reference.status == "resolved":
-        if not family_facts and binding_subreason:
-            details = tuple(binding_details)
-            return NoteGapResult(
-                NOTE_CELL_BINDING_INCOMPLETE, binding_subreason, details,
-                ("note_total_missing", "note_cell_binding_incomplete", *details),
-                "NOTE_TABLE_NOT_RECOVERED",
-            )
-        if not family_facts:
-            return NoteGapResult(
-                NOTE_TABLE_NOT_FOUND, "table_has_no_facts",
-                ("note_table_not_found",),
-                ("note_total_missing", "note_table_not_found"),
-                "NOTE_TABLE_NOT_RECOVERED",
-            )
-        subreason, details = target_fact_diagnosis(
-            main, family_facts, policy=gap_taxonomy_policy,
+        return _resolved_reference_gap(
+            main, family_facts, binding_subreason, binding_details,
+            gap_taxonomy_policy,
         )
-        return NoteGapResult(
-            TARGET_FACT_NOT_FOUND, subreason, tuple(details),
-            ("note_total_missing", subreason, *details),
-            "TARGET_TOTAL_MISSING",
-        )
-    if heading_exists(
-        heading_references,
-        str(main.scope or "unknown"),
-        reference.full_reference,
-        reference.parent_reference,
-    ):
-        if binding_subreason:
-            details = tuple(binding_details)
-            return NoteGapResult(
-                NOTE_CELL_BINDING_INCOMPLETE, binding_subreason, details,
-                ("note_total_missing", "note_cell_binding_incomplete", *details),
-                "NOTE_TABLE_NOT_RECOVERED",
-            )
-        return NoteGapResult(
-            NOTE_TABLE_NOT_FOUND, "note_table_not_found",
-            ("note_table_not_found",),
-            ("note_total_missing", "note_table_not_found"),
-            "NOTE_TABLE_NOT_RECOVERED",
-        )
-    return NoteGapResult(
-        NOTE_HEADING_MISSING, "heading_not_found",
-        ("note_heading_missing",),
-        ("note_total_missing", "note_heading_missing"),
-        NOTE_HEADING_MISSING,
+    return _missing_reference_gap(
+        main, reference, heading_references,
+        binding_subreason, binding_details,
     )
 
 def build_main_note_rows(

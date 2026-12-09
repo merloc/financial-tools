@@ -23,6 +23,7 @@ from .table_family_index import (
     table_row as _table_row,
 )
 from .table_relation_checks import (
+    merge_table_total_checks as _merge_table_total_checks,
     build_relation_total_rows as _relation_total_rows,
     build_sum_check_rows as _sum_check_rows,
     build_table_summary as _table_summary,
@@ -67,12 +68,9 @@ def evaluate_table_relations(
     relation_total_checks = _relation_total_rows(
         relation_checks, fact_by_id, family_by_fact_id,
     )
-    table_total_by_fact = {
-        row["total_fact_id"]: row for row in explicit_table_total_checks
-    }
-    for row in relation_total_checks:
-        table_total_by_fact[row["total_fact_id"]] = row
-    table_total_checks = list(table_total_by_fact.values())
+    table_total_checks = _merge_table_total_checks(
+        explicit_table_total_checks, relation_total_checks,
+    )
     note_internal = _sum_check_rows(
         facts_by_family, fact_by_id, note_only=True, allow_inference=False,
     )

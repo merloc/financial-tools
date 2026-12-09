@@ -185,6 +185,16 @@ def build_sum_check_rows(
             })
     return rows
 
+def merge_table_total_checks(
+    explicit_checks: list[dict[str, Any]],
+    relation_checks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_fact = {row["total_fact_id"]: row for row in explicit_checks}
+    for row in relation_checks:
+        by_fact[row["total_fact_id"]] = row
+    return list(by_fact.values())
+
+
 def build_relation_total_rows(
     checks: Iterable[Any],
     fact_by_id: dict[str, AmountFact],
@@ -314,6 +324,7 @@ def build_table_summary(
 
 
 __all__ = [
+    "merge_table_total_checks",
     "fact_column_key",
     "build_parent_children",
     "component_fact_ids",
