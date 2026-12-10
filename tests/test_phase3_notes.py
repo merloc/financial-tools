@@ -13,6 +13,7 @@ from audit_core.extractor.notes import (
     discover_note_heads,
     extract_note_facts,
     extract_note_tables,
+    main_statement_context_defaults,
 )
 from audit_core.organizer.fact_book import FactBook
 from audit_core.organizer.notes import evaluate_notes
@@ -70,6 +71,28 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_main_statement_context_defaults_require_unique_supported_values(self):
+        main = _main_fact()
+        second = replace(main, id="main-cash-2024-b")
+
+        defaults = main_statement_context_defaults([main, second])
+        self.assertEqual("人民币", defaults["currency"])
+        self.assertEqual("unique", defaults["currency_status"])
+        self.assertEqual("百万元", defaults["unit"])
+        self.assertEqual("unique", defaults["unit_status"])
+
+        conflict = main_statement_context_defaults([
+            main,
+            second,
+            replace(main, id="main-usd", currency="美元"),
+        ])
+        self.assertEqual("", conflict["currency"])
+        self.assertEqual("conflict", conflict["currency_status"])
+
+        single = main_statement_context_defaults([main])
+        self.assertEqual("", single["currency"])
+        self.assertEqual("not_available", single["currency_status"])
+
     def test_note_period_fallback_uses_label_header_and_report_year(self):
         table = TableGrid(
             id="NOTE",
@@ -452,6 +475,76 @@ class Phase3NoteExtractionTests(unittest.TestCase):
         )
         self.assertTrue(all(fact.evidence["page_method"] for fact in facts))
         self.assertTrue(all(fact.evidence["region_id"] for fact in facts))
+
+    def test_note_context_inherits_unique_main_currency_and_unit(self):
+        page = _note_page()
+        page.raw = "2024年度财务报表附注（续）"
+        page.words = [
+            word for word in page.words
+            if "金额单位" not in str(word.get("text") or "")
+        ]
+        main = _main_fact()
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[10],
+            main_facts=[main, replace(main, id="main-cash-2024-b")],
+            meta={"company": "test"},
+            source={"sha256": "hash"},
+            terminology=StubTerminology(),
+        )
+
+        self.assertEqual(2, len(facts))
+        self.assertEqual(4, diagnostics["pending_count"])
+        self.assertEqual(
+            4, diagnostics["pending_reason_counts"]["currency_unbound"],
+        )
+        self.assertEqual(
+            4, diagnostics["pending_reason_counts"]["unit_unbound"],
+        )
+        self.assertTrue(all(fact.evidence["concept_kind"] == "canonical"
+                            for fact in facts))
+        self.assertTrue(all(fact.currency == "人民币" for fact in facts))
+        self.assertTrue(all(fact.unit == "百万元" for fact in facts))
+        self.assertTrue(all(fact.evidence["currency_source"] == "main_statement_context"
+                            for fact in facts))
+        self.assertTrue(all(fact.evidence["unit_source"] == "main_statement_context"
+                            for fact in facts))
+        self.assertEqual(
+            "unique",
+            diagnostics["main_statement_context_defaults"]["currency_status"],
+        )
+        self.assertEqual(
+            1, diagnostics["currency_context_source_counts"]["main_statement_context"],
+        )
+
+    def test_profile_currency_and_unit_override_main_context_fallback(self):
+        page = _note_page()
+        page.raw = "2024年度财务报表附注（续）"
+        page.words = [
+            word for word in page.words
+            if "金额单位" not in str(word.get("text") or "")
+        ]
+        main = _main_fact()
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[10],
+            main_facts=[main, replace(main, id="main-cash-2024-b")],
+            meta={
+                "company": "test",
+                "profile_currency": "美元",
+                "profile_unit": "元",
+            },
+            source={"sha256": "hash"},
+            terminology=StubTerminology(),
+        )
+
+        self.assertTrue(all(fact.currency == "美元" for fact in facts))
+        self.assertTrue(all(fact.unit == "元" for fact in facts))
+        self.assertTrue(all(fact.evidence["currency_source"] == "profile_or_source"
+                            for fact in facts))
+        self.assertEqual(
+            1, diagnostics["currency_context_source_counts"]["profile_or_source"],
+        )
 
     def test_note_title_fallback_uses_full_parent_child_reference(self):
         page = DocumentPage(

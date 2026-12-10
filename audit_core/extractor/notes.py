@@ -531,7 +531,15 @@ def _relaxed_note_grammar(grammar):
     return relaxed
 
 
-def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", default_unit=""):
+def _note_table_from_head(
+    head: NoteHead,
+    page,
+    grammar,
+    default_currency="",
+    default_unit="",
+    default_currency_source="",
+    default_unit_source="",
+):
     relaxed = _relaxed_note_grammar(grammar)
     page_text = page.raw or page.text or ""
     context = "\n".join([page_text[:220], head.title])
@@ -558,13 +566,37 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
     table.statement_type = NOTE_STATEMENT
     table.scope = head.scope if head.scope != "unknown" else table.scope
     context_currency, context_unit = detect_currency_unit(context)
-    table.currency = table.currency or context_currency or default_currency
-    table.unit = table.unit or context_unit or default_unit
+    detected_table_currency = table.currency or context_currency
+    detected_table_unit = table.unit or context_unit
+    table.currency = detected_table_currency or default_currency
+    table.unit = detected_table_unit or default_unit
+    currency_source = (
+        "cell_or_table_header" if detected_table_currency
+        else default_currency_source or "unbound"
+    )
+    unit_source = (
+        "cell_or_table_header" if detected_table_unit
+        else default_unit_source or "unbound"
+    )
+    column_currency_sources: dict[str, str] = {}
+    column_unit_sources: dict[str, str] = {}
     for column in table.columns:
+        column_currency_source = (
+            "cell_or_table_header"
+            if column.currency or detected_table_currency
+            else default_currency_source or "unbound"
+        )
+        column_unit_source = (
+            "cell_or_table_header"
+            if column.unit or detected_table_unit
+            else default_unit_source or "unbound"
+        )
         if table.scope != "unknown":
             column.scope = table.scope
         column.currency = column.currency or table.currency
         column.unit = column.unit or table.unit
+        column_currency_sources[str(column.index)] = column_currency_source
+        column_unit_sources[str(column.index)] = column_unit_source
         column.reasons = [
             reason for reason in column.reasons
             if not (reason == "scope_unbound" and column.scope != "unknown")
@@ -583,6 +615,14 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
         "note_title": head.title,
         "scope_basis": head.scope_basis,
         "continuation": head.continuation,
+        "default_currency": default_currency,
+        "default_currency_source": default_currency_source,
+        "default_unit": default_unit,
+        "default_unit_source": default_unit_source,
+        "currency_source": currency_source,
+        "unit_source": unit_source,
+        "column_currency_sources": column_currency_sources,
+        "column_unit_sources": column_unit_sources,
         "table_signature": normalize_text(f"{head.scope}:{head.reference}:{head.title}"),
         "label_source": next(
             (cell.label_source for row in table.rows for cell in row.cells if cell.label_source),
@@ -655,7 +695,9 @@ def _attach_note_structure(table, head: NoteHead, document_structure, index) -> 
 
 
 def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scope="unknown",
-                        default_currency="", default_unit="", document_structure=None
+                        default_currency="", default_unit="",
+                        default_currency_source="", default_unit_source="",
+                        document_structure=None
                         ) -> tuple[list[Any], list[NoteHead], dict[str, Any]]:
     grammar = grammar or load_grammar()[0]
     pages = coerce_pages(pages)
@@ -671,7 +713,11 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
             rejected.append({"page": head.page, "reference": head.reference, "reason": "page_missing"})
             continue
         table, reason = _note_table_from_head(
-            head, page, grammar, default_currency=default_currency, default_unit=default_unit
+            head, page, grammar,
+            default_currency=default_currency,
+            default_unit=default_unit,
+            default_currency_source=default_currency_source,
+            default_unit_source=default_unit_source,
         )
         if table is None:
             rejected.append({
@@ -828,6 +874,8 @@ def _attach_internal_components(note_facts, tables):
 
 
 def _pending_from_cell(table, cell, reasons):
+    currency_sources = dict(table.evidence[0].get("column_currency_sources") or {})
+    unit_sources = dict(table.evidence[0].get("column_unit_sources") or {})
     return {
         "table_id": table.id,
         "page": cell.page,
@@ -858,6 +906,22 @@ def _pending_from_cell(table, cell, reasons):
             "scope": cell.scope,
             "currency": cell.currency,
             "unit": cell.unit,
+            "currency_source": (
+                (
+                    currency_sources.get(str(cell.column))
+                    or table.evidence[0].get("currency_source")
+                    or "cell_or_table_header"
+                )
+                if cell.currency else "unbound"
+            ),
+            "unit_source": (
+                (
+                    unit_sources.get(str(cell.column))
+                    or table.evidence[0].get("unit_source")
+                    or "cell_or_table_header"
+                )
+                if cell.unit else "unbound"
+            ),
             "concept_id": cell.concept_id,
         },
     }
@@ -1023,6 +1087,36 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 reasons.append("currency_unbound")
             if not cell.unit:
                 reasons.append("unit_unbound")
+            currency_sources = dict(
+                table.evidence[0].get("column_currency_sources") or {}
+            )
+            unit_sources = dict(table.evidence[0].get("column_unit_sources") or {})
+            currency_source = (
+                currency_sources.get(str(cell.column))
+                or table.evidence[0].get("currency_source")
+                or ("cell_or_table_header" if cell.currency else "unbound")
+            )
+            unit_source = (
+                unit_sources.get(str(cell.column))
+                or table.evidence[0].get("unit_source")
+                or ("cell_or_table_header" if cell.unit else "unbound")
+            )
+            if concept_kind != "canonical":
+                context_only_reasons = list(reasons)
+                pending_cell = cell
+                if currency_source == "main_statement_context":
+                    context_only_reasons.append("currency_unbound")
+                    pending_cell = replace(pending_cell, currency="")
+                if unit_source == "main_statement_context":
+                    context_only_reasons.append("unit_unbound")
+                    pending_cell = replace(pending_cell, unit="")
+                if pending_cell is not cell:
+                    pending.append(_pending_from_cell(
+                        table,
+                        pending_cell,
+                        list(dict.fromkeys(context_only_reasons)),
+                    ))
+                    continue
             if cell.value is None or any(reason in reasons for reason in (
                 "period_unbound", "scope_unbound", "currency_unbound", "unit_unbound",
                 "invalid_amount", "concept_ambiguous",
@@ -1098,6 +1192,12 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "parent_label": cell.parent_label,
                     "label_source": cell.label_source,
                     "amount_source": cell.amount_source,
+                    "currency_source": (
+                        currency_source if cell.currency else "unbound"
+                    ),
+                    "unit_source": (
+                        unit_source if cell.unit else "unbound"
+                    ),
                     "region_id": getattr(cell, "region_id", ""),
                 },
             )
@@ -1147,6 +1247,44 @@ def _fallback_note_page_numbers(pages):
     ]
 
 
+def main_statement_context_defaults(
+    main_facts: Iterable[AmountFact],
+    *,
+    minimum_support: int = 2,
+) -> dict[str, Any]:
+    """Derive issuer-neutral context defaults only from stable main facts."""
+    facts = [
+        fact for fact in main_facts
+        if str((fact.evidence or {}).get("statement_type") or "") in MAIN_STATEMENTS
+    ]
+
+    def unique_value(attribute: str) -> tuple[str, int, str]:
+        values = [
+            str(getattr(fact, attribute) or "").strip()
+            for fact in facts
+        ]
+        counts = Counter(value for value in values if value)
+        if len(counts) == 1:
+            value, count = next(iter(counts.items()))
+            if count >= minimum_support:
+                return value, count, "unique"
+            return "", count, "not_available"
+        if len(counts) > 1:
+            return "", sum(counts.values()), "conflict"
+        return "", 0, "not_available"
+
+    currency, currency_count, currency_status = unique_value("currency")
+    unit, unit_count, unit_status = unique_value("unit")
+    return {
+        "currency": currency,
+        "currency_fact_count": currency_count,
+        "currency_status": currency_status,
+        "unit": unit,
+        "unit_fact_count": unit_count,
+        "unit_status": unit_status,
+    }
+
+
 def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
                        main_facts=(), meta=None, source=None, terminology=None,
                        note_rules=None, presentation_rules=None,
@@ -1176,10 +1314,33 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
     first_scope_page = _first_scope_page(pages)
     scope_candidates = _main_scopes(main_facts)
     fallback_scope = next(iter(scope_candidates)) if len(scope_candidates) == 1 else "unknown"
+    main_context_defaults = main_statement_context_defaults(main_facts)
+    profile_currency = str(meta.get("profile_currency") or source.get("currency") or "")
+    profile_unit = str(meta.get("profile_unit") or source.get("unit") or "")
+    if profile_currency:
+        default_currency = profile_currency
+        default_currency_source = "profile_or_source"
+    elif main_context_defaults["currency"]:
+        default_currency = str(main_context_defaults["currency"])
+        default_currency_source = "main_statement_context"
+    else:
+        default_currency = ""
+        default_currency_source = "unbound"
+    if profile_unit:
+        default_unit = profile_unit
+        default_unit_source = "profile_or_source"
+    elif main_context_defaults["unit"]:
+        default_unit = str(main_context_defaults["unit"])
+        default_unit_source = "main_statement_context"
+    else:
+        default_unit = ""
+        default_unit_source = "unbound"
     tables, heads, table_diagnostics = extract_note_tables(
         pages, note_page_numbers, fallback_scope=fallback_scope,
-        default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
-        default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
+        default_currency=default_currency,
+        default_unit=default_unit,
+        default_currency_source=default_currency_source,
+        default_unit_source=default_unit_source,
         document_structure=document_structure,
     )
     entity = str(meta.get("company") or source.get("company") or "unknown")
@@ -1196,6 +1357,15 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
     diagnostics = {
         **table_diagnostics,
         **fact_diagnostics,
+        "main_statement_context_defaults": main_context_defaults,
+        "currency_context_source_counts": dict(Counter(
+            str(table.evidence[0].get("currency_source") or "unbound")
+            for table in tables
+        )),
+        "unit_context_source_counts": dict(Counter(
+            str(table.evidence[0].get("unit_source") or "unbound")
+            for table in tables
+        )),
         "first_scope_page": first_scope_page,
         "note_pages_considered": len(note_page_numbers),
         "range": {
@@ -1223,4 +1393,5 @@ __all__ = [
     "extract_note_facts",
     "extract_note_tables",
     "facts_from_note_tables",
+    "main_statement_context_defaults",
 ]
