@@ -54,6 +54,23 @@ class R613RelationStateTests(unittest.TestCase):
         self.assertEqual(1, summary["table_total_check_state_counts"]["executed"])
         self.assertEqual(1, summary["note_sum_check_state_counts"]["executed"])
         self.assertEqual("R6.1.3-1", summary["check_metric_contract_version"])
+        self.assertEqual("R6.2.0-1", summary["state_domain_contract_version"])
+        self.assertEqual(
+            summary["main_note_check_state_counts"],
+            summary["state_domains"]["main_note_relation_rows"],
+        )
+        self.assertEqual(
+            summary["main_note_fact_need_state_counts"],
+            summary["state_domains"]["main_note_fact_needs"],
+        )
+        self.assertEqual(
+            summary["table_total_check_state_counts"],
+            summary["state_domains"]["main_table_total_checks"],
+        )
+        self.assertEqual(
+            summary["note_sum_check_state_counts"],
+            summary["state_domains"]["note_internal_checks"],
+        )
 
     def test_empty_relation_domains_are_invalid_not_ok(self):
         summary = build_table_relation_summary(
@@ -72,6 +89,10 @@ class R613RelationStateTests(unittest.TestCase):
         self.assertEqual("invalid", summary["main_note_fact_need_state_counts"]["status"])
         self.assertEqual("invalid", summary["table_total_check_state_counts"]["status"])
         self.assertEqual("invalid", summary["note_sum_check_state_counts"]["status"])
+        self.assertEqual("invalid", summary["state_domains"]["main_note_relation_rows"]["status"])
+        self.assertEqual("invalid", summary["state_domains"]["main_note_fact_needs"]["status"])
+        self.assertEqual("invalid", summary["state_domains"]["main_table_total_checks"]["status"])
+        self.assertEqual("invalid", summary["state_domains"]["note_internal_checks"]["status"])
 
     def test_formal_checks_have_their_own_state_domain(self):
         self.assertEqual({

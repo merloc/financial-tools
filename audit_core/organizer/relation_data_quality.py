@@ -105,9 +105,18 @@ def build_amount_binding_gap_summary(
             "status": "ok" if not items else "incomplete",
         }
 
-    amount_cell_count = len(fact_list) + len(pending_list)
+    worklist_count = len(fact_list) + len(pending_list)
     binding_gap_count = len(pending_list)
-    if amount_cell_count == 0:
+    evidence_projection = dict((diagnostics or {}).get("evidence_projection") or {})
+    projected_amount_cells = []
+    for domain in ("generic", "note"):
+        raw_count = dict(evidence_projection.get(domain) or {}).get("amount_cell_count")
+        if raw_count is not None:
+            projected_amount_cells.append(int(raw_count))
+    unique_amount_cell_count = (
+        sum(projected_amount_cells) if projected_amount_cells else None
+    )
+    if worklist_count == 0:
         status = "invalid"
     elif binding_gap_count:
         status = "incomplete"
@@ -115,10 +124,21 @@ def build_amount_binding_gap_summary(
         status = "ok"
     return {
         "contract_version": "R6.1.3-1",
-        "amount_cell_count": amount_cell_count,
+        "binding_worklist_count": worklist_count,
+        "binding_worklist_bound_count": len(fact_list),
+        "binding_worklist_gap_count": binding_gap_count,
+        "binding_worklist_gap_rate": _ratio(binding_gap_count, worklist_count),
+        "binding_worklist_denominator": "facts_plus_pending",
+        "amount_cell_count": worklist_count,
+        "amount_cell_count_scope": "binding_worklist_legacy_alias",
         "bound_amount_cell_count": len(fact_list),
         "binding_gap_count": binding_gap_count,
-        "binding_gap_rate": _ratio(binding_gap_count, amount_cell_count),
+        "binding_gap_rate": _ratio(binding_gap_count, worklist_count),
+        "unique_amount_cell_count": unique_amount_cell_count,
+        "unique_amount_cell_count_source": "diagnostics.evidence_projection",
+        "unique_amount_cell_count_status": (
+            "ok" if unique_amount_cell_count is not None else "not_recorded"
+        ),
         "main_binding_gap_count": domain_summary["main"]["count"],
         "note_binding_gap_count": domain_summary["note"]["count"],
         "unknown_binding_gap_count": domain_summary["unknown"]["count"],
@@ -141,7 +161,7 @@ def _domain_status(
     pending_count: int,
 ) -> str:
     if not present:
-        return "invalid"
+        return "not_applicable"
     if fact_count == 0 or candidate_count == 0 or executed_count == 0 or pending_count:
         return "incomplete"
     return "ok"

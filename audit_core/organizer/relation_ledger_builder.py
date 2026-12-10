@@ -320,9 +320,31 @@ def build_table_relation_summary(
     reason_by_kind, subreason_by_kind = build_gap_counts_by_kind(gap_rows)
     data_completeness = dict(data_completeness or {})
     amount_binding_gap_summary = dict(amount_binding_gap_summary or {})
+    main_note_metrics = _main_note_metrics(
+        family_count=family_count,
+        main_tables=main_tables,
+        usage=usage,
+        main_note_checks=main_note_checks,
+    )
+    verification_metrics = _verification_metrics(table_total_checks, note_internal)
+    state_domains = {
+        "main_note_relation_rows": dict(
+            main_note_metrics["main_note_check_state_counts"]
+        ),
+        "main_note_fact_needs": dict(
+            main_note_metrics["main_note_fact_need_state_counts"]
+        ),
+        "main_table_total_checks": dict(
+            verification_metrics["table_total_check_state_counts"]
+        ),
+        "note_internal_checks": dict(
+            verification_metrics["note_sum_check_state_counts"]
+        ),
+    }
     return {
         "schema_version": TABLE_RELATION_SCHEMA_VERSION,
         "check_metric_contract_version": CHECK_METRIC_CONTRACT_VERSION,
+        "state_domain_contract_version": "R6.2.0-1",
         "gap_taxonomy_version": (
             gap_taxonomy_policy.taxonomy_version
             if gap_taxonomy_policy is not None else ""
@@ -335,13 +357,9 @@ def build_table_relation_summary(
         ),
         "source_id": source_id,
         "source_name": source_name,
-        **_main_note_metrics(
-            family_count=family_count,
-            main_tables=main_tables,
-            usage=usage,
-            main_note_checks=main_note_checks,
-        ),
-        **_verification_metrics(table_total_checks, note_internal),
+        **main_note_metrics,
+        **verification_metrics,
+        "state_domains": state_domains,
         "not_verifiable_reason_counts": dict(reason_counts.most_common()),
         "not_verifiable_gap_subreason_counts": dict(subreason_counts.most_common()),
         "relation_gap_counts_by_kind": reason_by_kind,

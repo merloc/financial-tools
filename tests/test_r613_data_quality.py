@@ -14,6 +14,7 @@ def _fact(
     concept="bs-cash",
     statement="资产负债表",
     source_type="GENERIC_TABLE",
+    note_reference="9",
 ):
     return AmountFact(
         id=fact_id,
@@ -39,7 +40,7 @@ def _fact(
             "row_index": 0,
             "column_index": 1,
             "row_role": "total" if statement == "附注" else "item",
-            "note_reference": "9",
+            "note_reference": note_reference,
         },
     )
 
@@ -67,16 +68,39 @@ class R613DataQualityTests(unittest.TestCase):
             _pending("OTHER-1", ["invalid_amount"], "未知表格"),
         ]
         report = evaluate_table_relations(
-            FactBook(FactCollection([main, note], pending=pending)),
+            FactBook(FactCollection(
+                [main, note],
+                pending=pending,
+                diagnostics={
+                    "evidence_projection": {
+                        "generic": {"amount_cell_count": 4},
+                        "note": {"amount_cell_count": 2},
+                    },
+                },
+            )),
             source_id="src",
             source_name="sample.pdf",
         )
 
         summary = report.amount_binding_gap_summary
+        self.assertEqual(5, summary["binding_worklist_count"])
+        self.assertEqual(2, summary["binding_worklist_bound_count"])
+        self.assertEqual(3, summary["binding_worklist_gap_count"])
+        self.assertEqual(0.6, summary["binding_worklist_gap_rate"])
+        self.assertEqual("facts_plus_pending", summary["binding_worklist_denominator"])
         self.assertEqual(5, summary["amount_cell_count"])
+        self.assertEqual(
+            "binding_worklist_legacy_alias", summary["amount_cell_count_scope"],
+        )
         self.assertEqual(2, summary["bound_amount_cell_count"])
         self.assertEqual(3, summary["binding_gap_count"])
         self.assertEqual(0.6, summary["binding_gap_rate"])
+        self.assertEqual(6, summary["unique_amount_cell_count"])
+        self.assertEqual(
+            "diagnostics.evidence_projection",
+            summary["unique_amount_cell_count_source"],
+        )
+        self.assertEqual("ok", summary["unique_amount_cell_count_status"])
         self.assertEqual(1, summary["main_binding_gap_count"])
         self.assertEqual(1, summary["note_binding_gap_count"])
         self.assertEqual(1, summary["unknown_binding_gap_count"])
@@ -102,10 +126,18 @@ class R613DataQualityTests(unittest.TestCase):
         completeness = empty.data_completeness
         self.assertEqual(0, completeness["total_fact_count"])
         self.assertEqual("invalid", completeness["fact_status"])
-        self.assertEqual("invalid", completeness["main_hierarchy_status"])
-        self.assertEqual("invalid", completeness["note_hierarchy_status"])
+        self.assertEqual("not_applicable", completeness["main_hierarchy_status"])
+        self.assertEqual("not_applicable", completeness["note_hierarchy_status"])
+        self.assertEqual("not_applicable", completeness["main_note_status"])
         self.assertEqual("invalid", completeness["overall_status"])
         self.assertEqual("invalid", empty.amount_binding_gap_summary["status"])
+        self.assertIsNone(
+            empty.amount_binding_gap_summary["unique_amount_cell_count"],
+        )
+        self.assertEqual(
+            "not_recorded",
+            empty.amount_binding_gap_summary["unique_amount_cell_count_status"],
+        )
 
     def test_data_completeness_reports_main_note_and_pending_domains(self):
         main = _fact("main", "MAIN-BS")
@@ -131,6 +163,18 @@ class R613DataQualityTests(unittest.TestCase):
             "data_completeness", report.summary,
         )
         self.assertEqual(2, report.summary["total_fact_count"])
+
+    def test_data_completeness_marks_missing_main_note_demand_not_applicable(self):
+        main = _fact("main", "MAIN-BS", note_reference="")
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main])),
+            source_id="src",
+            source_name="sample.pdf",
+        )
+
+        completeness = report.data_completeness
+        self.assertNotEqual("invalid", completeness["main_note_status"])
+        self.assertEqual("not_applicable", completeness["main_note_status"])
 
 
 if __name__ == "__main__":
