@@ -6,6 +6,7 @@ from collections import Counter
 
 from audit_core.contracts.results import ProcessingContext, UnifiedResultEnvelope
 from audit_core.extraction.methods import OCR_METHODS, UNREADABLE
+from audit_core.organizer.verification.projection import legacy_check_counters
 from observability.contracts import LogEmitter, emit_safely
 
 
@@ -37,8 +38,19 @@ class AnalysisStage:
                      envelope: UnifiedResultEnvelope, emitter: LogEmitter | None) -> None:
         methods = Counter(str(page.method or "unknown") for page in generic.pages)
         conclusions = Counter(check.effective_conclusion for check in envelope.checks)
-        kinds = Counter(check.kind for check in envelope.checks)
         diagnostics = envelope.diagnostics.get("organizer") or {}
+        counters = legacy_check_counters(envelope.checks)
+        profile = str(
+            envelope.metadata.get("execution_profile")
+            or diagnostics.get("execution_profile")
+            or ""
+        )
+        verification = dict(envelope.coverage.get("verification") or {})
+        levels = dict(verification.get("levels") or {})
+
+        def level_count(level: str, key: str) -> int:
+            return int(dict(levels.get(level) or {}).get(key) or 0)
+
         table_relations = dict(diagnostics.get("table_relations") or {})
         table_summary = dict(table_relations.get("summary") or {})
         main_tables = list(table_relations.get("main_statement_tables") or [])
@@ -122,10 +134,31 @@ class AnalysisStage:
             "main_fact_count": int(collection.diagnostics.get("main_fact_count") or 0),
             "note_fact_count": len(collection.facts) - int(collection.diagnostics.get("main_fact_count") or 0),
             "fact_count": len(envelope.facts), "check_count": len(envelope.checks),
-            "numeric_check_count": kinds.get("numeric_reconciliation", 0),
-            "note_check_count": kinds.get("note_reconciliation", 0),
-            "note_internal_check_count": int(diagnostics.get("note_internal_check_count") or 0),
-            "movement_check_count": kinds.get("reasonableness", 0),
+            "execution_profile": profile,
+            "numeric_check_count": counters["numeric_check_count"],
+            "note_check_count": counters["note_check_count"],
+            "note_internal_check_count": counters["note_internal_check_count"],
+            "movement_check_count": counters["movement_check_count"],
+            "l1_check_count": level_count("L1", "generated"),
+            "l1_passed_count": level_count("L1", "passed"),
+            "l1_failed_count": level_count("L1", "failed"),
+            "l1_not_verifiable_count": level_count("L1", "not_verifiable"),
+            "l2_reference_need_count": level_count("L2", "reference_needs"),
+            "l2_matched_count": level_count("L2", "matched"),
+            "l2_check_count": level_count("L2", "generated"),
+            "l2_passed_count": level_count("L2", "passed"),
+            "l2_failed_count": level_count("L2", "failed"),
+            "l2_not_verifiable_count": level_count("L2", "not_verifiable"),
+            "l3_check_count": level_count("L3", "generated"),
+            "l3_passed_count": level_count("L3", "passed"),
+            "l3_failed_count": level_count("L3", "failed"),
+            "l3_not_verifiable_count": level_count("L3", "not_verifiable"),
+            "single_component_not_applicable_count": level_count(
+                "L3", "single_component_not_applicable"
+            ),
+            "verification_unresolved_total": int(
+                verification.get("unresolved_total") or 0
+            ),
             "consistent_count": conclusions.get("一致", 0),
             "inconsistent_count": conclusions.get("不一致", 0),
             "review_count": conclusions.get("待人工复核", 0),

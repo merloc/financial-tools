@@ -67,6 +67,11 @@ class ExecutionStrategyTests(unittest.TestCase):
         organizer = envelope.diagnostics["organizer"]
         self.assertEqual("achieve", organizer["execution_profile"])
         self.assertEqual([], organizer["rule_ledger"])
+        self.assertEqual(1, organizer["numeric_check_count"])
+        self.assertEqual(0, organizer["note_check_count"])
+        self.assertEqual(0, organizer["note_internal_check_count"])
+        self.assertEqual(0, organizer["movement_check_count"])
+        self.assertEqual(0, organizer["relation_gap_count"])
 
 
 if __name__ == "__main__":

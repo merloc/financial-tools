@@ -31,6 +31,13 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
             "recognized_statements": diagnostic.get("recognized_statements", []),
             "analysis_warning": source.get("analysis_warning"),
             "result_count": len(checks),
+            "execution_profile": str(
+                envelope.metadata.get("execution_profile") or ""
+            ),
+            "checks_by_level": dict(
+                Counter(check.check_level or "legacy" for check in checks)
+            ),
+            "verification": dict(envelope.coverage.get("verification") or {}),
             "checks_by_kind": dict(Counter(check.kind or "unspecified" for check in checks)),
             "checks_by_category": dict(Counter(check.category or "unspecified" for check in checks)),
             "checks_by_status": dict(Counter(check.effective_conclusion or "unspecified" for check in checks)),
@@ -45,6 +52,7 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
                     "id": check.display_id,
                     "key": check.key,
                     "kind": check.kind,
+                    "level": check.check_level,
                     "category": check.category,
                     "scope_period": check.scope,
                     "status": check.effective_conclusion,

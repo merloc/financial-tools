@@ -57,6 +57,21 @@ _DATA_KEYS = frozenset({
     "main_note_ambiguous_count", "main_note_missing_count",
 })
 
+_VERIFICATION_DATA_KEYS = frozenset({
+    "execution_profile", "plan_name", "producer_count", "semantic_catalog_loaded",
+    "check_level", "candidates_count", "generated_count", "matched_count",
+    "passed_count", "failed_count", "not_verifiable_count", "not_applicable_count",
+    "reference_need_count", "component_source", "match_basis",
+    "verification_unresolved_total",
+    "l1_check_count", "l1_passed_count", "l1_failed_count", "l1_not_verifiable_count",
+    "l2_reference_need_count", "l2_matched_count", "l2_check_count",
+    "l2_passed_count", "l2_failed_count", "l2_not_verifiable_count",
+    "l3_check_count", "l3_passed_count", "l3_failed_count", "l3_not_verifiable_count",
+    "single_component_not_applicable_count",
+})
+
+_DATA_KEYS = _DATA_KEYS | _VERIFICATION_DATA_KEYS
+
 _LIST_DATA_KEYS = frozenset({
     "main_table_locations", "known_main_table_locations",
     "note_table_locations", "linked_note_table_locations",

@@ -7,7 +7,7 @@ from typing import Any
 from audit_core.facts import FactCollection
 
 from .models import ExecutionRunResult
-from .projection import merge_reason_histograms
+from .projection import legacy_check_counters, merge_reason_histograms
 
 
 class VerificationDiagnosticsFactory:
@@ -27,6 +27,7 @@ class VerificationDiagnosticsFactory:
                     for check in checks if check.check_level == level
                 )),
             }
+        counters = legacy_check_counters(checks)
         return {
             "producer": "data_organizer",
             "execution_profile": "achieve",
@@ -34,6 +35,12 @@ class VerificationDiagnosticsFactory:
             "fact_count": len(collection.facts),
             "pending_count": len(collection.pending),
             "check_count": len(checks),
+            "numeric_check_count": counters["numeric_check_count"],
+            "note_check_count": counters["note_check_count"],
+            "note_internal_check_count": counters["note_internal_check_count"],
+            "movement_check_count": counters["movement_check_count"],
+            "relation_gap_count": 0,
+            "relation_gaps": [],
             "verification": {
                 "levels": levels,
                 "gap_reasons": merge_reason_histograms(levels),

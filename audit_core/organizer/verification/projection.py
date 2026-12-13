@@ -29,7 +29,9 @@ def legacy_check_counters(checks: Iterable[CheckResult]) -> dict[str, int]:
     )
     return {
         "numeric_check_count": levels.get("L1", 0) + legacy_numeric,
-        "note_check_count": levels.get("L2", 0) + legacy_note,
+        "note_check_count": (
+            levels.get("L2", 0) + levels.get("L3", 0) + legacy_note
+        ),
         "note_internal_check_count": levels.get("L3", 0) + legacy_note_internal,
         "movement_check_count": legacy_movement,
     }
