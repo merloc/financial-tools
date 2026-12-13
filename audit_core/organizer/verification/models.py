@@ -64,6 +64,8 @@ class StructuralEvaluation:
     table_catalog: list[dict[str, Any]]
     diagnostics: dict[str, Any] = field(default_factory=dict)
     note_single_component_count: int = 0
+    source_id: str = ""
+    source_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -92,11 +94,26 @@ class CheckProducer(Protocol):
     def produce(self, evaluation: StructuralEvaluation) -> ProducerResult: ...
 
 
+@dataclass
+class ExecutionRunResult:
+    checks: list[CheckResult] = field(default_factory=list)
+    candidate_decisions: list[Any] = field(default_factory=list)
+    relation_gaps: list[dict[str, Any]] = field(default_factory=list)
+    note_gaps: list[dict[str, Any]] = field(default_factory=list)
+    ledger: list[dict[str, Any]] = field(default_factory=list)
+    ledger_summary: dict[str, Any] = field(default_factory=dict)
+    level_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
+    gaps: list[VerificationGap] = field(default_factory=list)
+    evaluation: StructuralEvaluation | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 __all__ = [
     "ACHIEVE_PROFILE",
     "CHECK_DOMAIN_DATA_VERIFICATION",
     "LEGACY_PROFILE",
     "CheckProducer",
+    "ExecutionRunResult",
     "NoteResolution",
     "ProducerResult",
     "StructuralEvaluation",

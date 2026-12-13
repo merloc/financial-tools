@@ -200,6 +200,8 @@ class StructuralEvaluationBuilder:
 
     def build(self, book: FactBook, *,
               table_catalog: Iterable[dict[str, Any]] | None = None,
+              source_id: str = "",
+              source_name: str = "",
               ) -> StructuralEvaluation:
         facts = list(book.facts)
         catalog = list(
@@ -254,6 +256,8 @@ class StructuralEvaluationBuilder:
             table_catalog=catalog,
             diagnostics=diagnostics,
             note_single_component_count=single_component,
+            source_id=source_id,
+            source_name=source_name,
         )
 
 
@@ -262,10 +266,15 @@ def build_structural_evaluation(
     *,
     table_catalog: Iterable[dict[str, Any]] | None = None,
     gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+    source_id: str = "",
+    source_name: str = "",
 ) -> StructuralEvaluation:
     return StructuralEvaluationBuilder(
         gap_taxonomy_policy=gap_taxonomy_policy,
-    ).build(book, table_catalog=table_catalog)
+    ).build(
+        book, table_catalog=table_catalog,
+        source_id=source_id, source_name=source_name,
+    )
 
 
 def structural_total_to_row(row: StructuralTotalCheck) -> dict[str, Any]:
