@@ -1,9 +1,11 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 from application.task_logging import task_log_summary
+from application.diagnostic_service import diagnostic_log
 from audit_core.contracts.results import ProcessingContext
 from audit_core.facts import FactCollection
 from audit_core.organizer import DataOrganizerProducer
@@ -48,6 +50,17 @@ def achieve_envelope(emitter=None):
     ), emitter=emitter)
 
 
+def achieve_gap_envelope(emitter):
+    return DataOrganizerProducer(profile="achieve").produce(ProcessingContext(
+        task_id="task",
+        source={"id": "source", "name": "sample.pdf"},
+        fact_collection=FactCollection([
+            fact("a", "甲", 60, row=1),
+            fact("t", "合计", 100, row=2, role="total"),
+        ]),
+    ), emitter=emitter)
+
+
 class VerificationLoggingTests(unittest.TestCase):
     def test_achieve_logs_plan_and_exactly_three_levels(self):
         emitter = MemoryEmitter()
@@ -88,6 +101,44 @@ class VerificationLoggingTests(unittest.TestCase):
         self.assertEqual(1, organizer["note_internal_check_count"])
         self.assertEqual(0, organizer["movement_check_count"])
         self.assertEqual(0, organizer["relation_gap_count"])
+
+    def test_achieve_source_basis_and_gap_events_are_aggregated(self):
+        emitter = MemoryEmitter()
+        envelope = achieve_gap_envelope(emitter)
+        levels = envelope.coverage["verification"]["levels"]
+        events = Counter(event["event_type"] for event in emitter.events)
+        self.assertEqual(
+            sum(len(levels[level]["component_sources"])
+                for level in ("L1", "L3")),
+            events["analysis.structural_source_summarized"],
+        )
+        self.assertEqual(
+            len(levels["L2"]["match_basis"]),
+            events["analysis.note_match_basis_summarized"],
+        )
+        self.assertEqual(
+            sum(len(levels[level]["gaps_by_reason"]) for level in levels),
+            events["analysis.verification_gap_summarized"],
+        )
+        self.assertLessEqual(len(emitter.events), 12)
+
+    def test_diagnostic_log_includes_levels_and_profile(self):
+        envelope = achieve_envelope()
+        task = {
+            "id": "task",
+            "files": [{
+                "id": "source", "name": "sample.pdf", "status": "done",
+                "result_envelope": envelope.to_dict(),
+            }],
+        }
+        text = diagnostic_log(task, current_version="v1", generated_at="now")
+        payload = json.loads(text[text.index("{"):])
+        item = payload["files"][0]
+        self.assertEqual("achieve", item["execution_profile"])
+        self.assertEqual({"L1": 1, "L2": 1, "L3": 1}, item["checks_by_level"])
+        self.assertEqual(["L1", "L2", "L3"],
+                         list(item["verification"]["levels"]))
+        self.assertTrue(all(row["level"] for row in item["generated_checks"]))
 
     def test_task_log_summary_aggregates_levels(self):
         with tempfile.TemporaryDirectory() as tmp:

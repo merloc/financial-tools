@@ -61,6 +61,17 @@ class VerificationViewTests(unittest.TestCase):
         listing = service.result_list(task, {"level": ["L2"], "status": ["一致"]})
         self.assertEqual([1, 2, 3], [item.number for item in listing.items])
 
+    def test_sort_does_not_renumber(self):
+        service = QueryService()
+        task = signal_task()
+        default = {item.key: item.number
+                   for item in service.result_list(task).items}
+        sorted_listing = service.result_list(
+            task, {"level": ["L2"], "sort": "title", "order": "desc"},
+        )
+        for item in sorted_listing.items:
+            self.assertEqual(default[item.key], item.number)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,12 +40,34 @@ def achieve_task():
     }
 
 
+def legacy_task():
+    envelope = UnifiedResultEnvelope(
+        source={"id": "s", "name": "sample.pdf"},
+        checks=[check("n1", "", "数字甲")],
+        metadata={"execution_profile": "legacy"},
+    )
+    return {
+        "id": "task", "files": [{
+            "id": "s", "name": "sample.pdf", "status": "done",
+            "result_envelope": envelope.to_dict(),
+        }],
+    }
+
+
 def export_bytes():
     service = ExportService(
         root=Path("."), template=Path("."), current_version="v1",
         now=lambda: "2026-01-01T00:00:00+08:00", rules=[],
     )
     return service.export_xlsx(achieve_task(), "all", {})
+
+
+def legacy_export_bytes():
+    service = ExportService(
+        root=Path("."), template=Path("."), current_version="v1",
+        now=lambda: "2026-01-01T00:00:00+08:00", rules=[],
+    )
+    return service.export_xlsx(legacy_task(), "all", {})
 
 
 class VerificationExportTests(unittest.TestCase):
@@ -69,6 +91,12 @@ class VerificationExportTests(unittest.TestCase):
             actual = [int(ws.cell(row=row, column=1).value)
                       for row in range(2, ws.max_row + 1)]
             self.assertEqual(numbers, actual)
+
+    def test_legacy_export_stays_on_legacy_sheets(self):
+        wb = load_workbook(io.BytesIO(legacy_export_bytes()))
+        self.assertIn("数字核对", wb.sheetnames)
+        self.assertIn("合理性分析", wb.sheetnames)
+        self.assertNotIn("L1-主表内部核对", wb.sheetnames)
 
 
 if __name__ == "__main__":
