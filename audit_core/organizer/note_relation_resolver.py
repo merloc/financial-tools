@@ -122,6 +122,7 @@ def _select_unlinked_target(
 ) -> NoteTargetSelection:
     candidate_facts: list[AmountFact] = []
     note_fact: AmountFact | None = None
+    basis = ""
     exact_key = (
         reference.parent_reference,
         reference.child_reference,
@@ -142,6 +143,7 @@ def _select_unlinked_target(
     candidate_facts = _preferred_role_candidates(candidate_facts)
     if len(candidate_facts) == 1:
         note_fact = candidate_facts[0]
+        basis = "exact_key"
     else:
         loose_key = (
             reference.parent_reference,
@@ -162,6 +164,7 @@ def _select_unlinked_target(
             candidate_facts = loose_candidates
             if len(loose_candidates) == 1:
                 note_fact = loose_candidates[0]
+                basis = "loose_key"
     if not candidate_facts and not reference.child_reference:
         parent_key = (
             reference.parent_reference,
@@ -180,9 +183,11 @@ def _select_unlinked_target(
         candidate_facts = _preferred_role_candidates(candidate_facts)
         if len(candidate_facts) == 1:
             note_fact = candidate_facts[0]
+            basis = "parent_loose_key"
     return NoteTargetSelection(
         candidate_facts=tuple(candidate_facts),
         note_fact=note_fact,
+        basis=basis,
     )
 
 
@@ -206,6 +211,7 @@ def select_note_target(
         return NoteTargetSelection(
             note_fact=linked_note,
             candidate_facts=(linked_note,),
+            basis="prebound_link",
         )
     return _select_unlinked_target(
         main, reference, exact, loose, parent_loose,

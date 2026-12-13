@@ -1,0 +1,65 @@
+"""Enumerate main-statement rows that require a note reference."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from audit_core.facts import MAIN_STATEMENTS, AmountFact
+
+from ..fact_book import FactBook
+from ..table_relation_common import (
+    fact_evidence as _evidence,
+    fact_statement as _statement,
+    is_note_fact as _is_note_fact,
+)
+
+
+@dataclass(frozen=True)
+class NoteNeed:
+    main: AmountFact
+    note_reference: str
+    prebound_note: AmountFact | None = None
+
+
+def is_main_statement_fact(fact: AmountFact) -> bool:
+    return not _is_note_fact(fact) and _statement(fact) in MAIN_STATEMENTS
+
+
+def _note_links(fact: AmountFact) -> list[dict]:
+    evidence = _evidence(fact)
+    links = list(evidence.get("note_links") or [])
+    if not links:
+        links = [
+            {"main_fact_id": main_id}
+            for main_id in evidence.get("linked_main_fact_ids") or []
+        ]
+    return [dict(link) for link in links if isinstance(link, dict)]
+
+
+def iter_note_needs(book: FactBook) -> list[NoteNeed]:
+    needs: dict[str, NoteNeed] = {}
+
+    for note_fact in book.facts:
+        for link in _note_links(note_fact):
+            main = book.get(str(link.get("main_fact_id") or ""))
+            if main is None:
+                continue
+            needs.setdefault(main.id, NoteNeed(
+                main=main,
+                note_reference=str(
+                    _evidence(main).get("note_reference") or ""
+                ).strip(),
+                prebound_note=note_fact,
+            ))
+
+    for main in book.facts:
+        if not is_main_statement_fact(main):
+            continue
+        reference = str(_evidence(main).get("note_reference") or "").strip()
+        if not reference:
+            continue
+        needs.setdefault(main.id, NoteNeed(main=main, note_reference=reference))
+
+    return list(needs.values())
+
+
+__all__ = ["NoteNeed", "is_main_statement_fact", "iter_note_needs"]

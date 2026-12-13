@@ -1,0 +1,130 @@
+import unittest
+from decimal import Decimal
+
+from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.organizer.fact_book import FactBook
+from audit_core.organizer.verification.structure import build_structural_evaluation
+
+
+def fact(
+    fact_id, concept, value, *, statement="资产负债表", row=1,
+    role="item", note_reference="", components=None, table_title="",
+    measure_role="reported_amount", source_type="GENERIC_TABLE",
+):
+    period = (
+        Period("as_of", as_of="2025-12-31")
+        if statement in {"资产负债表", "附注"}
+        else Period("flow", start_date="2025-01-01", end_date="2025-12-31")
+    )
+    evidence = {
+        "raw_label": concept,
+        "statement_type": statement,
+        "table_id": "T1",
+        "table_title": table_title,
+        "row_index": row,
+        "column_index": 1,
+        "row_role": role,
+        "note_reference": note_reference,
+    }
+    if components is not None:
+        evidence["component_fact_ids"] = list(components)
+    return AmountFact(
+        id=fact_id, document_sha256="hash", raw_amount=str(value),
+        value=Decimal(str(value)), page=1, location="table:1", entity="test",
+        scope="合并", concept_id=concept, period=period,
+        measure_role=measure_role, currency="人民币", unit="百万元",
+        source_type=source_type, source_path=("table",), method="pdf-text",
+        confidence=0.95, evidence=evidence,
+    )
+
+
+class StructuralEvaluationTests(unittest.TestCase):
+    def test_declared_main_total_is_typed_and_passes(self):
+        facts = [
+            fact("a", "甲", 60, row=1),
+            fact("b", "乙", 40, row=2),
+            fact("t", "合计", 100, row=3, role="total", components=["a", "b"]),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        self.assertEqual(1, len(evaluation.main_total_checks))
+        row = evaluation.main_total_checks[0]
+        self.assertEqual("declared", row.component_source)
+        self.assertEqual("passed", row.status)
+        self.assertEqual(Decimal("100"), row.calculated)
+        self.assertEqual((), row.missing_reasons)
+
+    def test_missing_components_is_not_verifiable_not_dropped(self):
+        facts = [
+            fact("a", "甲", 60, row=1),
+            fact("t", "合计", 100, row=2, role="total"),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        self.assertEqual(1, len(evaluation.main_total_checks))
+        self.assertEqual("not_verifiable", evaluation.main_total_checks[0].status)
+        self.assertIn(
+            "component_missing", evaluation.main_total_checks[0].missing_reasons,
+        )
+
+    def test_note_single_component_is_not_applicable(self):
+        facts = [
+            fact("n1", "明细", 60, statement="附注", row=1, measure_role="note_detail"),
+            fact(
+                "nt", "合计", 60, statement="附注", row=2, role="total",
+                measure_role="note_total", components=["n1"], note_reference="7",
+            ),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        self.assertEqual([], evaluation.note_total_checks)
+        self.assertEqual(1, evaluation.note_single_component_count)
+
+    def test_note_total_with_two_components_pass(self):
+        facts = [
+            fact("n1", "明细甲", 60, statement="附注", row=1, measure_role="note_detail"),
+            fact("n2", "明细乙", 40, statement="附注", row=2, measure_role="note_detail"),
+            fact(
+                "nt", "合计", 100, statement="附注", row=3, role="total",
+                measure_role="note_total", components=["n1", "n2"],
+                note_reference="7",
+            ),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        self.assertEqual(1, len(evaluation.note_total_checks))
+        self.assertEqual("passed", evaluation.note_total_checks[0].status)
+
+    def test_l2_unique_target_resolves(self):
+        facts = [
+            fact("m", "货币资金", 50, row=1, note_reference="7"),
+            fact(
+                "n", "货币资金", 50, statement="附注", row=1,
+                measure_role="note_total", note_reference="7",
+                table_title="货币资金", source_type="CITED_NOTE",
+            ),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        self.assertEqual(1, len(evaluation.note_resolutions))
+        resolution = evaluation.note_resolutions[0]
+        self.assertEqual("passed", resolution.comparison.status)
+        self.assertEqual("exact_key", resolution.match_basis)
+
+    def test_l2_multiple_targets_is_not_verifiable(self):
+        facts = [
+            fact("m", "货币资金", 50, row=1, note_reference="7"),
+            fact(
+                "n1", "货币资金", 50, statement="附注", row=1,
+                measure_role="note_total", note_reference="7",
+                table_title="货币资金", source_type="CITED_NOTE",
+            ),
+            fact(
+                "n2", "货币资金", 51, statement="附注", row=2,
+                measure_role="note_total", note_reference="7",
+                table_title="货币资金", source_type="CITED_NOTE",
+            ),
+        ]
+        evaluation = build_structural_evaluation(FactBook(FactCollection(facts)))
+        resolution = evaluation.note_resolutions[0]
+        self.assertEqual("not_verifiable", resolution.comparison.status)
+        self.assertEqual("MULTIPLE_TARGETS", resolution.gap.reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

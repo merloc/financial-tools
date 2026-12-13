@@ -21,6 +21,7 @@ class NoteReferenceResolution:
 class NoteTargetSelection:
     note_fact: AmountFact | None
     candidate_facts: tuple[AmountFact, ...]
+    basis: str = ""
 
 @dataclass(frozen=True)
 class NoteComparisonResult:
