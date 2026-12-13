@@ -9,20 +9,21 @@
 
 ## 〇、一页结论
 
-这份方案不新建第二套软件，也不把现有 `audit_core` 推倒重来。它只做四件事：
+这份方案不新建第二套软件，也不把现有 `audit_core` 推倒重来。它只做五件事：
 
 1. **在组合根选择执行策略**：`legacy` 继续跑现有 REL/MOV 全量逻辑，`achieve` 只装配 L1/L2/L3 三个 Producer。
 2. **把结构评估从关系执行中拆出来**：先生成一份只包含表格结构、合计行、附注目标和附注合计的 `StructuralEvaluation`，L1/L2/L3 都从这份结构事实投影，不再从 REL 结果反推。
 3. **用工厂收敛差异**：执行策略工厂、Producer 注册表、Check 工厂、Coverage 工厂、Export 工厂、ViewModel 工厂各自负责一件事，不在 evaluator 里散落 `if achieve`。
 4. **把“无法核对”变成一等结果**：每个 L1/L2/L3 候选都必须产出一条检查；缺口只做补充诊断，不能替代检查，也不能被静默丢弃。
+5. **把日志改成策略投影**：`DataOrganizer.run()` 只调用 `execution_strategy.report_logs()`；legacy 保持按 `kind` 的事件，achieve 只发 L1/L2/L3 聚合事件；任务摘要和诊断导出都带层级计数。
 
 | 类别 | 处理方式 |
 | --- | --- |
 | 保留 | `AmountFact`、`FactBook`、`FactCollection`、`UnifiedResultEnvelope`、`QueryService`、`ResultItemView`、`DetailView`、Web/Excel 主链路 |
-| 新增 | `audit_core/organizer/verification/` 执行策略与 L1/L2/L3 Producer |
+| 新增 | `audit_core/organizer/verification/` 执行策略、L1/L2/L3 Producer 与日志投影 |
 | 改造 | `DataOrganizer` 改为持有 `ExecutionStrategy`；`table_relations` 拆出结构评估；`CheckResult` 增加显式 `check_level` |
 | 冻结 | 现有 REL/MOV evaluator 逻辑保持可运行，只由 `LegacyExecutionStrategy` 装配 |
-| 禁止 | UI 只隐藏但后台仍执行、执行后过滤、按标题/`display_id`/`category` 猜层级、金额最近匹配、静默丢弃未解析 L2 |
+| 禁止 | UI 只隐藏但后台仍执行、执行后过滤、按标题/`display_id`/`category` 猜层级、金额最近匹配、静默丢弃未解析 L2、日志按 `kind` 冒充层级 |
 
 ## 一、当前 `achieve` 代码基线
 
@@ -132,6 +133,7 @@ DataOrganizerProducer(profile)
        -> execution_strategy.execute(book)
        -> execution_strategy.table_relations(book, checks)
        -> execution_strategy.build_coverage(...)
+       -> execution_strategy.report_logs(run, coverage, emitter)
        -> execution_strategy.build_diagnostics(...)
   -> UnifiedResultEnvelope
        -> QueryService
@@ -151,6 +153,7 @@ verification/
   plan.py          <- 只依赖 producers 注册表
   strategy.py      <- 组合 plan + structure + coverage，不依赖 REL/MOV
   legacy.py        <- 唯一允许依赖 RuleExecutor / evaluate_relations / evaluate_movements
+  logging.py       <- 只依赖 CheckResult、coverage 与 observability，不依赖 plan/producers/REL/MOV
 ```
 
 `producers/` 不允许导入 `relations.py`、`movement.py`、`rules/executor.py`。这条依赖规则由测试守护。
@@ -168,6 +171,7 @@ audit_core/organizer/verification/
   legacy.py                  # LegacyExecutionStrategy（包装现有 RuleExecutor）
   coverage.py                # VerificationCoverageFactory
   diagnostics.py             # VerificationDiagnosticsFactory
+  logging.py                 # ExecutionLogReporter：legacy/achieve 日志投影
   projection.py              # 按层级编号、按层级分组
   note_needs.py              # L2 参考需求枚举与去重
   producers/
@@ -377,13 +381,17 @@ class ExecutionStrategy(Protocol):
                        run: ExecutionRunResult) -> dict[str, Any]:
         ...
 
+    def report_logs(self, run: ExecutionRunResult, coverage: dict[str, Any],
+                    emitter: LogEmitter | None) -> None:
+        ...
+
     def build_diagnostics(self, collection: FactCollection, checks: list[CheckResult],
                           run: ExecutionRunResult, table_report: TableRelationReport,
                           stage: str) -> dict[str, Any]:
         ...
 ```
 
-`LegacyExecutionStrategy` 和 `VerificationExecutionStrategy` 各自实现这套契约。`DataOrganizer` 只认策略，不认具体族。
+`LegacyExecutionStrategy` 和 `VerificationExecutionStrategy` 各自实现这套契约，并把 `report_logs()` 委托给各自的 `ExecutionLogReporter`。`DataOrganizer` 只认策略，不认具体族，也不按 `check.kind` 发日志。
 
 ### 4.6 执行策略工厂
 
@@ -402,6 +410,11 @@ def build_execution_strategy(
             builder=StructuralEvaluationBuilder(gap_taxonomy_policy=gap_taxonomy_policy),
             coverage_factory=VerificationCoverageFactory(),
             diagnostics_factory=VerificationDiagnosticsFactory(),
+            log_reporter=VerificationLogReporter(
+                plan_name=ACHIEVE_PLAN.name,
+                producer_count=len(ACHIEVE_PLAN.producers),
+                semantic_catalog_loaded=False,
+            ),
         )
     if profile == "legacy":
         rule_items, catalog_meta = load_reconciliation_items()
@@ -414,6 +427,7 @@ def build_execution_strategy(
             catalog_meta=catalog_meta,
             movement_threshold=movement_threshold,
             gap_taxonomy_policy=gap_taxonomy_policy,
+            log_reporter=LegacyLogReporter(),
         )
     raise ValueError(f"unsupported execution profile: {profile}")
 ```
@@ -472,11 +486,14 @@ class DataOrganizer:
         coverage = self.execution_strategy.build_coverage(
             collection, catalog, checks, table_relations, run,
         )
+        self.execution_strategy.report_logs(run, coverage, emitter)
         organizer_diagnostics = self.execution_strategy.build_diagnostics(
             collection, checks, run, table_relations, stage,
         )
         ...
 ```
+
+`DataOrganizer` 在 envelope metadata 中写入 `"execution_profile": self.execution_strategy.name`。该字段应在 `**dict(metadata or {})` 之后写入，保证档位不被调用方覆盖。诊断日志、任务摘要和前端都从该字段读取档位，不从 `kind`、`title` 或事件形状反推。
 
 关键变化：
 
@@ -484,6 +501,9 @@ class DataOrganizer:
 - `run()` 不再直接构造 `RuleExecutor`，也不再直接调用 `evaluate_table_relations`。
 - `stage == "extraction"` 仍保持现有 facts-only 行为。
 - `run()` 内部没有 `if achieve`；差异全部在策略对象里。
+- `run()` 不再按 `check.kind` 发 `analysis.check_group_completed`；日志统一由 `execution_strategy.report_logs()` 发出。
+- legacy 的日志事件、顺序和旧字段保持不变；achieve 只发 L1/L2/L3 聚合事件。
+- `analysis.summary` 仍由 `AnalysisStage.emit_summary()` 发出，因为它还需要提取阶段数据；它只发聚合摘要，不按每条 check 打日志。
 
 ### 5.3 Producer 入口
 
@@ -1004,7 +1024,7 @@ domain: str
 
 `to_dict()` 同步输出。前端不再通过 `section == "reasonableness"` 判断内容类型。
 
-## 十三、Coverage 与诊断
+## 十三、Coverage、诊断与日志
 
 ### 13.1 覆盖工厂
 
@@ -1060,6 +1080,7 @@ class VerificationCoverageFactory:
         "reference_needs": 92,
         "generated": 92,
         "matched": 88,
+        "match_basis": {"exact_key": 80, "loose_key": 8},
         "checked": 85,
         "passed": 84,
         "failed": 1,
@@ -1073,6 +1094,8 @@ class VerificationCoverageFactory:
         "passed": 54,
         "failed": 1,
         "not_verifiable": 5,
+        "gaps_by_reason": {"component_missing": 5},
+        "component_sources": {"declared": 30, "inferred": 30, "none": 0},
         "single_component_not_applicable": 8
       }
     }
@@ -1114,7 +1137,398 @@ class VerificationDiagnosticsFactory:
         }
 ```
 
-`AnalysisStage.emit_summary` 读取 `execution_profile`，achieve 下输出各层计数和缺口原因；legacy 字段继续保留但为 0。
+`AnalysisStage.emit_summary` 读取 `execution_profile`。achieve 下输出各层计数和缺口原因，旧字段按兼容计数映射，其中 `movement_check_count=0`、`relation_gap_count=0`；legacy 下旧字段保持原值，层级计数为 0。
+
+### 13.6 现有日志链路与问题
+
+现有链路：
+
+```text
+coordinator.file_log.child(component="analysis", stage="analysis")
+  -> DataOrganizer.run()
+       -> analysis.check_group_completed      # 当前按 check.kind
+       -> analysis.coverage_computed
+  -> AnalysisStage.emit_summary()
+       -> analysis.summary
+  -> LogSession（异步有界队列）
+       -> events.jsonl / runtime.log / errors.jsonl / metrics.jsonl
+  -> task_log_summary()
+       -> quality_snapshots
+  -> diagnostic_service.diagnostic_log()
+       -> 支持包 JSON
+```
+
+需要明确边界：**日志基础设施不改**。`observability/session.py` 的异步有界队列、`observability/factory.py` 的文件写入、`LogEvent.schema_version = 1` 都保持原样；本方案只改事件投影、字段白名单、任务摘要和诊断导出。
+
+现状有五个问题：
+
+1. `pipeline.run()` 直接按 `check.kind` 发 `analysis.check_group_completed`。achieve 的 L2 和 L3 都是 `kind="note_reconciliation"`，按 kind 分组会把两层混在一起；kind 也无法表达 L1/L2/L3。
+2. achieve 如果继续发 `analysis.check_group_completed`，会被误读为 REL/MOV 仍在执行。
+3. `analysis.summary` 只有 `numeric/note/note_internal/movement` 计数，无法直接看到每层候选、生成、通过、失败、无法核对。
+4. `observability/contracts.py` 的 `safe_data()` 是严格白名单；新增字段不在 `_DATA_KEYS` 会被**静默丢弃**，不会报错。
+5. `diagnostic_log()` 只有 `checks_by_kind/category/status`，支持包无法直接判断层级覆盖；`task_log_summary()` 也没有层级汇总。
+
+`LogSession` 是有界异步队列，日志必须是聚合的、有界的。不能按每条 check 打日志，也不能把直方图字典整体塞进一个事件。
+
+### 13.7 日志投影：由执行策略统一发出
+
+日志投影放在策略层，`DataOrganizer.run()` 不判断档位：
+
+```python
+# audit_core/organizer/verification/logging.py
+from collections import Counter
+from typing import Any, Protocol, Sequence
+
+from audit_core.contracts.results import CheckResult
+from observability.contracts import LogEmitter, emit_safely
+
+
+class ExecutionLogReporter(Protocol):
+    def report(self, checks: Sequence[CheckResult], coverage: dict[str, Any],
+               emitter: LogEmitter | None) -> None:
+        ...
+
+
+class LegacyLogReporter:
+    """Preserve legacy event names, order and payload."""
+
+    def report(self, checks, coverage, emitter):
+        for group, count in Counter(check.kind or "unknown" for check in checks).items():
+            emit_safely(emitter, "analysis.check_group_completed",
+                        data={"group": group, "count": count})
+        emit_safely(emitter, "analysis.coverage_computed", data={
+            "coverage_status": str(coverage.get("status") or ""),
+            "fact_count": int(coverage.get("fact_count") or 0),
+            "check_count": len(checks),
+        })
+
+
+class VerificationLogReporter:
+    """Emit only aggregate L1/L2/L3 events; never one event per check."""
+
+    def __init__(self, *, plan_name: str, producer_count: int,
+                 semantic_catalog_loaded: bool = False):
+        self.plan_name = plan_name
+        self.producer_count = producer_count
+        self.semantic_catalog_loaded = semantic_catalog_loaded
+
+    def report(self, checks, coverage, emitter):
+        verification = dict(coverage.get("verification") or {})
+        levels = dict(verification.get("levels") or {})
+
+        emit_safely(emitter, "analysis.execution_plan_selected", data={
+            "execution_profile": "achieve",
+            "plan_name": self.plan_name,
+            "producer_count": self.producer_count,
+            "semantic_catalog_loaded": self.semantic_catalog_loaded,
+        })
+
+        for level in ("L1", "L2", "L3"):
+            item = dict(levels.get(level) or {})
+            data = {
+                "check_level": level,
+                "candidates_count": int(
+                    item.get("candidates")
+                    or item.get("reference_needs")
+                    or 0
+                ),
+                "generated_count": int(item.get("generated") or 0),
+                "passed_count": int(item.get("passed") or 0),
+                "failed_count": int(item.get("failed") or 0),
+                "not_verifiable_count": int(item.get("not_verifiable") or 0),
+                "not_applicable_count": int(
+                    item.get("single_component_not_applicable") or 0
+                ),
+            }
+            if level == "L2":
+                data["reference_need_count"] = int(item.get("reference_needs") or 0)
+                data["matched_count"] = int(item.get("matched") or 0)
+            emit_safely(emitter, "analysis.verification_level_completed", data=data)
+
+        for level in ("L1", "L3"):
+            sources = dict((levels.get(level) or {}).get("component_sources") or {})
+            for source, count in sources.items():
+                emit_safely(emitter, "analysis.structural_source_summarized", data={
+                    "check_level": level,
+                    "component_source": str(source),
+                    "count": int(count),
+                })
+
+        for basis, count in dict(
+            (levels.get("L2") or {}).get("match_basis") or {}
+        ).items():
+            emit_safely(emitter, "analysis.note_match_basis_summarized", data={
+                "check_level": "L2",
+                "match_basis": str(basis),
+                "count": int(count),
+            })
+
+        for level in ("L1", "L2", "L3"):
+            gaps = dict((levels.get(level) or {}).get("gaps_by_reason") or {})
+            for reason, count in gaps.items():
+                emit_safely(emitter, "analysis.verification_gap_summarized", data={
+                    "check_level": level,
+                    "reason_code": str(reason),
+                    "count": int(count),
+                })
+
+        emit_safely(emitter, "analysis.coverage_computed", data={
+            "execution_profile": "achieve",
+            "coverage_status": str(coverage.get("status") or ""),
+            "fact_count": int(coverage.get("fact_count") or 0),
+            "check_count": len(checks),
+            "verification_unresolved_total": int(
+                verification.get("unresolved_total") or 0
+            ),
+        })
+```
+
+策略只做委托：
+
+```python
+def report_logs(self, run, coverage, emitter):
+    self.log_reporter.report(run.checks, coverage, emitter)
+```
+
+`LegacyLogReporter` 与 `VerificationLogReporter` 由 `build_execution_strategy()` 装配。`DataOrganizer.run()` 中没有 `if achieve`，也没有 `Counter(check.kind)`。
+
+#### 事件清单
+
+| 事件 | 档位 | 频率 | 字段 |
+| --- | --- | --- | --- |
+| `analysis.execution_plan_selected` | achieve | 每文件一次 | `execution_profile`、`plan_name`、`producer_count`、`semantic_catalog_loaded` |
+| `analysis.verification_level_completed` | achieve | 每层一次 | `check_level`、`candidates_count`、`generated_count`、`passed_count`、`failed_count`、`not_verifiable_count`、`not_applicable_count`；L2 另含 `reference_need_count`、`matched_count` |
+| `analysis.structural_source_summarized` | achieve | 每个来源一次 | `check_level`、`component_source`、`count` |
+| `analysis.note_match_basis_summarized` | achieve | 每个匹配依据一次 | `check_level="L2"`、`match_basis`、`count` |
+| `analysis.verification_gap_summarized` | achieve | 每个原因一次 | `check_level`、`reason_code`、`count` |
+| `analysis.coverage_computed` | both | 每文件一次 | legacy 保持旧字段；achieve 增加 `execution_profile`、`verification_unresolved_total` |
+| `analysis.summary` | both | 每文件一次 | 保持旧字段；新增 `execution_profile` 与 L1/L2/L3 计数 |
+| `analysis.check_group_completed` | legacy | 每个 `kind` 一次 | 保持旧字段；achieve 不发送 |
+
+achieve 的事件顺序固定为：
+
+```text
+analysis.execution_plan_selected
+analysis.verification_level_completed × 3
+analysis.structural_source_summarized × source
+analysis.note_match_basis_summarized × basis
+analysis.verification_gap_summarized × reason
+analysis.coverage_computed
+analysis.summary
+```
+
+`analysis.summary` 由 `AnalysisStage.emit_summary()` 在 `DataOrganizer.produce()` 返回后发出，因此一定排在 `analysis.coverage_computed` 之后。它需要提取阶段数据，不适合下沉到策略层；但它只发聚合摘要，不按 check 打日志。
+
+`stage="extraction"` 时 `run.checks` 为空，achieve 仍会发 plan 事件和三层零计数事件；日志 context 中的 `stage` 会标明 `extraction`，因此不另写分支。
+
+### 13.8 日志字段白名单与 bounded 规则
+
+`safe_data()` 只保留白名单字段，未列入的字段会静默消失。新增事件必须同步扩展白名单：
+
+```python
+# observability/contracts.py
+_VERIFICATION_DATA_KEYS = frozenset({
+    "execution_profile", "plan_name", "producer_count", "semantic_catalog_loaded",
+    "check_level", "candidates_count", "generated_count", "matched_count",
+    "passed_count", "failed_count", "not_verifiable_count", "not_applicable_count",
+    "reference_need_count", "component_source", "match_basis",
+    "verification_unresolved_total",
+    "l1_check_count", "l1_passed_count", "l1_failed_count", "l1_not_verifiable_count",
+    "l2_reference_need_count", "l2_matched_count", "l2_check_count",
+    "l2_passed_count", "l2_failed_count", "l2_not_verifiable_count",
+    "l3_check_count", "l3_passed_count", "l3_failed_count", "l3_not_verifiable_count",
+    "single_component_not_applicable_count",
+})
+
+_DATA_KEYS = _DATA_KEYS | _VERIFICATION_DATA_KEYS
+```
+
+`coverage_status`、`fact_count`、`check_count`、`reason_code`、`count` 已在现有白名单中，不重复添加。字符串截断 160 字符、列表最多 100 项的规则保持不变；本次不新增列表型日志字段。
+
+日志必须遵守以下 bounded 规则：
+
+- 不按每条 check 打日志。每个文件的事件数是 `O(层级 + 来源 + 匹配依据 + 缺口原因)`。
+- 不把 `component_sources`、`match_basis`、`gaps_by_reason` 字典整体写进日志；每个 key 发一条聚合事件。
+- 不记录金额、行名、附注标题、文件路径、OCR 原文、fact id、check key。
+- 事件字段只能是标量；不新增 dict/list 字段。
+- `TaskLogSummary` 只保存每文件最后一次 `analysis.summary`，不保留事件明细。
+- `LogEvent.schema_version` 继续保持 `1`；新增事件类型是兼容增量。
+
+一个合法的层级事件示例：
+
+```json
+{
+  "event_type": "analysis.verification_level_completed",
+  "data": {
+    "check_level": "L2",
+    "candidates_count": 92,
+    "generated_count": 92,
+    "passed_count": 84,
+    "failed_count": 1,
+    "not_verifiable_count": 7,
+    "not_applicable_count": 0,
+    "reference_need_count": 92,
+    "matched_count": 88
+  }
+}
+```
+
+### 13.9 任务摘要与诊断导出
+
+#### 任务日志摘要
+
+`application/task_logging.py` 的 `task_log_summary()` 增加跨文件层级汇总：
+
+```python
+summary: dict[str, Any] = {
+    # ... existing fields ...
+    "last_execution_profile": "",
+    "verification_level_totals": {"L1": 0, "L2": 0, "L3": 0},
+    "verification_unresolved_total": 0,
+}
+
+elif kind == "analysis.summary":
+    data = event.get("data") or {}
+    summary["quality_snapshots"][context.get("file_id") or ""] = data
+    summary["last_execution_profile"] = (
+        data.get("execution_profile") or summary["last_execution_profile"]
+    )
+    for level in ("L1", "L2", "L3"):
+        summary["verification_level_totals"][level] += int(
+            data.get(f"{level.lower()}_check_count") or 0
+        )
+    summary["verification_unresolved_total"] += int(
+        data.get("verification_unresolved_total") or 0
+    )
+```
+
+#### profile-neutral 兼容计数
+
+`evaluation_metrics.py` 仍读取 `numeric_check_count`、`note_check_count`、`note_internal_check_count`、`movement_check_count`。这些字段不能按 `if achieve` 计算，也不能再用 `kind` 猜层级。统一放到 `verification/projection.py`：
+
+```python
+def legacy_check_counters(checks: Iterable[CheckResult]) -> dict[str, int]:
+    """Compatibility counters: check_level first, legacy kind/category only when empty."""
+    levels = Counter(check.check_level for check in checks if check.check_level)
+    legacy_numeric = sum(
+        1 for check in checks
+        if not check.check_level and check.kind == "numeric_reconciliation"
+    )
+    legacy_note = sum(
+        1 for check in checks
+        if not check.check_level and check.kind == "note_reconciliation"
+    )
+    legacy_note_internal = sum(
+        1 for check in checks
+        if not check.check_level and check.category == "附注内部勾稽"
+    )
+    legacy_movement = sum(
+        1 for check in checks
+        if not check.check_level and check.kind == "reasonableness"
+    )
+    return {
+        "numeric_check_count": levels.get("L1", 0) + legacy_numeric,
+        "note_check_count": levels.get("L2", 0) + levels.get("L3", 0) + legacy_note,
+        "note_internal_check_count": levels.get("L3", 0) + legacy_note_internal,
+        "movement_check_count": legacy_movement,
+    }
+```
+
+这不是按档位分支：有 `check_level` 就按层级计数，没有 `check_level` 才走 legacy 字段。它只服务于旧指标兼容，不参与层级分类。
+
+`VerificationDiagnosticsFactory` 必须把上述计数写入 organizer diagnostics，并显式写 `relation_gap_count=0`。achieve 下 `movement_check_count` 必须为 0，不能字段缺失，否则 `evaluation_metrics` 会按异常值处理。
+
+#### `analysis.summary` 字段
+
+`AnalysisStage.emit_summary()` 从 `envelope.coverage["verification"]["levels"]` 读取层级计数，从 `envelope.metadata["execution_profile"]` 读取档位：
+
+```python
+verification = dict(envelope.coverage.get("verification") or {})
+levels = dict(verification.get("levels") or {})
+counters = legacy_check_counters(envelope.checks)
+execution_profile = str(
+    envelope.metadata.get("execution_profile")
+    or diagnostics.get("execution_profile")
+    or ""
+)
+
+def level_count(level: str, key: str) -> int:
+    return int((levels.get(level) or {}).get(key) or 0)
+
+emit_safely(emitter, "analysis.summary", data={
+    # ... existing fields ...
+    "execution_profile": execution_profile,
+    "numeric_check_count": counters["numeric_check_count"],
+    "note_check_count": counters["note_check_count"],
+    "note_internal_check_count": counters["note_internal_check_count"],
+    "movement_check_count": counters["movement_check_count"],
+    "l1_check_count": level_count("L1", "generated"),
+    "l1_passed_count": level_count("L1", "passed"),
+    "l1_failed_count": level_count("L1", "failed"),
+    "l1_not_verifiable_count": level_count("L1", "not_verifiable"),
+    "l2_reference_need_count": level_count("L2", "reference_needs"),
+    "l2_matched_count": level_count("L2", "matched"),
+    "l2_check_count": level_count("L2", "generated"),
+    "l2_passed_count": level_count("L2", "passed"),
+    "l2_failed_count": level_count("L2", "failed"),
+    "l2_not_verifiable_count": level_count("L2", "not_verifiable"),
+    "l3_check_count": level_count("L3", "generated"),
+    "l3_passed_count": level_count("L3", "passed"),
+    "l3_failed_count": level_count("L3", "failed"),
+    "l3_not_verifiable_count": level_count("L3", "not_verifiable"),
+    "single_component_not_applicable_count": level_count(
+        "L3", "single_component_not_applicable"
+    ),
+    "verification_unresolved_total": int(
+        verification.get("unresolved_total") or 0
+    ),
+})
+```
+
+字段映射：
+
+| 字段 | 来源 |
+| --- | --- |
+| `l1_check_count/passed/failed/not_verifiable` | `levels.L1.generated/passed/failed/not_verifiable` |
+| `l2_reference_need_count` | `levels.L2.reference_needs` |
+| `l2_matched_count` | `levels.L2.matched` |
+| `l2_check_count/passed/failed/not_verifiable` | `levels.L2.generated/passed/failed/not_verifiable` |
+| `l3_check_count/passed/failed/not_verifiable` | `levels.L3.generated/passed/failed/not_verifiable` |
+| `single_component_not_applicable_count` | `levels.L3.single_component_not_applicable` |
+| `verification_unresolved_total` | `verification.unresolved_total` |
+
+legacy 下 `levels` 为空，L1/L2/L3 计数为 0；旧字段仍由 `legacy_check_counters()` 保持原值。achieve 下 `movement_check_count=0`、`relation_gap_count=0`，旧字段不会把 L2/L3 混为一层。
+
+#### 诊断导出
+
+`application/diagnostic_service.py` 为每个文件增加：
+
+```python
+"execution_profile": str(envelope.metadata.get("execution_profile") or ""),
+"checks_by_level": dict(
+    Counter(check.check_level or "legacy" for check in checks)
+),
+"verification": dict(envelope.coverage.get("verification") or {}),
+```
+
+`generated_checks` 的每条记录增加 `"level": check.check_level`。`quality_snapshot` 已保存完整的 `analysis.summary`，因此支持包可以同时看到：档位、层级计数、每层缺口原因、每层匹配依据、每层结构来源。诊断文件仍不含年报全文、金额明细或行名。
+
+### 13.10 日志测试与验收
+
+必须覆盖：
+
+- `safe_data()` 保留所有 `_VERIFICATION_DATA_KEYS`，未知字段仍被丢弃。
+- achieve 发出 `analysis.execution_plan_selected` 和恰好三条 `analysis.verification_level_completed`。
+- L2 的 `reference_need_count`、`matched_count` 正确；L1/L3 不伪报。
+- `analysis.structural_source_summarized`、`analysis.note_match_basis_summarized`、`analysis.verification_gap_summarized` 按 key 聚合，数量等于直方图条目数。
+- achieve 不出现 `analysis.check_group_completed`，不出现任何 REL/MOV 事件，`movement_check_count=0`。
+- `analysis.summary` 的 L1/L2/L3 计数等于 `coverage.verification.levels`。
+- `task_log_summary()` 汇总三个层级的 `*_check_count` 和 `verification_unresolved_total`。
+- `diagnostic_log()` 包含 `execution_profile`、`checks_by_level`、`verification`。
+- legacy 的事件名、顺序和旧字段保持不变。
+- 事件数有界，不随 check 数量线性增长。
+- 日志中不出现金额、行名、附注标题、文件路径、OCR 原文。
+- `LogEvent.schema_version` 仍为 `1`。
 
 ## 十四、Web 与 API
 
@@ -1277,6 +1691,12 @@ return factory.build(...)
 | `Decimal -> str -> Decimal` | 精度和格式风险 | typed `StructuralTotalCheck` |
 | 单份报告写死数量/公司/年份 | 年报特化，无法通用 | 合成 fixture + 通用规则 |
 | 单分项合计静默跳过 | 用户不知道少了什么 | 计入 `not_applicable` 并报告 |
+| 日志只改 UI 或诊断，后台仍按 `kind` 发事件 | 支持包和排障看不到层级，L2/L3 混在一起 | 策略 `report_logs()` 统一发层级事件 |
+| 新增日志字段不入 `safe_data` 白名单 | 字段被静默丢弃，测试可能误判成功 | 白名单与事件同步评审 |
+| 把 `component_sources`/`gaps_by_reason` 整字典写进日志 | 事件无界、无法聚合、隐私风险 | 每个 key 一条聚合事件 |
+| 每条 check 打一条日志 | 有界队列被 O(N) 事件淹没 | 只打层级/来源/依据/原因聚合 |
+| achieve 仍发 `analysis.check_group_completed` | 暴露 REL/MOV 语义分组，误导排障 | achieve 不发，改发三层事件 |
+| 用 `if achieve` 决定日志字段 | 分支散落，无法测试 | reporter 由策略工厂装配 |
 
 ## 十八、通用性与反特化约束
 
@@ -1407,6 +1827,24 @@ return factory.build(...)
 | `test_achieve_export_numbers_per_level` | 每个 sheet 编号从 1 开始 |
 | `test_achieve_ui_sections` | 只有“数据核对”，内部三层 |
 | `test_legacy_export_unchanged` | legacy sheet 不变 |
+
+### 19.8 日志与可观测性
+
+| 测试 | 断言 |
+| --- | --- |
+| `test_safe_data_keeps_verification_keys` | 所有新增字段可序列化，未知字段仍被丢弃 |
+| `test_achieve_logs_plan_and_levels` | 一条 plan 事件和三条 level 事件，字段完整 |
+| `test_achieve_logs_l2_reference_and_matched` | L2 的 `reference_need_count`/`matched_count` 正确 |
+| `test_achieve_source_and_basis_logs_are_aggregated` | 来源/依据事件数与直方图 key 数一致 |
+| `test_achieve_gap_logs_are_aggregated` | 每个缺口原因一条，不出现字典字段 |
+| `test_achieve_does_not_emit_check_group_completed` | 事件流中没有 legacy kind 分组 |
+| `test_achieve_logs_have_no_mov_events` | 没有 REL/MOV 事件，`movement_check_count=0` |
+| `test_achieve_log_event_count_is_bounded` | 事件数不随 check 数线性增长 |
+| `test_achieve_summary_has_level_counts` | summary 三层计数等于 coverage |
+| `test_task_log_summary_aggregates_levels` | 跨文件汇总正确 |
+| `test_diagnostic_log_includes_checks_by_level` | 支持包含档位、层级分布和 verification |
+| `test_legacy_logs_unchanged` | legacy 事件名/顺序/旧字段不变 |
+| `test_logs_contain_no_private_text` | 不含金额、行名、标题、路径、OCR 原文 |
 
 ## 二十、分阶段实施计划
 
@@ -1561,6 +1999,36 @@ feat: add L2 note resolution producer
 feat: add verification coverage and diagnostics
 ```
 
+### 阶段 6.5：日志与可观测性接入
+
+**改动**
+
+- `audit_core/organizer/verification/logging.py`：新增 `ExecutionLogReporter`、`LegacyLogReporter`、`VerificationLogReporter`
+- `verification/strategy.py`、`verification/legacy.py`：装配 reporter，`report_logs()` 只做委托
+- `verification/projection.py`：新增 `legacy_check_counters()`
+- `pipeline.py`：删除按 `check.kind` 直接发事件的代码，改为 `execution_strategy.report_logs(run, coverage, emitter)`；写入 `execution_profile`
+- `observability/contracts.py`：新增 `_VERIFICATION_DATA_KEYS`
+- `application/task_logging.py`：增加 `last_execution_profile`、层级汇总和 `verification_unresolved_total`
+- `application/diagnostic_service.py`：增加 `execution_profile`、`checks_by_level`、`verification`
+- `application/processing/analysis_stage.py`：增加 summary 层级字段与兼容计数
+- `tests/test_verification_logging.py`、`tests/test_observability.py`
+
+**验收**
+
+- achieve 每文件一条 plan、三条 level、按 key 聚合的来源/依据/缺口、一条 coverage、一条 summary
+- achieve 无 `analysis.check_group_completed`、无 REL/MOV 日志
+- 新字段全部通过 `safe_data()`，不被静默丢弃
+- `task_log_summary()` 与 `diagnostic_log()` 可见层级计数
+- legacy 日志事件名、顺序、旧字段不变
+- 日志不含金额、行名、附注标题、文件路径、OCR 原文
+- `LogEvent.schema_version` 仍为 `1`
+
+**提交**
+
+```text
+feat: add verification logging and diagnostics
+```
+
 ### 阶段 7：投影、编号、查询与 UI
 
 **改动**
@@ -1620,6 +2088,8 @@ feat: add verification export factory
 - 19 份年报回归只输出指标，不写期望数量
 - 通用性守护通过
 - REL/MOV 执行数、展示数、导出数均为 0
+- 日志回归：每文件有 plan、三层 level、coverage、summary；无 kind 分组事件
+- 支持包包含 `execution_profile`、`checks_by_level` 和 `verification`
 
 **提交**
 
@@ -1714,4 +2184,11 @@ chore: activate achieve execution profile
 - [ ] 通用性守护测试通过
 - [ ] 没有公司/年份/页码/表号/坐标/路径特化
 - [ ] 没有 UI-only 隐藏、执行后过滤、静默丢弃、金额最近匹配
+- [ ] `analysis.execution_plan_selected` 和三层 `analysis.verification_level_completed` 每文件发出
+- [ ] achieve 不发 `analysis.check_group_completed`，不发任何 REL/MOV 日志
+- [ ] `analysis.summary` 包含 `execution_profile` 和 L1/L2/L3 计数
+- [ ] `safe_data()` 白名单覆盖所有新增字段，测试验证字段不被静默丢弃
+- [ ] `task_log_summary()` 与 `diagnostic_log()` 包含层级汇总
+- [ ] 日志只有聚合事件，不含金额、行名、附注标题、文件路径、OCR 原文
+- [ ] `LogEvent.schema_version` 保持为 `1`，legacy 事件名与旧字段兼容
 
