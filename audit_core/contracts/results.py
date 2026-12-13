@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Protocol, runtime_checkable
 
-RESULT_SCHEMA_VERSION = 1
+RESULT_SCHEMA_VERSION = 2
 
 NUMERIC_RECONCILIATION = "numeric_reconciliation"
 REASONABLENESS = "reasonableness"
@@ -108,6 +108,8 @@ class CheckResult:
     resolution_status: str = ""
     display_id: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    check_level: str = ""
+    check_domain: str = ""
 
     @property
     def values(self) -> dict[str, Any]:
@@ -149,6 +151,8 @@ class CheckResult:
             "resolution_status": self.resolution_status,
             "display_id": self.display_id,
             "metadata": dict(self.metadata),
+            "check_level": self.check_level,
+            "check_domain": self.check_domain,
         }
 
     @classmethod
@@ -182,6 +186,8 @@ class CheckResult:
             resolution_status=_text(data.get("resolution_status")),
             display_id=_text(data.get("display_id")),
             metadata=dict(data.get("metadata") or {}),
+            check_level=_text(data.get("check_level")),
+            check_domain=_text(data.get("check_domain")),
         )
 
 
