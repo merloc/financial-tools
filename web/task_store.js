@@ -7,6 +7,7 @@ export const state = {
   timer: null,
   showClosed: false,
   activeSection: 'reconciliation',
+  activeLevel: '',
   detailCache: new Map(),
 };
 

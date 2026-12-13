@@ -45,6 +45,9 @@ function noteEvidence(detail, sourceUrl) {
 export function renderDetail(elements, task, key, item, detail, onReview) {
   const sourceUrl = `/api/tasks/${task.taskId}/source/${encodeURIComponent(item.source.id)}`;
   const isReasonableness = item.section === 'reasonableness';
+  const levelLabel = {
+    L1: 'L1 主表内部', L2: 'L2 主表到附注', L3: 'L3 附注内部',
+  }[item.level] || '数字核对';
   const context = `<label>来源文件</label><span>${esc(item.source.name)}</span>
     <label>报表与期间</label><span>${esc(item.category)} · ${esc(item.scopePeriod)}</span>
     <label>币种 / 单位</label><span>${esc(item.currency || '人民币')} · ${esc(item.unit || '百万元')}</span>`;
@@ -57,7 +60,7 @@ export function renderDetail(elements, task, key, item, detail, onReview) {
       <label>计算公式</label><span>${esc(detail.formula)}</span>
       <label>同比变动率</label><span>${esc(detail.calculated)}</span></div>`;
   } else {
-    resultHtml = `<h3>数字核对 ${tag(itemStatus(item))}</h3><div class="kv">${context}
+    resultHtml = `<h3>${esc(levelLabel)} ${tag(itemStatus(item))}</h3><div class="kv">${context}
       <label>检查关系</label><span>${esc(item.description)}</span>
       <label>参与项目</label><span>${esc(detail.formula)}</span>
       <label>计算值</label><span>${esc(detail.calculated)}</span>

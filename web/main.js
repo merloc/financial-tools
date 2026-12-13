@@ -17,6 +17,7 @@ const elements = {
   rows: $('rows'), category: $('category'), source: $('source'), status: $('status'),
   search: $('search'), movementRule: $('movementRule'), itemHeading: $('itemHeading'),
   calculationHeading: $('calculationHeading'), analysisSwitch: document.querySelector('.analysis-switch'),
+  levelSwitch: $('levelSwitch'),
   taskVersion: $('taskVersion'), taskConfig: $('taskConfig'), taskWarnings: $('taskWarnings'),
   detailBackdrop: $('detailBackdrop'), detailCategory: $('detailCategory'),
   detailTitle: $('detailTitle'), detailBody: $('detailBody'),
@@ -34,6 +35,7 @@ let reextractButton = null;
 
 function queryParams() {
   const params = new URLSearchParams({section: state.activeSection});
+  if (state.activeLevel) params.set('level', state.activeLevel);
   for (const id of ['status', 'category']) {
     if (elements[id].value) params.set(id, elements[id].value);
   }
@@ -41,6 +43,74 @@ function queryParams() {
   const search = elements.search.value.trim();
   if (search) params.set('q', search);
   return params;
+}
+
+const LEVEL_META = {
+  L1: {label: 'L1 主表内部', item: '检查项', calculation: '合计复核', disclosed: '合计值'},
+  L2: {label: 'L2 主表到附注', item: '主表项目与附注', calculation: '附注金额 vs 主表', disclosed: '主表值'},
+  L3: {label: 'L3 附注内部', item: '附注合计项目', calculation: '明细合计 vs 汇总', disclosed: '汇总值'},
+};
+
+function availableSections(task) {
+  return task.availableSections?.length
+    ? task.availableSections
+    : [
+      {id: 'reconciliation', label: '数字核对', levels: []},
+      {id: 'reasonableness', label: '合理性分析', levels: []},
+    ];
+}
+
+function activeSectionMeta(task = state.task) {
+  const sections = availableSections(task);
+  return sections.find(section => section.id === state.activeSection) || sections[0];
+}
+
+function ensureActiveSection(task) {
+  const sections = availableSections(task);
+  if (!sections.some(section => section.id === state.activeSection)) {
+    state.activeSection = sections[0]?.id || 'reconciliation';
+  }
+  const levels = activeSectionMeta(task)?.levels || [];
+  if (levels.length) {
+    if (!levels.includes(state.activeLevel)) state.activeLevel = levels[0];
+  } else {
+    state.activeLevel = '';
+  }
+}
+
+function renderSectionSwitches(task) {
+  const sections = availableSections(task);
+  elements.analysisSwitch.innerHTML = sections.map(section =>
+    `<button type="button" data-section="${esc(section.id)}" aria-pressed="${section.id === state.activeSection}">${esc(section.label)}</button>`
+  ).join('') + '<span id="resultCount" aria-live="polite"></span>';
+  elements.resultCount = $('resultCount');
+  elements.analysisSwitch.querySelectorAll('[data-section]').forEach(button => {
+    button.onclick = () => {
+      if (!state.task || state.task.stage === 'extraction') return;
+      if (button.dataset.section === state.activeSection) return;
+      state.activeSection = button.dataset.section;
+      ensureActiveSection(state.task);
+      renderReconciliation();
+    };
+  });
+  const levels = activeSectionMeta(task)?.levels || [];
+  elements.levelSwitch.hidden = levels.length === 0;
+  elements.levelSwitch.innerHTML = levels.map(level => {
+    const meta = LEVEL_META[level] || {label: level};
+    return `<button type="button" data-level="${esc(level)}" aria-pressed="${level === state.activeLevel}">${esc(meta.label)}</button>`;
+  }).join('');
+  elements.levelSwitch.querySelectorAll('[data-level]').forEach(button => {
+    button.onclick = () => {
+      if (button.dataset.level === state.activeLevel) return;
+      state.activeLevel = button.dataset.level;
+      renderReconciliation();
+    };
+  });
+}
+
+function currentSectionMeta() {
+  if (state.activeLevel) return LEVEL_META[state.activeLevel] || {};
+  return {disclosed: state.activeSection === 'reasonableness' ? '披露值' : '模板值'};
 }
 
 function exportUrl(mode, format = 'xlsx') {
@@ -78,8 +148,11 @@ function setButtonsForReconciliation() {
   elements.exportFiltered.textContent = '导出当前筛选 ↓';
   elements.exportPendingJson.textContent = '核对 JSON ↓';
   elements.exportPendingJson.hidden = false;
-  elements.itemHeading.textContent = state.activeSection === 'reasonableness' ? '科目' : '检查项';
-  elements.calculationHeading.textContent = state.activeSection === 'reasonableness' ? '同比变动率' : '底稿复算';
+  const meta = currentSectionMeta();
+  elements.itemHeading.textContent = state.activeSection === 'reasonableness' ? '科目' : (meta.item || '检查项');
+  elements.calculationHeading.textContent = state.activeSection === 'reasonableness'
+    ? '同比变动率'
+    : (meta.calculation || '底稿复算');
   elements.movementRule.hidden = state.activeSection !== 'reasonableness';
   document.querySelectorAll('[data-section]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.section === state.activeSection));
@@ -88,7 +161,9 @@ function setButtonsForReconciliation() {
 
 function renderReconciliation() {
   const task = state.task;
-  const all = sectionResults(task, state.activeSection);
+  ensureActiveSection(task);
+  renderSectionSwitches(task);
+  const all = sectionResults(task, state.activeSection, state.activeLevel);
   const done = task.sources.filter(source => ['done', 'failed', 'unsupported'].includes(source.status)).length;
   const counts = {};
   all.forEach(item => { counts[itemStatus(item)] = (counts[itemStatus(item)] || 0) + 1; });
@@ -129,7 +204,7 @@ function renderReconciliation() {
   elements.source.value = selectedSource;
   setButtonsForReconciliation();
   elements.status.value = selectedStatus;
-  renderResultTable(elements, task, state.activeSection, queryParams(), openResultDetail);
+  renderResultTable(elements, task, state.activeSection, queryParams(), openResultDetail, currentSectionMeta());
   renderMetadata();
   if (rerunButton) {
     rerunButton.hidden = task.status === 'processing';

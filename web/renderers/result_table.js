@@ -1,7 +1,7 @@
 import {esc, tag} from '../utils.js';
 import {filterResults, itemStatus, sectionResults} from '../selectors.js';
 
-export function renderResultTable(elements, task, section, query, onOpenDetail) {
+export function renderResultTable(elements, task, section, query, onOpenDetail, sectionMeta = {}) {
   const params = new URLSearchParams(query);
   const all = sectionResults(task, section);
   const rows = filterResults(all, params, section);
@@ -10,7 +10,7 @@ export function renderResultTable(elements, task, section, query, onOpenDetail) 
     const calculated = item.values?.calculated === null
       ? '<span class="muted">不可复算</span>'
       : esc(item.values?.calculated);
-    const disclosedLabel = item.section === 'reasonableness' ? '披露值' : '模板值';
+    const disclosedLabel = sectionMeta.disclosed || '模板值';
     const evidence = item.evidenceCount
       ? `${item.evidenceCount} 条原文行`
       : '<span class="muted">未定位</span>';

@@ -6,7 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from audit_core.extraction.document import extract_document
-from presentation.excel_export import export_workbook
+from presentation.export_factory import (
+    LegacyExportFactory,
+    VerificationExportFactory,
+)
 from presentation.json_export import export_task_view
 from presentation.rule_catalog import load_rules
 from report_profiles import money_defaults_for_company
@@ -42,7 +45,12 @@ class ExportService:
             for source in task.get("files", [])
             if source.get("id")
         }
-        return export_workbook(
+        factory = (
+            VerificationExportFactory()
+            if view.executionProfile == "achieve"
+            else LegacyExportFactory()
+        )
+        return factory.build(
             task,
             view,
             details,

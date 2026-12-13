@@ -74,6 +74,8 @@ class ResultItemView:
     values: dict[str, Any]
     evidenceCount: int
     hasCandidates: bool
+    level: str = ""
+    domain: str = ""
     coverage: dict[str, Any] = field(default_factory=dict)
     review: ReviewView | None = None
 
@@ -101,6 +103,8 @@ class ResultItemView:
             values=check.values,
             evidenceCount=len(check.evidence),
             hasCandidates=bool(check.candidates),
+            level=check.check_level,
+            domain=check.check_domain,
             coverage=dict(check.coverage),
             review=ReviewView.from_decision(check.review) if check.review else None,
         )
@@ -127,6 +131,8 @@ class ResultItemView:
             "values": dict(self.values),
             "evidenceCount": self.evidenceCount,
             "hasCandidates": self.hasCandidates,
+            "level": self.level,
+            "domain": self.domain,
             "coverage": dict(self.coverage),
             "review": self.review.to_dict() if self.review else None,
         }
@@ -224,6 +230,7 @@ class CoverageView:
     references: list[dict[str, Any]]
     reconciliationSummary: dict[str, Any] = field(default_factory=dict)
     ruleLedger: list[dict[str, Any]] = field(default_factory=list)
+    verification: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_envelope(cls, envelope: Any) -> "CoverageView":
@@ -240,6 +247,7 @@ class CoverageView:
             references=list(coverage.get("references") or []),
             reconciliationSummary=dict(coverage.get("reconciliation_summary") or {}),
             ruleLedger=list(coverage.get("reconciliation_items") or []),
+            verification=dict(coverage.get("verification") or {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -255,6 +263,7 @@ class CoverageView:
             "references": list(self.references),
             "reconciliationSummary": dict(self.reconciliationSummary),
             "ruleLedger": list(self.ruleLedger),
+            "verification": dict(self.verification),
         }
 
 
@@ -268,6 +277,8 @@ class ResultListView:
     items: list[ResultItemView]
     page: int = 1
     pageSize: int | None = None
+    levels: dict[str, int] = field(default_factory=dict)
+    levelNumbers: dict[str, list[int]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -279,6 +290,8 @@ class ResultListView:
             "items": [item.to_dict() for item in self.items],
             "page": self.page,
             "pageSize": self.pageSize,
+            "levels": dict(self.levels),
+            "levelNumbers": {key: list(value) for key, value in self.levelNumbers.items()},
         }
 
 
@@ -305,6 +318,8 @@ class TaskView:
     results: list[ResultItemView]
     coverage: list[CoverageView]
     summary: dict[str, Any]
+    executionProfile: str = ""
+    availableSections: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -330,4 +345,6 @@ class TaskView:
             "results": [item.to_dict() for item in self.results],
             "coverage": [coverage.to_dict() for coverage in self.coverage],
             "summary": dict(self.summary),
+            "executionProfile": self.executionProfile,
+            "availableSections": list(self.availableSections),
         }

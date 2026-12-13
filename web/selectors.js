@@ -6,8 +6,9 @@ export function itemStatus(item) {
     : item.conclusion;
 }
 
-export function sectionResults(task, section) {
-  return resultItems(task).filter(item => item.section === section);
+export function sectionResults(task, section, level = '') {
+  return resultItems(task).filter(item =>
+    item.section === section && (!level || item.level === level));
 }
 
 export function checkNumbers(records) {
@@ -32,6 +33,7 @@ export function filterResults(items, params, section) {
   const search = (params.get('q') || '').toLowerCase();
   return items.filter(item => {
     if (item.section !== section) return false;
+    if (params.get('level') && item.level !== params.get('level')) return false;
     if (params.get('status') && itemStatus(item) !== params.get('status')) return false;
     if (params.get('category') && item.category !== params.get('category')) return false;
     if (params.get('source_id') && item.source.id !== params.get('source_id')) return false;

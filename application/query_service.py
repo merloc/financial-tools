@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter, defaultdict
 from typing import Any, Iterable
 
 from audit_core.contracts.results import ReviewDecision, UnifiedResultEnvelope
@@ -107,9 +108,12 @@ class QueryService:
                         ) -> tuple[list[ResultItemView], dict[str, int]]:
         items: list[ResultItemView] = []
         numbers: dict[str, int] = {}
+        grouped: dict[str, list[Any]] = defaultdict(list)
         for envelope in envelopes if envelopes is not None else self.envelopes_for_task(task):
             for check in envelope.checks:
-                number = len(items) + 1
+                grouped[check.check_level or "__legacy__"].append(check)
+        for checks in grouped.values():
+            for number, check in enumerate(checks, 1):
                 item = ResultItemView.from_check(check, number)
                 items.append(item)
                 numbers[check.key] = number
@@ -119,6 +123,9 @@ class QueryService:
     def _matches(item: ResultItemView, query: dict[str, Any]) -> bool:
         section = _query_value(query, "section")
         if section and item.section != section:
+            return False
+        level = _query_value(query, "level")
+        if level and item.level != level:
             return False
         status = _query_value(query, "status")
         if status and status not in {item.conclusion, item.reviewStatus, item.effective_conclusion}:
@@ -196,13 +203,37 @@ class QueryService:
             coverage.append(CoverageView.from_envelope(envelope))
         by_section: dict[str, int] = {}
         by_review: dict[str, int] = {}
+        by_level: dict[str, int] = {}
         for item in items:
             by_section[item.section] = by_section.get(item.section, 0) + 1
             by_review[item.reviewStatus] = by_review.get(item.reviewStatus, 0) + 1
+            level = item.level or "legacy"
+            by_level[level] = by_level.get(level, 0) + 1
+        execution_profile = next(
+            (
+                str(envelope.metadata.get("execution_profile") or "")
+                for envelope in envelopes
+                if envelope.metadata.get("execution_profile")
+            ),
+            "",
+        )
+        available_sections = (
+            [{
+                "id": "reconciliation",
+                "label": "数据核对",
+                "levels": ["L1", "L2", "L3"],
+            }]
+            if execution_profile == "achieve"
+            else [
+                {"id": "reconciliation", "label": "数字核对", "levels": []},
+                {"id": "reasonableness", "label": "合理性分析", "levels": []},
+            ]
+        )
         summary = {
             "sourceCount": len(sources),
             "resultCount": len(items),
             "bySection": by_section,
+            "byLevel": by_level,
             "byReviewStatus": by_review,
             "pendingReview": by_review.get("待复核", 0) + by_review.get("待人工复核", 0),
         }
@@ -228,6 +259,8 @@ class QueryService:
             results=items,
             coverage=coverage,
             summary=summary,
+            executionProfile=execution_profile,
+            availableSections=available_sections,
         )
 
     def result_list(self, task: dict[str, Any], query: dict[str, Any] | None = None) -> ResultListView:
@@ -245,6 +278,10 @@ class QueryService:
         if page_size:
             start = (page - 1) * page_size
             items = items[start:start + page_size]
+        levels = Counter(item.level or "legacy" for item in all_items)
+        level_numbers: dict[str, list[int]] = defaultdict(list)
+        for item in all_items:
+            level_numbers[item.level or "legacy"].append(item.number)
         return ResultListView(
             taskId=str(task.get("id") or ""),
             section=section,
@@ -254,23 +291,26 @@ class QueryService:
             items=items,
             page=page,
             pageSize=page_size,
+            levels=dict(levels),
+            levelNumbers=dict(level_numbers),
         )
 
     def details(self, task: dict[str, Any]) -> list[DetailView]:
         details: list[DetailView] = []
         envelopes = self.envelopes_for_task(task)
+        _, numbers = self._numbered_items(task, envelopes=envelopes)
         for envelope in envelopes:
             for check in envelope.checks:
-                details.append(DetailView.from_check(check, len(details) + 1))
+                details.append(DetailView.from_check(check, numbers[check.key]))
         return details
 
     def detail(self, task: dict[str, Any], key: str) -> DetailView:
-        number = 0
-        for envelope in self.envelopes_for_task(task):
+        envelopes = self.envelopes_for_task(task)
+        _, numbers = self._numbered_items(task, envelopes=envelopes)
+        for envelope in envelopes:
             for check in envelope.checks:
-                number += 1
                 if check.key == key:
-                    return DetailView.from_check(check, number)
+                    return DetailView.from_check(check, numbers[key])
         raise KeyError(key)
 
     def coverage(self, task: dict[str, Any]) -> list[CoverageView]:
