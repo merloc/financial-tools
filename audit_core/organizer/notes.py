@@ -5,7 +5,12 @@ from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.results import CheckResult, NOTE_RECONCILIATION
-from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_is_rule_ready
+from audit_core.facts import (
+    MAIN_STATEMENTS,
+    AmountFact,
+    fact_is_rule_ready,
+    fact_readiness,
+)
 from audit_core.note_refs import parse_reference
 
 from .fact_book import FactBook, FactKey, FactSelection, period_label
@@ -115,7 +120,7 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
     gaps: list[dict[str, Any]] = []
     linked_main_ids: set[str] = set()
     for note_fact in book.facts:
-        if not fact_is_rule_ready(note_fact):
+        if not fact_readiness(note_fact).structure_ready:
             continue
         links = list(note_fact.evidence.get("note_links") or [])
         if not links:
@@ -173,7 +178,7 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
             note_reference=parent_reference or note_reference,
             note_child_reference=child_reference,
             measure_role="note_total",
-            rule_ready_only=True,
+            structure_ready_only=True,
         )
         candidate_decisions.extend(decision for selection in (main, note)
                                    for decision in selection.decisions)
@@ -199,7 +204,7 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
     checks: list[CheckResult] = []
     candidate_decisions: list[Any] = []
     for total in book.facts:
-        if not fact_is_rule_ready(total):
+        if not fact_readiness(total).structure_ready:
             continue
         if total.measure_role != "note_total":
             continue
@@ -210,7 +215,7 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
         if any(item is None for item in components):
             continue
         component_facts = [item for item in components if item is not None]
-        if any(not fact_is_rule_ready(item) for item in component_facts):
+        if any(not fact_readiness(item).structure_ready for item in component_facts):
             continue
         if any(item.measure_role not in {"note_detail", "note_subtotal"} for item in component_facts):
             continue

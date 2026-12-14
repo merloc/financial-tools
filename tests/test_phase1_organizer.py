@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -322,6 +323,32 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
         self.assertEqual("一致", checks[0].conclusion)
         self.assertEqual({"main-expense", "note-expense"}, set(checks[0].metadata["evidence_fact_ids"]))
         self.assertEqual("expense_occurrence_to_profit_effect", checks[0].metadata["presentation_rule"])
+
+    def test_note_crosscheck_accepts_structurally_ready_contextual_note(self):
+        main = fact("货币资金", 50, note_reference="8", fact_id="main-cash", table_id="MAIN")
+        note = fact(
+            "货币资金", 50, statement="附注", note_reference="8",
+            source_type="CITED_NOTE", fact_id="note-cash", table_id="NOTE",
+            measure_role="note_total",
+        )
+        note = replace(
+            note,
+            evidence={
+                **note.evidence,
+                "concept_kind": "contextual_role",
+                "table_title": "货币资金",
+            },
+        )
+
+        checks, _, gaps = evaluate_notes(
+            FactBook(FactCollection([main, note])),
+            source_id="src",
+            source_name="sample.pdf",
+        )
+
+        self.assertEqual([], gaps)
+        self.assertEqual(1, len(checks))
+        self.assertEqual("一致", checks[0].conclusion)
 
     def test_discovered_notes_are_reported_as_unsupported_when_not_yet_bound(self):
         collection = FactCollection([fact("bs-cash", 50)], diagnostics={"statement_coverage": {"附注": 3}})
