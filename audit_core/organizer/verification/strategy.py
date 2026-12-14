@@ -69,6 +69,7 @@ class VerificationExecutionStrategy:
         self.diagnostics_factory = diagnostics_factory
         self.log_reporter = log_reporter
         self.executor = VerificationExecutor(plan)
+        self.progress_callback = None
 
     def execute(self, book: FactBook, *, source_id: str,
                 source_name: str) -> ExecutionRunResult:
@@ -78,12 +79,18 @@ class VerificationExecutionStrategy:
             source_id=source_id,
             source_name=source_name,
         )
-        run = self.executor.execute(evaluation)
+        run = self.executor.execute(
+            evaluation,
+            progress=self.progress_callback,
+        )
         run.metadata.update({
             "execution_profile": self.name,
             "plan_name": self.plan.name,
         })
         return run
+
+    def set_progress(self, callback) -> None:
+        self.progress_callback = callback
 
     def table_relations(self, book: FactBook, *, checks: list[Any],
                         source_id: str, source_name: str,

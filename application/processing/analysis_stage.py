@@ -25,6 +25,18 @@ class AnalysisStage:
                 substage="analysis_start",
             )
         producer = self.producer_factory(terminology)
+        if progress is not None and hasattr(producer, "set_progress"):
+            def verification_progress(event):
+                level = str(event.get("level") or "")
+                phase = str(event.get("phase") or "")
+                start = {"L1": 90, "L2": 93, "L3": 96}.get(level, 90)
+                end = {"L1": 92, "L2": 95, "L3": 98}.get(level, 98)
+                progress(
+                    start if phase == "start" else end,
+                    "analysis", f"{level} 数据核对",
+                    substage=f"{level.lower()}_{phase}",
+                )
+            producer.set_progress(verification_progress)
         envelope = producer.produce(ProcessingContext(
             task_id=task["id"], source=source,
             stage="extraction" if extraction_mode else "reconciliation",

@@ -1,6 +1,8 @@
 """Execute a verification plan and validate its level contract."""
 from __future__ import annotations
 
+from typing import Callable
+
 from .models import ExecutionRunResult, StructuralEvaluation
 from .plan import VerificationPlan
 
@@ -9,12 +11,19 @@ class VerificationExecutor:
     def __init__(self, plan: VerificationPlan):
         self.plan = plan
 
-    def execute(self, evaluation: StructuralEvaluation) -> ExecutionRunResult:
+    def execute(self, evaluation: StructuralEvaluation,
+                *, progress: Callable[[dict], None] | None = None
+                ) -> ExecutionRunResult:
         checks = []
         gaps = []
         metrics: dict[str, dict] = {}
         seen_keys: set[str] = set()
         for producer in self.plan.producers:
+            if progress is not None:
+                try:
+                    progress({"phase": "start", "level": producer.level})
+                except Exception:
+                    pass
             result = producer.produce(evaluation)
             if result.level != producer.level:
                 raise ValueError(
@@ -43,6 +52,15 @@ class VerificationExecutor:
                 )
             checks.extend(result.checks)
             gaps.extend(result.gaps)
+            if progress is not None:
+                try:
+                    progress({
+                        "phase": "finish",
+                        "level": producer.level,
+                        "generated": int(result.metrics.get("generated") or 0),
+                    })
+                except Exception:
+                    pass
         return ExecutionRunResult(
             checks=checks,
             level_metrics=metrics,

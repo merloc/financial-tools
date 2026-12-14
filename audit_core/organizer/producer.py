@@ -27,6 +27,11 @@ class DataOrganizerProducer:
             terminology, execution_strategy=strategy,
         )
 
+    def set_progress(self, callback) -> None:
+        setter = getattr(self.organizer.execution_strategy, "set_progress", None)
+        if callable(setter):
+            setter(callback)
+
     def produce(self, context: ProcessingContext, emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
         return self.organizer.produce(context, emitter=emitter)
 
