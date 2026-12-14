@@ -8,6 +8,13 @@ _CHINESE_DIGITS = {
     "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
     "六": 6, "七": 7, "八": 8, "九": 9,
 }
+_EXPLICIT_REFERENCE = re.compile(r"(?:附注|附註|注|註)")
+_NON_REFERENCE_AMOUNT_TEXT = re.compile(
+    r"(?:HK\$|RMB|CNY|USD|HKD|人民币|人民幣|港元|港币|港幣|美元|"
+    r"\b(?:amounted|amounting|reached|total(?:led)?|income|was|were)\b|"
+    r"\d{4}\s*年|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}\.\d{3}\b)",
+    re.IGNORECASE,
+)
 
 
 def _chinese_number(text: str) -> int | None:
@@ -74,4 +81,18 @@ def leading_reference(value: object) -> tuple[str, str]:
     return (str(number) if number is not None else "", match.group(2).strip())
 
 
-__all__ = ["combine_reference", "leading_reference", "parse_reference"]
+def has_explicit_reference_marker(value: object) -> bool:
+    return bool(_EXPLICIT_REFERENCE.search(str(value or "")))
+
+
+def looks_like_non_reference_amount_text(value: object) -> bool:
+    return bool(_NON_REFERENCE_AMOUNT_TEXT.search(str(value or "")))
+
+
+__all__ = [
+    "combine_reference",
+    "has_explicit_reference_marker",
+    "leading_reference",
+    "looks_like_non_reference_amount_text",
+    "parse_reference",
+]

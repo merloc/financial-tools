@@ -102,6 +102,15 @@ class NoteReferenceProvenanceTests(unittest.TestCase):
         self.assertEqual("10(2)", reference.resolved_reference)
         self.assertEqual("row_suffix", reference.source)
 
+    def test_amount_like_prose_is_not_parsed_as_note_reference(self):
+        table = _table(
+            row_label="2025amountedtoHK$132.894",
+            table_reference="",
+        )
+        reference = row_note_reference(table, 0)
+        self.assertEqual("", reference.resolved_reference)
+        self.assertEqual("absent", reference.source)
+
     def test_table_catalog_counts_only_explicit_row_references(self):
         explicit = _table(row_text="2")
         context_only = _table(row_text="")

@@ -41,6 +41,9 @@ class StructuralTotalCheck:
     total_row: int | None = None
     dimension_status: str = "matched"
     dimension_unknown: tuple[str, ...] = ()
+    column_indices: tuple[int, ...] = ()
+    column_totals: tuple[AmountFact, ...] = ()
+    column_details: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)

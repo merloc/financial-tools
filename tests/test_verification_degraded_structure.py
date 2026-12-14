@@ -190,6 +190,48 @@ class DegradedStructuralVerificationTests(unittest.TestCase):
         self.assertEqual("一致", run.checks[0].conclusion)
         self.assertEqual("附注内部勾稽", run.checks[0].category)
 
+    def test_same_total_row_across_columns_compacts_unverifiable_checks(self):
+        facts = [
+            _fact("t0", 100, row=3, column=0, role="total"),
+            _fact("t1", 200, row=3, column=1, role="total"),
+            _fact("t2", 300, row=3, column=2, role="total"),
+        ]
+        run = _run(facts, "L1")
+
+        self.assertEqual(1, len(run.checks))
+        self.assertEqual(1, len(run.gaps))
+        check = run.checks[0]
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual([0, 1, 2], check.metadata["column_indexes"])
+        self.assertEqual(3, check.metadata["column_count"])
+        self.assertEqual(
+            {"total:column0", "total:column1", "total:column2"},
+            {item["role"] for item in check.evidence},
+        )
+
+    def test_same_total_row_across_passed_columns_stays_one_check(self):
+        facts = []
+        for column, (first, second) in enumerate(((60, 40), (70, 30), (80, 20))):
+            facts.extend([
+                _fact(f"a{column}", first, row=1, column=column),
+                _fact(f"b{column}", second, row=2, column=column),
+                _fact(
+                    f"t{column}", 100, row=3, column=column, role="total",
+                    components=[f"a{column}", f"b{column}"],
+                ),
+            ])
+
+        run = _run(facts, "L1")
+
+        self.assertEqual(1, len(run.checks))
+        check = run.checks[0]
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual([0, 1, 2], check.metadata["column_indexes"])
+        self.assertEqual(
+            {"passed"},
+            {item["status"] for item in check.metadata["column_details"]},
+        )
+
     def test_verification_policy_loads_through_manifest(self):
         policy = load_verification_policy()
         self.assertTrue(policy.allow_incomplete_facts)

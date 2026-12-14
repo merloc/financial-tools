@@ -4,13 +4,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from audit_core.facts import AmountFact, fact_readiness
+from audit_core.note_refs import (
+    has_explicit_reference_marker,
+    looks_like_non_reference_amount_text,
+)
 
 from ..fact_book import FactBook
 from ..table_relation_common import (
     fact_evidence as _evidence,
     is_note_fact as _is_note_fact,
 )
-
 
 @dataclass(frozen=True)
 class NoteNeed:
@@ -37,6 +40,17 @@ def _note_links(fact: AmountFact) -> list[dict]:
     return [dict(link) for link in links if isinstance(link, dict)]
 
 
+def _usable_row_note_reference(main: AmountFact, reference: str) -> bool:
+    evidence = _evidence(main)
+    if str(evidence.get("note_reference_source") or "") != "row_suffix":
+        return True
+    label = str(evidence.get("raw_label") or "")
+    return bool(
+        has_explicit_reference_marker(label)
+        or not looks_like_non_reference_amount_text(label)
+    )
+
+
 def iter_note_needs(book: FactBook) -> list[NoteNeed]:
     needs: dict[str, NoteNeed] = {}
 
@@ -57,7 +71,7 @@ def iter_note_needs(book: FactBook) -> list[NoteNeed]:
         if not is_main_statement_fact(main):
             continue
         reference = str(_evidence(main).get("note_reference") or "").strip()
-        if not reference:
+        if not reference or not _usable_row_note_reference(main, reference):
             continue
         needs.setdefault(main.id, NoteNeed(main=main, note_reference=reference))
 

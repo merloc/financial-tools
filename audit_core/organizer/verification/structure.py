@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Iterable
 
@@ -215,6 +215,93 @@ def _numeric_closure_rows(
     return checks, gaps, ambiguous_count, not_found_count
 
 
+def _compact_structural_checks(
+    checks: list[StructuralTotalCheck],
+) -> list[StructuralTotalCheck]:
+    grouped: dict[tuple[Any, ...], list[StructuralTotalCheck]] = defaultdict(list)
+    for check in checks:
+        if check.total_row is None:
+            grouped[("__single__", id(check))].append(check)
+            continue
+        key = (
+            check.family_id,
+            check.table_id,
+            check.total_row,
+            check.total_label,
+            check.role_basis,
+            check.note_reference,
+        )
+        grouped[key].append(check)
+    compacted: list[StructuralTotalCheck] = []
+    for group in grouped.values():
+        if len(group) == 1:
+            compacted.extend(group)
+            continue
+        ordered = sorted(group, key=lambda item: (item.column_index, item.total.id))
+        representative = next(
+            (
+                item for item in ordered
+                if item.status == "candidate_ambiguous"
+            ),
+            ordered[0],
+        )
+        missing_reasons = tuple(dict.fromkeys(
+            reason
+            for item in ordered
+            for reason in item.missing_reasons
+        ))
+        statuses = {item.status for item in ordered}
+        if "failed" in statuses:
+            status = "failed"
+        elif "candidate_ambiguous" in statuses:
+            status = "candidate_ambiguous"
+        elif statuses == {"passed"}:
+            status = "passed"
+        else:
+            status = "not_verifiable"
+        components: dict[str, AmountFact] = {}
+        for item in ordered:
+            for fact in item.components:
+                components.setdefault(fact.id, fact)
+        column_details = tuple({
+            "column_index": item.column_index,
+            "status": item.status,
+            "total_fact_id": item.total.id,
+            "component_fact_ids": [fact.id for fact in item.components],
+            "calculated": (
+                _decimal_text(item.calculated)
+                if item.calculated is not None else ""
+            ),
+            "difference": (
+                _decimal_text(item.difference)
+                if item.difference is not None else ""
+            ),
+            "disclosed": _decimal_text(item.total.value),
+            "missing_reasons": list(item.missing_reasons),
+        } for item in ordered)
+        compacted.append(replace(
+            representative,
+            column_index=-1,
+            column_indices=tuple(item.column_index for item in ordered),
+            column_totals=tuple(item.total for item in ordered),
+            column_details=column_details,
+            components=tuple(components.values()),
+            calculated=None if len(ordered) > 1 else representative.calculated,
+            difference=None if len(ordered) > 1 else representative.difference,
+            status=status,
+            missing_reasons=missing_reasons,
+            candidate_confidence=min(
+                item.candidate_confidence for item in ordered
+            ),
+            block_start_row=None,
+            block_end_row=None,
+            evidence_pages=tuple(sorted({
+                page for item in ordered for page in item.evidence_pages
+            })),
+        ))
+    return compacted
+
+
 def _build_structural_total_analysis(
     facts_by_family: dict[str, list[AmountFact]],
     fact_by_id: dict[str, AmountFact],
@@ -405,7 +492,7 @@ def _build_structural_total_analysis(
             ambiguous_count += closure_ambiguous
             candidate_not_found_count += closure_not_found
     return _StructuralTotalAnalysis(
-        checks=rows,
+        checks=_compact_structural_checks(rows),
         gaps=gaps,
         single_component=single_component,
         explicit_candidate_count=explicit_candidate_count,
@@ -689,6 +776,9 @@ def structural_total_to_row(row: StructuralTotalCheck) -> dict[str, Any]:
         "total_row": row.total_row,
         "dimension_status": row.dimension_status,
         "dimension_unknown": list(row.dimension_unknown),
+        "column_indexes": list(row.column_indices),
+        "column_count": len(row.column_indices) or 1,
+        "column_details": [dict(item) for item in row.column_details],
     }
 
 

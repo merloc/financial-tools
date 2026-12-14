@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, FactCollection, Period
@@ -155,6 +156,22 @@ class DegradedL2VerificationTests(unittest.TestCase):
 
         self.assertEqual("无法核对", run.checks[0].conclusion)
         self.assertEqual("TARGET_NOT_FOUND", run.checks[0].resolution_status)
+
+    def test_amount_like_row_suffix_does_not_create_l2_candidate(self):
+        main = _fact("m", 132.894, label="2025amountedtoHK$132.894")
+        main = replace(
+            main,
+            evidence={
+                **main.evidence,
+                "note_reference": "132(894)",
+                "note_reference_source": "row_suffix",
+            },
+        )
+
+        run = _run([main])
+
+        self.assertEqual([], run.checks)
+        self.assertEqual(0, run.level_metrics["L2"]["reference_needs"])
 
 
 if __name__ == "__main__":

@@ -77,12 +77,21 @@ def structural_total_to_check(
     )
     scope = str(total.scope or "unknown")
     period = period_label(total.period)
-    evidence = [
-        _fact_evidence(total, "total"),
-        *[_fact_evidence(fact, "component") for fact in row.components],
-    ]
+    column_totals = row.column_totals or (total,)
+    if len(column_totals) > 1:
+        evidence = [
+            _fact_evidence(
+                fact,
+                f"total:column{row.column_indices[index]}"
+                if index < len(row.column_indices) else "total",
+            )
+            for index, fact in enumerate(column_totals)
+        ]
+    else:
+        evidence = [_fact_evidence(total, "total")]
+    evidence.extend(_fact_evidence(fact, "component") for fact in row.components)
     confidence = min(
-        (fact.confidence for fact in (total, *row.components)),
+        (fact.confidence for fact in (*column_totals, *row.components)),
         default=0.0,
     )
     metadata = {
@@ -103,6 +112,9 @@ def structural_total_to_check(
         "total_row": row.total_row,
         "dimension_status": row.dimension_status,
         "dimension_unknown": list(row.dimension_unknown),
+        "column_indexes": list(row.column_indices),
+        "column_count": len(row.column_indices) or 1,
+        "column_details": [dict(item) for item in row.column_details],
         "review_required": bool(
             row.dimension_unknown
             or row.status == "candidate_ambiguous"

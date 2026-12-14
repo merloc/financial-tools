@@ -25,7 +25,9 @@ from audit_core.contracts.document import (
 from audit_core.extractor.context_rules import default_context_engine
 from audit_core.note_refs import (
     combine_reference,
+    has_explicit_reference_marker,
     leading_reference,
+    looks_like_non_reference_amount_text,
     parse_reference,
 )
 
@@ -58,6 +60,11 @@ def _row_reference_text(value: object, *, label_suffix: bool = False) -> str:
         return ""
     if re.fullmatch(r"\d{1,2}", text):
         return text
+    if (
+        not has_explicit_reference_marker(text)
+        and looks_like_non_reference_amount_text(text)
+    ):
+        return ""
     if label_suffix:
         match = re.search(
             r"(?:附注|附註|注|註)\s*([一二三四五六七八九十\d]{1,3})"
