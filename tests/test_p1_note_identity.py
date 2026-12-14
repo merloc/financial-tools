@@ -190,6 +190,35 @@ class P1NoteIdentityTests(unittest.TestCase):
                 str(table.evidence[0].get("note_reference") or "").startswith("AUTO-")
             )
 
+    def test_ocr_numeral_and_prose_do_not_create_extra_heads(self):
+        first_title = "\u4e8c\u8d27\u5e01\u8d44\u91d1"
+        cash_title = "\u8d27\u5e01\u8d44\u91d1"
+        buy_title = "\u4e70\u5165\u8fd4\u552e\u91d1\u878d\u8d44\u4ea7"
+        date_label = "2025\u5e7412\u670831\u65e5 2024\u5e7412\u670831\u65e5"
+        page = _page(41, [
+            _word(first_title, 70, 75, 120, 18),
+            _word(date_label, 450, 105, 140, 18),
+            _word("\u5e93\u5b58\u73b0\u91d1", 70, 135, 100),
+            _word("100", 470, 135, 60), _word("90", 640, 135, 60),
+            _word("\u5408\u8ba1", 70, 170, 60),
+            _word("100", 470, 170, 60), _word("90", 640, 170, 60),
+            _word("\u672c\u5e74\u5229\u606f\u6536\u5165\u3002", 70, 205, 130, 18),
+            _word("20", 470, 235, 60), _word("10", 640, 235, 60),
+            _word(buy_title, 70, 265, 180, 18),
+            _word(date_label, 450, 295, 140, 18),
+            _word("\u4ea4\u6613\u6240\u5e02\u573a", 70, 325, 120),
+            _word("50", 470, 325, 60), _word("40", 640, 325, 60),
+            _word("\u5408\u8ba1", 70, 360, 60),
+            _word("50", 470, 360, 60), _word("40", 640, 360, 60),
+        ], "\u8d27\u5e01\u8d44\u91d1\n\u672c\u5e74\u5229\u606f\u6536\u5165\u3002\n\u4e70\u5165\u8fd4\u552e\u91d1\u878d\u8d44\u4ea7")
+        heads = discover_note_heads([page], [41], fallback_scope="\u5408\u5e76")
+        self.assertEqual([cash_title, buy_title], [head.title for head in heads])
+        tables, _, _ = extract_note_tables(
+            [page], [41], fallback_scope="\u5408\u5e76",
+            default_currency="\u4eba\u6c11\u5e01", default_unit="\u767e\u4e07\u5143",
+        )
+        self.assertEqual([cash_title, buy_title], [table.title for table in tables])
+
 
 if __name__ == "__main__":
     unittest.main()

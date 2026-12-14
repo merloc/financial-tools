@@ -130,6 +130,23 @@ def _scope_from_line(line):
     return _normalized_scope(match.group(1))
 
 
+def _strip_bare_heading_number(value: object) -> str:
+    """Remove a bare OCR numeral from an otherwise unnumbered title.
+
+    Native annual-report text often omits a heading number while OCR inserts a
+    nearby single numeral. A numeral followed by an explicit delimiter must
+    remain a numbered heading; only the compact, delimiter-free form is treated
+    as an OCR decoration.
+    """
+    title = _compact(value)
+    if re.search(r"[.\u3002\uff0e\u3001]", title):
+        return title
+    return re.sub(
+        r"^[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u96f6\d]{1,3}(?=[\u3400-\u9fff])",
+        "",
+        title,
+    )
+
 def _heading(line):
     raw = unicodedata.normalize("NFKC", str(line or ""))
     raw = re.sub(r"\s+", " ", raw).strip()
@@ -145,8 +162,13 @@ def _heading(line):
         return None
     match = PARENT_HEADING.fullmatch(raw)
     if match is None:
+        # Some PDF text layers concatenate an Arabic note number with the
+        # title (for example 54<generic note title>). Keep this narrow
+        # fallback to Arabic numbers: a bare Chinese numeral such as
+        # <Chinese numeral><title> is commonly an OCR artifact and must not
+        # become a formal note number.
         match = re.fullmatch(
-            rf"(?:附注|附註)?({_NOTE_NUMBER})([\u3400-\u9fff].*)",
+            rf"(?:\u9644\u6ce8|\u9644\u8a3b)?(\d{{1,3}})([\u3400-\u9fff].*)",
             text,
         )
     if match:
@@ -196,8 +218,14 @@ def _has_unnumbered_table_anchor(following_lines) -> bool:
 
 
 def _unnumbered_title(line, following_lines) -> str:
-    title = _compact(line.text)
+    title = _strip_bare_heading_number(line.text)
     if not title or not 2 <= len(title) <= 40:
+        return ""
+    # Prose and table metadata are not note headings even when a later row
+    # happens to contain a number.
+    if re.search(r"[\u3002\uff01\uff1f\uff1b]", title):
+        return ""
+    if title in {"\u5e74\u5ea6", "\u5e74\u672b", "\u5e74\u521d", "\u9879\u76ee", "\u9644\u6ce8"}:
         return ""
     if re.match(r"^第[一二三四五六七八九十百\d]+[节章部分编]", title):
         return ""

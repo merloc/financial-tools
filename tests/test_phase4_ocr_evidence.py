@@ -203,6 +203,39 @@ class EvidenceFusionTests(unittest.TestCase):
         self.assertEqual(1, len(plan["executed"]))
         self.assertEqual(0, len(plan["failed"]))
 
+    def test_region_ocr_deduplicates_native_labels_and_preserves_page_text(self):
+        native_label = "\u8d27\u5e01\u8d44\u91d1"
+        second_label = "\u4e70\u5165\u8fd4\u552e\u91d1\u878d\u8d44\u4ea7"
+        native_text = native_label + "\n" + second_label
+        page = {
+            "page": 1, "text": native_text, "raw": native_text,
+            "method": "pdf-text", "confidence": 0.9,
+            "words": [
+                {"text": native_label, "bbox": [79, 110, 122, 120]},
+                {"text": second_label, "bbox": [79, 522, 165, 532]},
+            ],
+        }
+        diagnostic = fuse_page_evidence(
+            page,
+            ocr_text="\u4e8c " + native_label,
+            confidence=0.9,
+            method="ocr-batch",
+            ocr_words=[
+                {"text": "\u4e8c", "bbox": [58, 112, 65, 120]},
+                {"text": "\u8d27\u5e01", "bbox": [82, 110.8, 99.2, 120.3]},
+                {"text": "\u8d44\u91d1", "bbox": [105.2, 110.8, 121.7, 120.3]},
+            ],
+            request={"region_kind": "table_header", "bbox": [56, 85, 519, 152]},
+        )
+        self.assertTrue(diagnostic["accepted"])
+        self.assertEqual(native_text, page["text"])
+        self.assertEqual(
+            [native_label, "\u4e8c", second_label],
+            [word["text"] for word in page["words"]],
+        )
+        self.assertEqual(2, diagnostic["duplicate_words"])
+        self.assertEqual({"labels": "pdf-text", "numbers": "ocr"}, page["token_sources"])
+
 
 class Phase4ContractTests(unittest.TestCase):
     def test_new_internal_contract_fields_roundtrip(self):
