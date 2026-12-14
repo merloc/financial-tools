@@ -1,10 +1,12 @@
 """Build typed structural facts used by L1/L2/L3 producers."""
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.facts import AmountFact, fact_readiness
 
 from ..fact_book import FactBook
 from ..gap_taxonomy import DEFAULT_GAP_TAXONOMY_POLICY, GapTaxonomyPolicy
@@ -21,9 +23,13 @@ from ..note_relation_resolver import (
 )
 from ..note_relation_rows import build_usage_row
 from ..table_family_index import build_families as _build_families
-from ..table_relation_checks import component_fact_ids
+from ..table_relation_checks import (
+    build_parent_children,
+    component_fact_ids,
+    fact_dimension_state,
+    fact_physical_column_key,
+)
 from ..table_relation_common import (
-    DEFAULT_TOLERANCE,
     decimal_text as _decimal_text,
     fact_column_index as _column_index,
     fact_evidence as _evidence,
@@ -33,8 +39,14 @@ from ..table_relation_common import (
     fact_table_id as _table_id,
     is_note_fact as _is_note_fact,
 )
-from .models import NoteResolution, StructuralEvaluation, StructuralTotalCheck
+from .models import (
+    NoteResolution,
+    StructuralEvaluation,
+    StructuralTotalCheck,
+    VerificationGap,
+)
 from .note_needs import iter_note_needs
+from .policy import VerificationPolicy, load_verification_policy
 
 
 def _declared_component_ids(total: AmountFact) -> list[str]:
@@ -45,31 +57,236 @@ def _declared_component_ids(total: AmountFact) -> list[str]:
     ]
 
 
-def build_structural_total_checks(
+@dataclass(frozen=True)
+class _StructuralTotalAnalysis:
+    checks: list[StructuralTotalCheck]
+    gaps: list[VerificationGap]
+    single_component: int = 0
+    explicit_candidate_count: int = 0
+    numeric_closure_count: int = 0
+    ambiguous_count: int = 0
+    candidate_not_found_count: int = 0
+    structure_incomplete_count: int = 0
+
+
+def _structure_gap(
+    *,
+    level: str,
+    reason: str,
+    table_id: str,
+    column_index: int = -1,
+    fact_ids: Iterable[str] = (),
+    total_fact_id: str = "",
+    note_reference: str = "",
+) -> VerificationGap:
+    return VerificationGap(
+        level=level,  # type: ignore[arg-type]
+        reason_code=reason,
+        reason=reason,
+        total_fact_id=total_fact_id,
+        note_reference=note_reference,
+        candidate_fact_ids=tuple(fact_ids),
+        details=(reason,),
+        table_id=table_id,
+        column_index=column_index,
+    )
+
+
+def _contiguous_runs(facts: list[AmountFact]) -> list[list[AmountFact]]:
+    runs: list[list[AmountFact]] = []
+    for fact in sorted(facts, key=lambda item: (_row_index(item), item.id)):
+        row = _row_index(fact)
+        if not runs or row != _row_index(runs[-1][-1]) + 1:
+            runs.append([fact])
+        else:
+            runs[-1].append(fact)
+    return runs
+
+
+def _leaf_components(facts: list[AmountFact]) -> list[AmountFact]:
+    rows = {_row_index(fact): fact for fact in facts}
+    parents = build_parent_children(facts)
+    parent_rows = {
+        row for row, children in parents.items()
+        if row in rows and any(child in rows for child in children)
+    }
+    return [fact for fact in facts if _row_index(fact) not in parent_rows]
+
+
+def _numeric_closure_rows(
+    family_id: str,
+    family_facts: list[AmountFact],
+    *,
+    level: str,
+    policy: VerificationPolicy,
+) -> tuple[list[StructuralTotalCheck], list[VerificationGap], int, int]:
+    checks: list[StructuralTotalCheck] = []
+    gaps: list[VerificationGap] = []
+    ambiguous_count = 0
+    not_found_count = 0
+    groups: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)
+    for fact in family_facts:
+        groups[fact_physical_column_key(fact)].append(fact)
+    for (table_id, column_index), group in sorted(groups.items()):
+        if len(group) < policy.min_components + 1:
+            continue
+        closures: list[tuple[AmountFact, list[AmountFact], int, int, str, tuple[str, ...]]] = []
+        for run in _contiguous_runs(group):
+            for total_index in range(policy.min_components, len(run)):
+                total = run[total_index]
+                for start in range(total_index - policy.min_components + 1):
+                    block = run[start:total_index]
+                    components = _leaf_components(block)
+                    if len(components) < policy.min_components:
+                        continue
+                    calculated = sum((fact.value for fact in components), Decimal(0))
+                    if abs(calculated - total.value) > policy.default_tolerance:
+                        continue
+                    dimension_status, unknown = fact_dimension_state(
+                        [total, *components]
+                    )
+                    closures.append((
+                        total, components, _row_index(run[start]),
+                        _row_index(run[total_index - 1]), dimension_status, unknown,
+                    ))
+        if not closures:
+            not_found_count += 1
+            gaps.append(_structure_gap(
+                level=level,
+                reason="candidate_not_found",
+                table_id=table_id,
+                column_index=column_index,
+                fact_ids=(fact.id for fact in group),
+            ))
+            continue
+        total, components, start_row, end_row, dimension_status, unknown = closures[0]
+        calculated = sum((fact.value for fact in components), Decimal(0))
+        difference = calculated - total.value
+        if len(closures) > 1:
+            ambiguous_count += 1
+            status = "candidate_ambiguous"
+            missing_reasons = ("candidate_ambiguous",)
+        elif dimension_status == "conflict":
+            status = "not_verifiable"
+            missing_reasons = ("dimension_conflict",)
+        else:
+            status = (
+                "passed"
+                if abs(difference) <= policy.default_tolerance
+                else "failed"
+            )
+            missing_reasons = (
+                ("dimension_unknown",) if dimension_status == "unknown" else ()
+            )
+        confidence = 0.7
+        if dimension_status == "unknown":
+            confidence -= 0.15
+        if len(closures) > 1:
+            confidence = 0.0
+        checks.append(StructuralTotalCheck(
+            family_id=family_id,
+            table_id=table_id,
+            total=total,
+            components=tuple(components),
+            component_source="numeric_closure",
+            inference_reason="",
+            calculated=calculated,
+            difference=difference,
+            status=status,
+            missing_reasons=missing_reasons,
+            evidence_pages=tuple(sorted({
+                int(fact.page) for fact in (total, *components)
+                if fact.page is not None
+            })),
+            total_label=str(
+                _evidence(total).get("raw_label") or total.concept_id or ""
+            ),
+            note_reference=str(_evidence(total).get("note_reference") or ""),
+            column_index=column_index,
+            tolerance=policy.default_tolerance,
+            role_basis="numeric_closure",
+            candidate_confidence=round(confidence, 3),
+            block_start_row=start_row,
+            block_end_row=end_row,
+            total_row=_row_index(total),
+            dimension_status=dimension_status,
+            dimension_unknown=unknown,
+        ))
+    return checks, gaps, ambiguous_count, not_found_count
+
+
+def _build_structural_total_analysis(
     facts_by_family: dict[str, list[AmountFact]],
     fact_by_id: dict[str, AmountFact],
     *,
     main_only: bool = False,
     note_only: bool = False,
     allow_inference: bool = True,
-) -> tuple[list[StructuralTotalCheck], int]:
+    policy: VerificationPolicy | None = None,
+) -> _StructuralTotalAnalysis:
+    policy = policy or load_verification_policy()
+    level = "L3" if note_only else "L1"
     rows: list[StructuralTotalCheck] = []
     single_component = 0
+    gaps: list[VerificationGap] = []
+    explicit_candidate_count = 0
+    numeric_closure_count = 0
+    ambiguous_count = 0
+    candidate_not_found_count = 0
+    structure_incomplete_count = 0
     for family_id, family_facts in facts_by_family.items():
-        for total in family_facts:
+        note_family = any(_is_note_fact(fact) for fact in family_facts)
+        if note_only and not note_family:
+            continue
+        if main_only and note_family:
+            continue
+        scoped_facts = [
+            fact for fact in family_facts
+            if (not main_only or not _is_note_fact(fact))
+            and (not note_only or _is_note_fact(fact))
+        ]
+        incomplete = [
+            fact for fact in scoped_facts
+            if not fact_readiness(fact).structure_ready
+        ]
+        if incomplete:
+            structure_incomplete_count += len(incomplete)
+            incomplete_by_table: dict[str, list[AmountFact]] = defaultdict(list)
+            for fact in incomplete:
+                incomplete_by_table[_table_id(fact)].append(fact)
+            for table_id, table_facts in sorted(incomplete_by_table.items()):
+                gaps.append(_structure_gap(
+                    level=level,
+                    reason="structure_incomplete",
+                    table_id=table_id,
+                    column_index=_column_index(table_facts[0]),
+                    fact_ids=(fact.id for fact in table_facts),
+                    total_fact_id=table_facts[0].id,
+                    note_reference=str(
+                        _evidence(table_facts[0]).get("note_reference") or ""
+                    ),
+                ))
+        structure_facts = [
+            fact for fact in scoped_facts
+            if fact_readiness(fact).structure_ready
+        ]
+        explicit_by_column: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)
+        for total in structure_facts:
             if _row_role(total) not in {"total", "subtotal"}:
                 continue
-            note_fact = _is_note_fact(total)
-            if note_only and not note_fact:
-                continue
-            if main_only and (note_fact or _statement(total) not in MAIN_STATEMENTS):
-                continue
+            explicit_candidate_count += 1
+            explicit_by_column[fact_physical_column_key(total)].append(total)
             declared = _declared_component_ids(total)
             if declared:
                 component_ids, reason = declared, ""
                 component_source = "declared"
             elif allow_inference:
-                component_ids, reason = component_fact_ids(total, family_facts)
+                component_ids, reason = component_fact_ids(
+                    total,
+                    structure_facts,
+                    physical_column_only=policy.require_physical_column,
+                    stop_at_row_gaps=True,
+                )
                 component_source = "inferred"
             else:
                 component_ids, reason = [], (
@@ -79,7 +296,11 @@ def build_structural_total_checks(
             if note_only and len(component_ids) == 1:
                 single_component += 1
                 continue
-            if not declared and allow_inference and len(component_ids) < 2:
+            if (
+                not declared
+                and allow_inference
+                and len(component_ids) < policy.min_components
+            ):
                 component_ids = []
                 reason = "component_missing"
             if not component_ids:
@@ -88,12 +309,23 @@ def build_structural_total_checks(
                 fact_by_id[fact_id]
                 for fact_id in component_ids
                 if fact_id in fact_by_id
+                and fact_readiness(fact_by_id[fact_id]).structure_ready
             )
+            dimension_status, dimension_unknown = fact_dimension_state(
+                [total, *components]
+            )
+            if dimension_status == "conflict":
+                component_ids = []
+                components = ()
+                reason = "dimension_conflict"
+                component_source = "none"
             calculated = None
             difference = None
             status = "not_verifiable"
             if not component_ids:
                 missing_reasons = (reason or "component_missing",)
+            elif len(component_ids) < policy.min_components:
+                missing_reasons = ("component_missing",)
             elif len(components) != len(component_ids):
                 missing_reasons = ("component_fact_missing",)
             else:
@@ -103,10 +335,13 @@ def build_structural_total_checks(
                 difference = calculated - total.value
                 status = (
                     "passed"
-                    if abs(difference) <= DEFAULT_TOLERANCE
+                    if abs(difference) <= policy.default_tolerance
                     else "failed"
                 )
-                missing_reasons = ()
+                missing_reasons = (
+                    ("dimension_unknown",)
+                    if dimension_status == "unknown" else ()
+                )
             evidence = _evidence(total)
             rows.append(StructuralTotalCheck(
                 family_id=family_id,
@@ -129,8 +364,76 @@ def build_structural_total_checks(
                 ),
                 note_reference=str(evidence.get("note_reference") or ""),
                 column_index=_column_index(total),
+                tolerance=policy.default_tolerance,
+                role_basis="explicit_role",
+                candidate_confidence=(
+                    1.0 if dimension_status == "matched"
+                    else 0.85 if dimension_status == "unknown"
+                    else 0.5
+                ),
+                block_start_row=(
+                    _row_index(components[0]) if components else None
+                ),
+                block_end_row=(
+                    _row_index(components[-1]) if components else None
+                ),
+                total_row=_row_index(total),
+                dimension_status=dimension_status,
+                dimension_unknown=dimension_unknown,
             ))
-    return rows, single_component
+        if policy.allow_numeric_closure:
+            grouped_facts: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)
+            for fact in structure_facts:
+                grouped_facts[fact_physical_column_key(fact)].append(fact)
+            numeric_facts = [
+                fact
+                for key, facts in grouped_facts.items()
+                if key not in explicit_by_column
+                for fact in facts
+            ]
+            closure_checks, closure_gaps, closure_ambiguous, closure_not_found = (
+                _numeric_closure_rows(
+                    family_id,
+                    numeric_facts,
+                    level=level,
+                    policy=policy,
+                )
+            )
+            rows.extend(closure_checks)
+            gaps.extend(closure_gaps)
+            numeric_closure_count += len(closure_checks)
+            ambiguous_count += closure_ambiguous
+            candidate_not_found_count += closure_not_found
+    return _StructuralTotalAnalysis(
+        checks=rows,
+        gaps=gaps,
+        single_component=single_component,
+        explicit_candidate_count=explicit_candidate_count,
+        numeric_closure_count=numeric_closure_count,
+        ambiguous_count=ambiguous_count,
+        candidate_not_found_count=candidate_not_found_count,
+        structure_incomplete_count=structure_incomplete_count,
+    )
+
+
+def build_structural_total_checks(
+    facts_by_family: dict[str, list[AmountFact]],
+    fact_by_id: dict[str, AmountFact],
+    *,
+    main_only: bool = False,
+    note_only: bool = False,
+    allow_inference: bool = True,
+    policy: VerificationPolicy | None = None,
+) -> tuple[list[StructuralTotalCheck], int]:
+    analysis = _build_structural_total_analysis(
+        facts_by_family,
+        fact_by_id,
+        main_only=main_only,
+        note_only=note_only,
+        allow_inference=allow_inference,
+        policy=policy,
+    )
+    return analysis.checks, analysis.single_component
 
 
 def _build_note_resolutions(
@@ -193,9 +496,17 @@ def _build_note_resolutions(
 
 
 class StructuralEvaluationBuilder:
-    def __init__(self, *, gap_taxonomy_policy: GapTaxonomyPolicy | None = None):
+    def __init__(
+        self,
+        *,
+        gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+        verification_policy: VerificationPolicy | None = None,
+    ):
         self.gap_taxonomy_policy = (
             gap_taxonomy_policy or DEFAULT_GAP_TAXONOMY_POLICY
+        )
+        self.verification_policy = (
+            verification_policy or load_verification_policy()
         )
 
     def build(self, book: FactBook, *,
@@ -213,17 +524,30 @@ class StructuralEvaluationBuilder:
             facts, catalog,
         )
         fact_by_id = {fact.id: fact for fact in facts}
-        main_facts = [
-            fact for fact in facts
-            if _statement(fact) in MAIN_STATEMENTS and not _is_note_fact(fact)
+        structure_facts = [
+            fact for fact in facts if fact_readiness(fact).structure_ready
         ]
-        note_facts = [fact for fact in facts if _is_note_fact(fact)]
-        main_total_checks, _ = build_structural_total_checks(
-            facts_by_family, fact_by_id, main_only=True, allow_inference=True,
+        main_facts = [
+            fact for fact in structure_facts if not _is_note_fact(fact)
+        ]
+        note_facts = [fact for fact in structure_facts if _is_note_fact(fact)]
+        main_analysis = _build_structural_total_analysis(
+            facts_by_family,
+            fact_by_id,
+            main_only=True,
+            allow_inference=True,
+            policy=self.verification_policy,
         )
-        note_total_checks, single_component = build_structural_total_checks(
-            facts_by_family, fact_by_id, note_only=True, allow_inference=True,
+        note_analysis = _build_structural_total_analysis(
+            facts_by_family,
+            fact_by_id,
+            note_only=True,
+            allow_inference=True,
+            policy=self.verification_policy,
         )
+        main_total_checks = main_analysis.checks
+        note_total_checks = note_analysis.checks
+        single_component = note_analysis.single_component
         note_resolutions, usage_rows = _build_note_resolutions(
             book,
             families=families,
@@ -241,6 +565,33 @@ class StructuralEvaluationBuilder:
             "note_total_candidates": len(note_total_checks),
             "note_single_component_not_applicable": single_component,
             "note_reference_needs": len(note_resolutions),
+            "observed_fact_count": len(facts),
+            "structure_ready_fact_count": len(structure_facts),
+            "semantic_ready_fact_count": sum(
+                fact_readiness(fact).semantic_ready for fact in facts
+            ),
+            "rule_ready_fact_count": sum(
+                fact_readiness(fact).rule_ready for fact in facts
+            ),
+            "main_structure_incomplete_count": (
+                main_analysis.structure_incomplete_count
+            ),
+            "note_structure_incomplete_count": (
+                note_analysis.structure_incomplete_count
+            ),
+            "main_candidate_not_found_count": (
+                main_analysis.candidate_not_found_count
+            ),
+            "note_candidate_not_found_count": (
+                note_analysis.candidate_not_found_count
+            ),
+            "numeric_closure_candidate_count": (
+                main_analysis.numeric_closure_count
+                + note_analysis.numeric_closure_count
+            ),
+            "candidate_ambiguous_count": (
+                main_analysis.ambiguous_count + note_analysis.ambiguous_count
+            ),
         }
         return StructuralEvaluation(
             book=book,
@@ -258,6 +609,24 @@ class StructuralEvaluationBuilder:
             note_single_component_count=single_component,
             source_id=source_id,
             source_name=source_name,
+            main_structural_gaps=main_analysis.gaps,
+            note_structural_gaps=note_analysis.gaps,
+            structural_diagnostics={
+                "main": {
+                    "explicit_candidate_count": main_analysis.explicit_candidate_count,
+                    "numeric_closure_count": main_analysis.numeric_closure_count,
+                    "ambiguous_count": main_analysis.ambiguous_count,
+                    "candidate_not_found_count": main_analysis.candidate_not_found_count,
+                    "structure_incomplete_count": main_analysis.structure_incomplete_count,
+                },
+                "note": {
+                    "explicit_candidate_count": note_analysis.explicit_candidate_count,
+                    "numeric_closure_count": note_analysis.numeric_closure_count,
+                    "ambiguous_count": note_analysis.ambiguous_count,
+                    "candidate_not_found_count": note_analysis.candidate_not_found_count,
+                    "structure_incomplete_count": note_analysis.structure_incomplete_count,
+                },
+            },
         )
 
 
@@ -266,11 +635,13 @@ def build_structural_evaluation(
     *,
     table_catalog: Iterable[dict[str, Any]] | None = None,
     gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+    verification_policy: VerificationPolicy | None = None,
     source_id: str = "",
     source_name: str = "",
 ) -> StructuralEvaluation:
     return StructuralEvaluationBuilder(
         gap_taxonomy_policy=gap_taxonomy_policy,
+        verification_policy=verification_policy,
     ).build(
         book, table_catalog=table_catalog,
         source_id=source_id, source_name=source_name,
@@ -302,10 +673,17 @@ def structural_total_to_row(row: StructuralTotalCheck) -> dict[str, Any]:
         "calculated": _decimal_text(row.calculated),
         "disclosed": _decimal_text(row.total.value),
         "difference": _decimal_text(row.difference),
-        "tolerance": _decimal_text(DEFAULT_TOLERANCE),
+        "tolerance": _decimal_text(row.tolerance),
         "status": row.status,
         "missing_reasons": list(row.missing_reasons),
         "evidence_pages": list(row.evidence_pages),
+        "role_basis": row.role_basis,
+        "candidate_confidence": row.candidate_confidence,
+        "block_start_row": row.block_start_row,
+        "block_end_row": row.block_end_row,
+        "total_row": row.total_row,
+        "dimension_status": row.dimension_status,
+        "dimension_unknown": list(row.dimension_unknown),
     }
 
 

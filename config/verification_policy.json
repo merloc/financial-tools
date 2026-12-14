@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "policy_version": "2026.12.14",
+  "facts": {
+    "allow_incomplete": true,
+    "require_value_for_fact": true
+  },
+  "l1_l3": {
+    "allow_numeric_closure": true,
+    "min_components": 2,
+    "default_tolerance": "1",
+    "require_physical_column": true,
+    "dimension_unknown_policy": "allow_with_review"
+  },
+  "l2": {
+    "allow_raw_label_exact": true,
+    "allow_title_exact": true,
+    "amount_only_match": false
+  }
+}

@@ -34,6 +34,13 @@ class StructuralTotalCheck:
     note_reference: str = ""
     column_index: int = -1
     tolerance: Decimal = Decimal("1")
+    role_basis: str = "explicit_role"
+    candidate_confidence: float = 1.0
+    block_start_row: int | None = None
+    block_end_row: int | None = None
+    total_row: int | None = None
+    dimension_status: str = "matched"
+    dimension_unknown: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +73,9 @@ class StructuralEvaluation:
     note_single_component_count: int = 0
     source_id: str = ""
     source_name: str = ""
+    main_structural_gaps: list[VerificationGap] = field(default_factory=list)
+    note_structural_gaps: list[VerificationGap] = field(default_factory=list)
+    structural_diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,8 @@ class VerificationGap:
     note_reference: str = ""
     candidate_fact_ids: tuple[str, ...] = ()
     details: tuple[str, ...] = ()
+    table_id: str = ""
+    column_index: int = -1
 
 
 @dataclass(frozen=True)

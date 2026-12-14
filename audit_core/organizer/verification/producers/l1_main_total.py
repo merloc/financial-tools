@@ -31,13 +31,14 @@ class L1MainTotalProducer:
             structural_total_to_gap(row, level="L1")
             for row in evaluation.main_total_checks
             if row.status == "not_verifiable"
-        ]
+        ] + list(evaluation.main_structural_gaps)
         sources = Counter(row.component_source for row in evaluation.main_total_checks)
         reasons = Counter(
             reason
             for row in evaluation.main_total_checks
             for reason in row.missing_reasons
         )
+        reasons.update(gap.reason_code for gap in evaluation.main_structural_gaps)
         return ProducerResult(
             level="L1",
             checks=checks,
@@ -48,6 +49,22 @@ class L1MainTotalProducer:
                 extra={
                     "component_sources": dict(sources),
                     "gaps_by_reason": dict(reasons),
+                    "candidate_not_found": int(
+                        evaluation.structural_diagnostics.get("main", {})
+                        .get("candidate_not_found_count", 0)
+                    ),
+                    "structure_incomplete": int(
+                        evaluation.structural_diagnostics.get("main", {})
+                        .get("structure_incomplete_count", 0)
+                    ),
+                    "numeric_closure_candidates": int(
+                        evaluation.structural_diagnostics.get("main", {})
+                        .get("numeric_closure_count", 0)
+                    ),
+                    "candidate_ambiguous": int(
+                        evaluation.structural_diagnostics.get("main", {})
+                        .get("ambiguous_count", 0)
+                    ),
                 },
             ),
         )

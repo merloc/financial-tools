@@ -26,6 +26,7 @@ CONCLUSION_BY_STATUS = {
     "passed": "一致",
     "failed": "不一致",
     "not_verifiable": "无法核对",
+    "candidate_ambiguous": "无法核对",
 }
 
 
@@ -95,6 +96,17 @@ def structural_total_to_check(
         "check_domain": CHECK_DOMAIN_DATA_VERIFICATION,
         "column_index": row.column_index,
         "note_reference": row.note_reference,
+        "role_basis": row.role_basis,
+        "candidate_confidence": row.candidate_confidence,
+        "block_start_row": row.block_start_row,
+        "block_end_row": row.block_end_row,
+        "total_row": row.total_row,
+        "dimension_status": row.dimension_status,
+        "dimension_unknown": list(row.dimension_unknown),
+        "review_required": bool(
+            row.dimension_unknown
+            or row.status == "candidate_ambiguous"
+        ),
     }
     return CheckResult(
         key=_check_key(source_id, level, total.id),
@@ -139,6 +151,8 @@ def structural_total_to_gap(
         reason=reasons[0],
         total_fact_id=row.total.id,
         details=tuple(reasons),
+        table_id=row.table_id,
+        column_index=row.column_index,
     )
 
 
@@ -267,6 +281,7 @@ def level_metrics(
         "passed": conclusions.get("一致", 0),
         "failed": conclusions.get("不一致", 0),
         "not_verifiable": conclusions.get("无法核对", 0),
+        "not_applicable": 0,
     }
     if extra:
         metrics.update(extra)

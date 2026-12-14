@@ -82,7 +82,14 @@ def fact_row_role(fact: AmountFact) -> str:
     return "item"
 
 def is_note_fact(fact: AmountFact) -> bool:
-    return fact.source_type == "CITED_NOTE" or fact_statement(fact) == NOTE_STATEMENT
+    evidence = fact_evidence(fact)
+    context_kind = str(evidence.get("context_kind") or "")
+    return (
+        fact.source_type == "CITED_NOTE"
+        or fact_statement(fact) == NOTE_STATEMENT
+        or context_kind in {"note", "note_continuation"}
+        or bool(evidence.get("note_title"))
+    )
 
 def fact_period_label(fact: AmountFact) -> str:
     return period_label(fact.period)

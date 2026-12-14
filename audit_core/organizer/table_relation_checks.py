@@ -32,6 +32,50 @@ def fact_column_key(fact: AmountFact) -> tuple[Any, ...]:
         str(fact.unit or ""),
     )
 
+def fact_physical_column_key(fact: AmountFact) -> tuple[str, int]:
+    return _table_id(fact), _column_index(fact)
+
+
+def fact_dimension_state(
+    facts: Iterable[AmountFact],
+) -> tuple[str, tuple[str, ...]]:
+    """Return matched/unknown/conflict and the dimensions that are not bound."""
+    facts = list(facts)
+    missing: list[str] = []
+    conflict = False
+    values = {
+        "period": {_period_label(fact) for fact in facts if _period_label(fact) != "期间未知"},
+        "scope": {
+            str(fact.scope or "") for fact in facts
+            if fact.scope and fact.scope != "unknown"
+        },
+        "currency": {
+            str(fact.currency or "") for fact in facts if fact.currency
+        },
+        "unit": {
+            str(fact.unit or "") for fact in facts if fact.unit
+        },
+    }
+    for name, candidates in values.items():
+        if len(candidates) > 1:
+            conflict = True
+        if any(
+            (
+                _period_label(fact) == "期间未知"
+                if name == "period"
+                else not str(getattr(fact, name) or "")
+                or (name == "scope" and fact.scope == "unknown")
+            )
+            for fact in facts
+        ):
+            missing.append(name)
+    if conflict:
+        return "conflict", tuple(missing)
+    if missing:
+        return "unknown", tuple(dict.fromkeys(missing))
+    return "matched", ()
+
+
 def build_parent_children(facts: list[AmountFact]) -> dict[int, set[int]]:
     result: dict[int, set[int]] = defaultdict(set)
     for fact in facts:
@@ -41,7 +85,13 @@ def build_parent_children(facts: list[AmountFact]) -> dict[int, set[int]]:
         result[_int(parent, -1)].add(_row_index(fact))
     return result
 
-def component_fact_ids(total: AmountFact, family_facts: list[AmountFact]) -> tuple[list[str], str]:
+def component_fact_ids(
+    total: AmountFact,
+    family_facts: list[AmountFact],
+    *,
+    physical_column_only: bool = False,
+    stop_at_row_gaps: bool = False,
+) -> tuple[list[str], str]:
     declared = [
         str(value) for value in _evidence(total).get("component_fact_ids") or []
         if str(value)
@@ -54,7 +104,11 @@ def component_fact_ids(total: AmountFact, family_facts: list[AmountFact]) -> tup
         fact for fact in family_facts
         if fact.id != total.id
         and _table_id(fact) == _table_id(total)
-        and fact_column_key(fact) == column
+        and (
+            _column_index(fact) == _column_index(total)
+            if physical_column_only
+            else fact_column_key(fact) == column
+        )
         and _row_index(fact) < total_row
     ]
     if not candidates:
@@ -68,6 +122,15 @@ def component_fact_ids(total: AmountFact, family_facts: list[AmountFact]) -> tup
         default=-1,
     )
     block = [fact for fact in candidates if _row_index(fact) > previous_boundary]
+    if stop_at_row_gaps:
+        expected = total_row - 1
+        contiguous_rows: set[int] = set()
+        for row in sorted({_row_index(fact) for fact in block}, reverse=True):
+            if row != expected:
+                break
+            contiguous_rows.add(row)
+            expected -= 1
+        block = [fact for fact in block if _row_index(fact) in contiguous_rows]
     if not block:
         return [], "component_block_empty"
     block_ids = {fact.id for fact in block}
@@ -333,6 +396,8 @@ def build_table_summary(
 __all__ = [
     "merge_table_total_checks",
     "fact_column_key",
+    "fact_physical_column_key",
+    "fact_dimension_state",
     "build_parent_children",
     "component_fact_ids",
     "build_sum_check_rows",

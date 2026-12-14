@@ -31,13 +31,14 @@ class L3NoteTotalProducer:
             structural_total_to_gap(row, level="L3")
             for row in evaluation.note_total_checks
             if row.status == "not_verifiable"
-        ]
+        ] + list(evaluation.note_structural_gaps)
         sources = Counter(row.component_source for row in evaluation.note_total_checks)
         reasons = Counter(
             reason
             for row in evaluation.note_total_checks
             for reason in row.missing_reasons
         )
+        reasons.update(gap.reason_code for gap in evaluation.note_structural_gaps)
         return ProducerResult(
             level="L3",
             checks=checks,
@@ -50,6 +51,23 @@ class L3NoteTotalProducer:
                     "gaps_by_reason": dict(reasons),
                     "single_component_not_applicable": (
                         evaluation.note_single_component_count
+                    ),
+                    "not_applicable": evaluation.note_single_component_count,
+                    "candidate_not_found": int(
+                        evaluation.structural_diagnostics.get("note", {})
+                        .get("candidate_not_found_count", 0)
+                    ),
+                    "structure_incomplete": int(
+                        evaluation.structural_diagnostics.get("note", {})
+                        .get("structure_incomplete_count", 0)
+                    ),
+                    "numeric_closure_candidates": int(
+                        evaluation.structural_diagnostics.get("note", {})
+                        .get("numeric_closure_count", 0)
+                    ),
+                    "candidate_ambiguous": int(
+                        evaluation.structural_diagnostics.get("note", {})
+                        .get("ambiguous_count", 0)
                     ),
                 },
             ),
