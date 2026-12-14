@@ -77,6 +77,8 @@ class DocumentExtractionStage:
                 "ocr_batch_count": len(plan.get("batches") or []),
                 "ocr_accepted_count": sum(bool(item.get("accepted")) for item in plan.get("executed") or []),
                 "ocr_numeric_gain": sum(int(item.get("numeric_gain") or 0) for item in plan.get("executed") or []),
+                "ocr_timeout_count": int((plan.get("execution") or {}).get("timeout_count") or 0),
+                "ocr_retry_count": int((plan.get("execution") or {}).get("retry_count") or 0),
             }, duration_seconds=float((plan.get("execution") or {}).get("duration_seconds") or 0))
         if emitter is not None:
             for index, page in enumerate(pages):
@@ -94,11 +96,18 @@ class DocumentExtractionStage:
         meta = self.metadata_fn(source["name"], pages)
         source.update(meta)
         started = perf_counter()
+        progress(
+            66, "generic_extraction", "正在提取主表事实",
+            substage="generic_extraction_start", force=True,
+        )
         generic = pipeline.run(source=source, meta=meta, prepared=prepared, emitter=emitter)
         self.attach_generic(source, generic)
         self.project_generic(source, generic)
         timings["generic_extraction_seconds"] = round(perf_counter() - started, 3)
-        progress(75, "generic_extraction", "主表事实提取完成", force=True)
+        progress(
+            75, "generic_extraction", "主表事实提取完成",
+            substage="generic_extraction_complete", force=True,
+        )
         return ExtractionOutput(pages, meta, generic)
 
     @staticmethod

@@ -325,6 +325,8 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
     classifications: list[dict[str, Any]] = []
     process_starts = 0
     duration = 0.0
+    timeout_count = 0
+    retry_count = 0
     executed_ids = set()
     failed_ids = set()
     for graph in rounds:
@@ -337,6 +339,8 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
         execution = graph.get("execution") or {}
         process_starts += int(execution.get("process_starts") or 0)
         duration += float(execution.get("duration_seconds") or 0)
+        timeout_count += int(execution.get("timeout_count") or 0)
+        retry_count += int(execution.get("retry_count") or 0)
         executed_ids.update(str(item.get("target_id") or "") for item in graph.get("executed") or [])
         failed_ids.update(str(item.get("target_id") or "") for item in graph.get("failed") or [])
     required_requests = [item for item in requests if bool(item.get("required", True))]
@@ -394,6 +398,8 @@ def _combined_ocr_plan(rounds: list[dict[str, Any]], geometry_builder: PageGeome
             "target_count": len(requests),
             "executed_count": len(executed),
             "failed_count": len(failed),
+            "timeout_count": timeout_count,
+            "retry_count": retry_count,
         },
         "geometry_cache": geometry_builder.cache.stats(),
     }
