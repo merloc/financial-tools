@@ -9,6 +9,10 @@ _CHINESE_DIGITS = {
     "六": 6, "七": 7, "八": 8, "九": 9,
 }
 _EXPLICIT_REFERENCE = re.compile(r"(?:附注|附註|注|註)")
+_INLINE_NOTE_TEXT = re.compile(
+    r"^\s*(?:附注|附註|注|註)\s*[（(]?\s*"
+    r"[一二三四五六七八九十\d]{1,3}\s*[）)]?\s*[:：]"
+)
 _NON_REFERENCE_AMOUNT_TEXT = re.compile(
     r"(?:HK\$|RMB|CNY|USD|HKD|人民币|人民幣|港元|港币|港幣|美元|"
     r"\b(?:amounted|amounting|reached|total(?:led)?|income|was|were)\b|"
@@ -85,6 +89,11 @@ def has_explicit_reference_marker(value: object) -> bool:
     return bool(_EXPLICIT_REFERENCE.search(str(value or "")))
 
 
+def looks_like_inline_note_text(value: object) -> bool:
+    """Return whether text is explanatory body copy starting with a note marker."""
+    return bool(_INLINE_NOTE_TEXT.match(str(value or "")))
+
+
 def looks_like_non_reference_amount_text(value: object) -> bool:
     return bool(_NON_REFERENCE_AMOUNT_TEXT.search(str(value or "")))
 
@@ -93,6 +102,7 @@ __all__ = [
     "combine_reference",
     "has_explicit_reference_marker",
     "leading_reference",
+    "looks_like_inline_note_text",
     "looks_like_non_reference_amount_text",
     "parse_reference",
 ]

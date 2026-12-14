@@ -9,6 +9,10 @@ from audit_core.organizer.fact_book import FactBook
 from audit_core.organizer.movement import evaluate_movements
 from audit_core.organizer.notes import evaluate_note_internal, evaluate_notes
 from audit_core.organizer.relations import evaluate_relations
+from audit_core.organizer.verification.policy import (
+    VerificationPolicy,
+    load_verification_policy,
+)
 
 from .models import RuleOutcome
 
@@ -32,10 +36,16 @@ class RuleRunResult:
 
 
 class RuleExecutor:
-    def __init__(self, relation_rules: Iterable[dict[str, Any]],
-                 *, movement_threshold: Decimal = Decimal("1")):
+    def __init__(
+        self,
+        relation_rules: Iterable[dict[str, Any]],
+        *,
+        movement_threshold: Decimal = Decimal("1"),
+        verification_policy: VerificationPolicy | None = None,
+    ):
         self.relation_rules = list(relation_rules)
         self.movement_threshold = movement_threshold
+        self.verification_policy = verification_policy or load_verification_policy()
 
     def execute(self, book: FactBook, *, source_id: str, source_name: str) -> RuleRunResult:
         outcomes: list[RuleOutcome] = []
@@ -74,7 +84,14 @@ class RuleExecutor:
             ))
 
         note_checks, note_decisions, note_gaps = evaluate_notes(
-            book, source_id=source_id, source_name=source_name,
+            book,
+            source_id=source_id,
+            source_name=source_name,
+            include_unresolved=self.verification_policy.emit_unresolved_checks,
+            retain_unresolved_gaps=self.verification_policy.retain_unresolved_gaps,
+            allow_inline_note_markers=(
+                self.verification_policy.allow_inline_note_markers
+            ),
         )
         outcomes.extend(self._dynamic_checks(note_checks, "note_crosscheck"))
         for gap in note_gaps:

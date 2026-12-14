@@ -532,6 +532,7 @@ def _build_note_resolutions(
     catalog: list[dict[str, Any]],
     note_facts: list[AmountFact],
     gap_taxonomy_policy: GapTaxonomyPolicy,
+    verification_policy: VerificationPolicy,
 ) -> tuple[list[NoteResolution], list[dict[str, Any]]]:
     references, family_titles = build_note_reference_index(
         families, catalog, note_facts,
@@ -543,7 +544,12 @@ def _build_note_resolutions(
     )
     resolutions: list[NoteResolution] = []
     usage_rows: list[dict[str, Any]] = []
-    for need in iter_note_needs(book):
+    for need in iter_note_needs(
+        book,
+        allow_inline_note_markers=(
+            verification_policy.allow_inline_note_markers
+        ),
+    ):
         main = need.main
         reference = resolve_note_reference(main, references, family_titles)
         selection = select_note_target(
@@ -648,6 +654,7 @@ class StructuralEvaluationBuilder:
             catalog=catalog,
             note_facts=note_facts,
             gap_taxonomy_policy=self.gap_taxonomy_policy,
+            verification_policy=self.verification_policy,
         )
         diagnostics = {
             "family_count": len(families),

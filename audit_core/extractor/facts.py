@@ -27,6 +27,7 @@ from audit_core.note_refs import (
     combine_reference,
     has_explicit_reference_marker,
     leading_reference,
+    looks_like_inline_note_text,
     looks_like_non_reference_amount_text,
     parse_reference,
 )
@@ -66,6 +67,8 @@ def _row_reference_text(value: object, *, label_suffix: bool = False) -> str:
     ):
         return ""
     if label_suffix:
+        if looks_like_inline_note_text(text):
+            return ""
         match = re.search(
             r"(?:附注|附註|注|註)\s*([一二三四五六七八九十\d]{1,3})"
             r"\s*[、.．]\s*([一二三四五六七八九十\d]{1,3})",

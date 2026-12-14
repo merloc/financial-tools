@@ -22,6 +22,9 @@ class VerificationPolicy:
     allow_raw_label_exact: bool = True
     allow_title_exact: bool = True
     amount_only_match: bool = False
+    emit_unresolved_checks: bool = True
+    retain_unresolved_gaps: bool = True
+    allow_inline_note_markers: bool = False
     policy_version: str = ""
     sha256: str = ""
     source_path: str = ""
@@ -73,6 +76,9 @@ def load_verification_policy(
         allow_raw_label_exact=bool(l2.get("allow_raw_label_exact", True)),
         allow_title_exact=bool(l2.get("allow_title_exact", True)),
         amount_only_match=bool(l2.get("amount_only_match", False)),
+        emit_unresolved_checks=bool(l2.get("emit_unresolved_checks", True)),
+        retain_unresolved_gaps=bool(l2.get("retain_unresolved_gaps", True)),
+        allow_inline_note_markers=bool(l2.get("allow_inline_note_markers", False)),
         policy_version=str(payload.get("policy_version") or ""),
         sha256=digest,
         source_path=source_path,

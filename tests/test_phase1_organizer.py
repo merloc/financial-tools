@@ -298,7 +298,8 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             include_unresolved=True,
         )
 
-        self.assertEqual([], gaps)
+        self.assertEqual(1, len(gaps))
+        self.assertEqual("NOT_FOUND_AMOUNT", gaps[0]["reason"])
         self.assertEqual(1, len(checks))
         self.assertEqual("无法核对", checks[0].conclusion)
         self.assertEqual("NOT_FOUND_AMOUNT", checks[0].resolution_status)
