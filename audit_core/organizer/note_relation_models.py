@@ -22,6 +22,7 @@ class NoteTargetSelection:
     note_fact: AmountFact | None
     candidate_facts: tuple[AmountFact, ...]
     basis: str = ""
+    reason_code: str = ""
 
 @dataclass(frozen=True)
 class NoteComparisonResult:

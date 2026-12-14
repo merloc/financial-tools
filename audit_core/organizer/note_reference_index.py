@@ -26,11 +26,13 @@ def build_note_total_index(
     dict[tuple[Any, ...], list[AmountFact]],
     dict[tuple[Any, ...], list[AmountFact]],
     dict[str, AmountFact],
+    dict[tuple[str, str], list[AmountFact]],
 ]:
     exact: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     parent_loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     linked: dict[str, AmountFact] = {}
+    reference_index: dict[tuple[str, str], list[AmountFact]] = defaultdict(list)
     for fact in note_facts:
         evidence = _evidence(fact)
         if (
@@ -44,6 +46,9 @@ def build_note_total_index(
             evidence.get("note_child_reference")
         )[0] or parsed_child
         parent_reference = parent_reference or note_reference
+        if child_reference:
+            reference_index[(parent_reference, child_reference)].append(fact)
+        reference_index[(parent_reference, "")].append(fact)
         key_base = (
             parent_reference,
             child_reference,
@@ -64,7 +69,7 @@ def build_note_total_index(
             main_id = str(link.get("main_fact_id") or "")
             if main_id:
                 linked[main_id] = fact
-    return exact, loose, parent_loose, linked
+    return exact, loose, parent_loose, linked, reference_index
 
 def normalized_note_title(fact: AmountFact) -> str:
     title = _compact(_evidence(fact).get("table_title") or "")

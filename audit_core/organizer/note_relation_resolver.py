@@ -5,17 +5,19 @@ from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
-from audit_core.facts import AmountFact
+from audit_core.facts import AmountFact, CONFLICT
 from audit_core.note_refs import combine_reference, parse_reference
 
-from .fact_book import period_key
+from .fact_book import normalize_raw_label, period_key
 from .gap_taxonomy import (
     GapTaxonomyPolicy,
     MULTIPLE_TARGETS,
+    NOT_VERIFIABLE_AMOUNT_ONLY,
     NOTE_CELL_BINDING_INCOMPLETE,
     NOTE_HEADING_MISSING,
     NOTE_TABLE_NOT_FOUND,
     TARGET_FACT_NOT_FOUND,
+    TARGET_NOT_FOUND,
     TITLE_MISMATCH,
     binding_diagnosis,
     target_fact_diagnosis,
@@ -25,6 +27,7 @@ from .note_reference_index import (
     build_note_total_index,
     main_label_matches_title,
     note_title_matches,
+    normalized_note_title,
     reference_parts,
 )
 from .note_relation_models import (
@@ -111,6 +114,95 @@ def _preferred_role_candidates(
     return facts
 
 
+def _dimensions_compatible(main: AmountFact, note: AmountFact) -> bool:
+    if main.period.compatible(note.period) == CONFLICT:
+        return False
+    for name in ("scope", "currency", "unit"):
+        left = str(getattr(main, name) or "").strip()
+        right = str(getattr(note, name) or "").strip()
+        if (
+            left and right
+            and left != "unknown"
+            and right != "unknown"
+            and left != right
+        ):
+            return False
+    return True
+
+
+def _raw_label(fact: AmountFact) -> str:
+    return normalize_raw_label(_evidence(fact).get("raw_label"))
+
+
+def _title_identity(fact: AmountFact) -> set[str]:
+    evidence = _evidence(fact)
+    parent_title = str(
+        (evidence.get("note_identity") or {}).get("parent_title") or ""
+    )
+    return {
+        value for value in (
+            normalized_note_title(fact),
+            normalize_raw_label(parent_title),
+        )
+        if value
+    }
+
+
+def _degraded_target_selection(
+    main: AmountFact,
+    reference: NoteReferenceResolution,
+    reference_index: dict[tuple[str, str], list[AmountFact]],
+    family_by_fact_id: dict[str, str],
+    target_families: set[str],
+) -> NoteTargetSelection:
+    key = (
+        reference.parent_reference,
+        reference.child_reference,
+    ) if reference.child_reference else (
+        reference.parent_reference,
+        "",
+    )
+    candidates = [
+        fact for fact in reference_index.get(key, ())
+        if (
+            not target_families
+            or family_by_fact_id.get(fact.id, "") in target_families
+        )
+        and _dimensions_compatible(main, fact)
+    ]
+    if not candidates:
+        return NoteTargetSelection(None, (), reason_code=TARGET_NOT_FOUND)
+    candidate_roles = _preferred_role_candidates(candidates)
+    main_label = _raw_label(main)
+    raw_matches = [
+        fact for fact in candidate_roles
+        if main_label and _raw_label(fact) == main_label
+    ]
+    if raw_matches:
+        preferred = _preferred_role_candidates(raw_matches)
+        return NoteTargetSelection(
+            preferred[0] if len(preferred) == 1 else None,
+            tuple(preferred),
+            basis="raw_label_exact" if len(preferred) == 1 else "",
+        )
+    title_matches = [
+        fact for fact in candidate_roles
+        if main_label and main_label in _title_identity(fact)
+    ]
+    if title_matches:
+        preferred = _preferred_role_candidates(title_matches)
+        return NoteTargetSelection(
+            preferred[0] if len(preferred) == 1 else None,
+            tuple(preferred),
+            basis="title_exact" if len(preferred) == 1 else "",
+        )
+    return NoteTargetSelection(
+        None,
+        tuple(candidate_roles),
+        reason_code=NOT_VERIFIABLE_AMOUNT_ONLY,
+    )
+
+
 def _select_unlinked_target(
     main: AmountFact,
     reference: NoteReferenceResolution,
@@ -119,6 +211,8 @@ def _select_unlinked_target(
     parent_loose: dict[tuple[Any, ...], list[AmountFact]],
     family_by_fact_id: dict[str, str],
     target_families: set[str],
+    reference_index: dict[tuple[str, str], list[AmountFact]] | None = None,
+    degraded: bool = False,
 ) -> NoteTargetSelection:
     candidate_facts: list[AmountFact] = []
     note_fact: AmountFact | None = None
@@ -132,7 +226,8 @@ def _select_unlinked_target(
         str(main.currency or ""),
         str(main.unit or ""),
     )
-    candidate_facts = exact.get(exact_key, [])
+    concept_known = bool(main.concept_id and main.concept_id != "unknown")
+    candidate_facts = [] if degraded and not concept_known else exact.get(exact_key, [])
     if target_families:
         family_candidates = [
             fact for fact in candidate_facts
@@ -153,7 +248,9 @@ def _select_unlinked_target(
             str(main.currency or ""),
             str(main.unit or ""),
         )
-        loose_candidates = loose.get(loose_key, [])
+        loose_candidates = (
+            [] if degraded and not concept_known else loose.get(loose_key, [])
+        )
         if target_families:
             loose_candidates = [
                 fact for fact in loose_candidates
@@ -174,7 +271,9 @@ def _select_unlinked_target(
             str(main.currency or ""),
             str(main.unit or ""),
         )
-        candidate_facts = parent_loose.get(parent_key, [])
+        candidate_facts = (
+            [] if degraded and not concept_known else parent_loose.get(parent_key, [])
+        )
         if target_families:
             candidate_facts = [
                 fact for fact in candidate_facts
@@ -184,6 +283,14 @@ def _select_unlinked_target(
         if len(candidate_facts) == 1:
             note_fact = candidate_facts[0]
             basis = "parent_loose_key"
+    if degraded and note_fact is None and reference_index is not None:
+        return _degraded_target_selection(
+            main,
+            reference,
+            reference_index,
+            family_by_fact_id,
+            target_families,
+        )
     return NoteTargetSelection(
         candidate_facts=tuple(candidate_facts),
         note_fact=note_fact,
@@ -199,6 +306,8 @@ def select_note_target(
     parent_loose: dict[tuple[Any, ...], list[AmountFact]],
     linked: dict[str, AmountFact],
     family_by_fact_id: dict[str, str],
+    reference_index: dict[tuple[str, str], list[AmountFact]] | None = None,
+    degraded: bool = False,
 ) -> NoteTargetSelection:
     linked_note = linked.get(main.id)
     target_families = set(reference.note_family_ids) if reference.note_family_ids else (
@@ -216,13 +325,22 @@ def select_note_target(
     return _select_unlinked_target(
         main, reference, exact, loose, parent_loose,
         family_by_fact_id, target_families,
+        reference_index=reference_index,
+        degraded=degraded,
     )
 
 def compare_note_target(
     main: AmountFact,
     selection: NoteTargetSelection,
 ) -> NoteComparisonResult:
-    if selection.note_fact is None or not note_title_matches(main, selection.note_fact):
+    identity_matches = (
+        selection.note_fact is not None
+        and (
+            note_title_matches(main, selection.note_fact)
+            or selection.basis in {"raw_label_exact", "title_exact"}
+        )
+    )
+    if selection.note_fact is None or not identity_matches:
         return NoteComparisonResult("not_verifiable", None)
     note_fact = selection.note_fact
     multiplier = Decimal("1")
@@ -308,6 +426,7 @@ def diagnose_note_gap(
     pending_by_reference: dict[tuple[str, str, str], list[dict[str, Any]]],
     *,
     gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
+    degraded: bool = False,
 ) -> NoteGapResult:
     if comparison.status in {"passed", "failed"}:
         return NoteGapResult("", "", (), (), "")
@@ -316,6 +435,22 @@ def diagnose_note_gap(
             MULTIPLE_TARGETS, "multiple_note_candidates",
             ("multiple_note_candidates",), ("multiple_note_candidates",),
             "NOTE_TABLE_BOUNDARY_AMBIGUOUS",
+        )
+    if degraded and selection.reason_code == NOT_VERIFIABLE_AMOUNT_ONLY:
+        return NoteGapResult(
+            NOT_VERIFIABLE_AMOUNT_ONLY,
+            "amount_only_without_semantic_identity",
+            ("amount_only_without_semantic_identity",),
+            (NOT_VERIFIABLE_AMOUNT_ONLY,),
+            NOT_VERIFIABLE_AMOUNT_ONLY,
+        )
+    if degraded and selection.reason_code == TARGET_NOT_FOUND:
+        return NoteGapResult(
+            TARGET_NOT_FOUND,
+            "target_not_found",
+            ("target_not_found",),
+            (TARGET_NOT_FOUND,),
+            TARGET_NOT_FOUND,
         )
     if len(selection.candidate_facts) > 1:
         return NoteGapResult(
@@ -369,7 +504,9 @@ def build_main_note_rows(
     *,
     gap_taxonomy_policy: GapTaxonomyPolicy | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    exact, loose, parent_loose, linked = build_note_total_index(note_facts)
+    exact, loose, parent_loose, linked, reference_index = build_note_total_index(
+        note_facts
+    )
     usage: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     for main in main_facts:
@@ -381,6 +518,7 @@ def build_main_note_rows(
         reference = resolve_note_reference(main, references, family_titles)
         selection = select_note_target(
             main, reference, exact, loose, parent_loose, linked, family_by_fact_id,
+            reference_index=reference_index,
         )
         comparison = compare_note_target(main, selection)
         gap = diagnose_note_gap(

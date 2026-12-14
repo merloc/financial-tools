@@ -3,12 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.facts import AmountFact, fact_readiness
 
 from ..fact_book import FactBook
 from ..table_relation_common import (
     fact_evidence as _evidence,
-    fact_statement as _statement,
     is_note_fact as _is_note_fact,
 )
 
@@ -21,7 +20,10 @@ class NoteNeed:
 
 
 def is_main_statement_fact(fact: AmountFact) -> bool:
-    return not _is_note_fact(fact) and _statement(fact) in MAIN_STATEMENTS
+    return (
+        not _is_note_fact(fact)
+        and fact_readiness(fact).structure_ready
+    )
 
 
 def _note_links(fact: AmountFact) -> list[dict]:
@@ -38,10 +40,10 @@ def _note_links(fact: AmountFact) -> list[dict]:
 def iter_note_needs(book: FactBook) -> list[NoteNeed]:
     needs: dict[str, NoteNeed] = {}
 
-    for note_fact in book.facts:
+    for note_fact in book.structure_ready_facts():
         for link in _note_links(note_fact):
             main = book.get(str(link.get("main_fact_id") or ""))
-            if main is None:
+            if main is None or not is_main_statement_fact(main):
                 continue
             needs.setdefault(main.id, NoteNeed(
                 main=main,
@@ -51,7 +53,7 @@ def iter_note_needs(book: FactBook) -> list[NoteNeed]:
                 prebound_note=note_fact,
             ))
 
-    for main in book.facts:
+    for main in book.structure_ready_facts():
         if not is_main_statement_fact(main):
             continue
         reference = str(_evidence(main).get("note_reference") or "").strip()

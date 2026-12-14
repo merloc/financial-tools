@@ -451,7 +451,9 @@ def _build_note_resolutions(
     )
     heading_references = build_note_heading_reference_index(book)
     pending_by_reference = build_note_pending_index(book)
-    exact, loose, parent_loose, linked = build_note_total_index(note_facts)
+    exact, loose, parent_loose, linked, reference_index = build_note_total_index(
+        note_facts
+    )
     resolutions: list[NoteResolution] = []
     usage_rows: list[dict[str, Any]] = []
     for need in iter_note_needs(book):
@@ -460,12 +462,15 @@ def _build_note_resolutions(
         selection = select_note_target(
             main, reference, exact, loose, parent_loose, linked,
             family_by_fact_id,
+            reference_index=reference_index,
+            degraded=True,
         )
         comparison = compare_note_target(main, selection)
         gap = diagnose_note_gap(
             main, reference, selection, comparison, facts_by_family,
             heading_references, pending_by_reference,
             gap_taxonomy_policy=gap_taxonomy_policy,
+            degraded=True,
         )
         main_family = family_by_fact_id.get(main.id, "")
         note_family = reference.note_family or (
