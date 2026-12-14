@@ -1,6 +1,8 @@
 """Index and resolve AmountFacts without consulting their numeric values."""
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable
@@ -11,6 +13,7 @@ from audit_core.facts import (
     FactCollection,
     Period,
     UNKNOWN,
+    fact_readiness,
     fact_is_rule_ready,
 )
 from audit_core.note_refs import parse_reference
@@ -49,6 +52,12 @@ def period_key(period: Period) -> str:
     return f"{period.kind}:{value}:{restatement}" if restatement else f"{period.kind}:{value}"
 
 
+def normalize_raw_label(value: object) -> str:
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    text = re.sub(r"\s+", "", text)
+    return text.strip(":：-—_")
+
+
 @dataclass(frozen=True)
 class FactKey:
     statement_type: str
@@ -83,20 +92,47 @@ class FactBook:
         self._by_period: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_concept: dict[str, list[AmountFact]] = defaultdict(list)
         self._by_note_reference: dict[str, list[AmountFact]] = defaultdict(list)
+        self._by_table_id: dict[str, list[AmountFact]] = defaultdict(list)
+        self._by_structure: dict[tuple[str, int, int], list[AmountFact]] = defaultdict(list)
+        self._by_raw_label: dict[str, list[AmountFact]] = defaultdict(list)
+        self._by_table_and_column: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)
+        self._by_table_and_row: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)
         self._by_key: dict[FactKey, list[AmountFact]] = defaultdict(list)
         self._by_id: dict[str, AmountFact] = {}
         for fact in self._facts:
             statement = fact_statement(fact)
             key = self.key_for(fact)
+            evidence = dict(fact.evidence or {})
+            table_id = str(evidence.get("table_id") or "").strip()
+            row_index = self._int_or_none(evidence.get("row_index"))
+            column_index = self._int_or_none(evidence.get("column_index"))
+            raw_label = normalize_raw_label(evidence.get("raw_label"))
             self._by_statement[statement].append(fact)
             self._by_scope[str(fact.scope or "unknown")].append(fact)
             self._by_period[period_key(fact.period)].append(fact)
             self._by_concept[str(fact.concept_id or "unknown")].append(fact)
-            note_reference = str(fact.evidence.get("note_reference") or "").strip()
+            note_reference = str(evidence.get("note_reference") or "").strip()
             if note_reference:
                 self._by_note_reference[note_reference].append(fact)
+            if table_id:
+                self._by_table_id[table_id].append(fact)
+                if column_index is not None:
+                    self._by_table_and_column[(table_id, column_index)].append(fact)
+                if row_index is not None:
+                    self._by_table_and_row[(table_id, row_index)].append(fact)
+            if table_id and row_index is not None and column_index is not None:
+                self._by_structure[(table_id, column_index, row_index)].append(fact)
+            if raw_label:
+                self._by_raw_label[raw_label].append(fact)
             self._by_key[key].append(fact)
             self._by_id[fact.id] = fact
+
+    @staticmethod
+    def _int_or_none(value: object) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def key_for(fact: AmountFact) -> FactKey:
@@ -133,6 +169,30 @@ class FactBook:
     def by_note_reference(self) -> dict[str, tuple[AmountFact, ...]]:
         return {key: tuple(value) for key, value in self._by_note_reference.items()}
 
+    @property
+    def by_table_id(self) -> dict[str, tuple[AmountFact, ...]]:
+        return {key: tuple(value) for key, value in self._by_table_id.items()}
+
+    @property
+    def by_structure(self) -> dict[tuple[str, int, int], tuple[AmountFact, ...]]:
+        return {key: tuple(value) for key, value in self._by_structure.items()}
+
+    @property
+    def by_raw_label(self) -> dict[str, tuple[AmountFact, ...]]:
+        return {key: tuple(value) for key, value in self._by_raw_label.items()}
+
+    @property
+    def by_table_and_column(self) -> dict[tuple[str, int], tuple[AmountFact, ...]]:
+        return {
+            key: tuple(value) for key, value in self._by_table_and_column.items()
+        }
+
+    @property
+    def by_table_and_row(self) -> dict[tuple[str, int], tuple[AmountFact, ...]]:
+        return {
+            key: tuple(value) for key, value in self._by_table_and_row.items()
+        }
+
     def keys(self) -> tuple[FactKey, ...]:
         return tuple(self._by_key)
 
@@ -141,6 +201,58 @@ class FactBook:
 
     def candidates(self, key: FactKey) -> tuple[AmountFact, ...]:
         return tuple(self._by_key.get(key, ()))
+
+    def facts_in_table(self, table_id: str) -> tuple[AmountFact, ...]:
+        return tuple(self._by_table_id.get(str(table_id or ""), ()))
+
+    def facts_in_column(
+        self, table_id: str, column_index: int,
+    ) -> tuple[AmountFact, ...]:
+        facts = self._by_table_and_column.get(
+            (str(table_id or ""), int(column_index)), (),
+        )
+        return tuple(sorted(facts, key=self._structure_sort_key))
+
+    def facts_in_row(
+        self, table_id: str, row_index: int,
+    ) -> tuple[AmountFact, ...]:
+        facts = self._by_table_and_row.get(
+            (str(table_id or ""), int(row_index)), (),
+        )
+        return tuple(sorted(facts, key=self._structure_sort_key))
+
+    def facts_at_structure(
+        self, table_id: str, column_index: int, row_index: int,
+    ) -> tuple[AmountFact, ...]:
+        return tuple(self._by_structure.get(
+            (str(table_id or ""), int(column_index), int(row_index)), (),
+        ))
+
+    def structure_ready_facts(self) -> tuple[AmountFact, ...]:
+        return tuple(
+            fact for fact in self._facts
+            if fact_readiness(fact).structure_ready
+        )
+
+    def semantic_ready_facts(self) -> tuple[AmountFact, ...]:
+        return tuple(
+            fact for fact in self._facts
+            if fact_readiness(fact).semantic_ready
+        )
+
+    def rule_ready_facts(self) -> tuple[AmountFact, ...]:
+        return tuple(fact for fact in self._facts if fact_is_rule_ready(fact))
+
+    @staticmethod
+    def _structure_sort_key(fact: AmountFact) -> tuple[int, int, str]:
+        evidence = dict(fact.evidence or {})
+        row = FactBook._int_or_none(evidence.get("row_index"))
+        column = FactBook._int_or_none(evidence.get("column_index"))
+        return (
+            row if row is not None else 10**9,
+            column if column is not None else -1,
+            fact.id,
+        )
 
     def unique(self, key: FactKey, *, source_table_id: str | None = None,
                note_reference: str | None = None,
