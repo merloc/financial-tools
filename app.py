@@ -148,12 +148,34 @@ def task_metadata(task):
 
 
 def delete_tasks(task_ids):
+    requested = task_ids if isinstance(task_ids, list) else []
     if SCHEDULER is not None:
         active = SCHEDULER.active_ids()
+        queued = set(SCHEDULER.queued_ids())
+        cancelled = [
+            task_id for task_id in requested
+            if task_id in queued and SCHEDULER.cancel(task_id)
+        ]
     else:
         with LOCK:
             active = set(ACTIVE_TASKS)
-    return _task_service().delete(task_ids, active_task_ids=active)
+        cancelled = []
+    report = _task_service().delete(task_ids, active_task_ids=active)
+    if SCHEDULER is not None and cancelled:
+        failed_ids = {
+            str(item.get("id") or "")
+            for key in ("skipped", "failed")
+            for item in report[key]
+            if isinstance(item, dict)
+        }
+        for task_id in cancelled:
+            task_path = TASKS / f"{task_id}.json"
+            if task_id in failed_ids and task_path.is_file():
+                try:
+                    SCHEDULER.submit(task_id, _load_terminology())
+                except Exception:
+                    pass
+    return report
 
 
 def _processing_service(terminology=None, log=None):
