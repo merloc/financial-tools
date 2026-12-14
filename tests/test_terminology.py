@@ -10,6 +10,7 @@ from unittest.mock import patch
 import app
 from application.diagnostic_service import diagnostic_log
 from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
+from audit_core.extractor.facts import _match_concept
 from audit_core.semantics.terminology import TerminologyStore
 from openpyxl import load_workbook
 
@@ -130,6 +131,55 @@ class TerminologyTests(unittest.TestCase):
         data["terms"][0]["aliases"].append(data["terms"][0]["aliases"][0])
         with self.assertRaisesRegex(ValueError, "aliases 含重复项"):
             TerminologyStore.validate(data)
+
+    def test_a4_insurance_concepts_and_positive_labels(self):
+        store = TerminologyStore.load(DEFAULT, Path("/nonexistent/terminology.overrides.json"))
+        cases = {
+            "保险服务收入": ("pl-insurance-revenue", "利润表"),
+            "Insurance revenue保險服務收入": ("pl-insurance-revenue", "利润表"),
+            "本期保险服务费用": ("pl-insurance-service-expense", "利润表"),
+            "Investment return投資回報": ("pl-investment-return", "利润表"),
+            "除税后溢利": ("pl-net-profit", "利润表"),
+            "法定存款": ("bs-statutory-deposits", "资产负债表"),
+            "Goodwill商譽": ("bs-goodwill", "资产负债表"),
+            "现金和现金等价物": ("bs-cash", "资产负债表"),
+            "银行借款": ("bs-bank-borrowings", "资产负债表"),
+            "股东权益总额": ("bs-equity-total", "资产负债表"),
+            "经营活动现金净额": ("cf-operating-net-cash", "现金流量表"),
+            "Net cash from operating activities經營業務所產生之現金淨額":
+                ("cf-operating-net-cash", "现金流量表"),
+        }
+        for label, (concept_id, statement) in cases.items():
+            with self.subTest(label=label):
+                matched_id, _name, _basis, reasons = _match_concept(
+                    store, label, statement, "保险",
+                )
+                self.assertEqual(concept_id, matched_id)
+                self.assertEqual([], reasons)
+        for concept_id in ("pl-basic-eps", "pl-diluted-eps"):
+            term = next(item for item in store.entries if item["id"] == concept_id)
+            self.assertEqual("per_share", term["value_type"])
+        financial_terms = {
+            item["id"]: item["parent_id"]
+            for item in store.entries
+            if item["id"] in {
+                "bs-financial-investments-amortised-cost",
+                "bs-trading-financial-assets",
+                "bs-other-debt-investments",
+                "bs-other-equity-investments",
+                "equity-reserves",
+            }
+        }
+        self.assertEqual(
+            {
+                "bs-financial-investments-amortised-cost": "bs-financial-investments",
+                "bs-trading-financial-assets": "bs-financial-investments",
+                "bs-other-debt-investments": "bs-financial-investments",
+                "bs-other-equity-investments": "bs-financial-investments",
+                "equity-reserves": "bs-equity-total",
+            },
+            financial_terms,
+        )
 
     def test_export_records_task_vocabulary_and_coverage_explanation(self):
         task = {

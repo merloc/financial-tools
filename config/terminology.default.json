@@ -168,6 +168,9 @@
         "本年净利润",
         "纯利"
       ],
+      "variants": [
+        "除税后溢利"
+      ],
       "industries": [],
       "value_type": "amount",
       "enabled": true
@@ -247,7 +250,8 @@
         "证券"
       ],
       "value_type": "amount",
-      "enabled": true
+      "enabled": true,
+      "parent_id": "bs-financial-investments"
     },
     {
       "id": "bs-debt-investments",
@@ -285,7 +289,8 @@
         "证券"
       ],
       "value_type": "amount",
-      "enabled": true
+      "enabled": true,
+      "parent_id": "bs-financial-investments"
     },
     {
       "id": "bs-other-equity-investments",
@@ -304,7 +309,8 @@
         "证券"
       ],
       "value_type": "amount",
-      "enabled": true
+      "enabled": true,
+      "parent_id": "bs-financial-investments"
     },
     {
       "id": "bs-investment-property",
@@ -586,7 +592,9 @@
         "经营活动产生的现金流量净额",
         "经营活动所用现金净额",
         "經營活動提供的現金淨額",
-        "经营活动现金净额"
+        "经营活动现金净额",
+        "经营业务所得现金",
+        "经营业务所产生之现金净额"
       ],
       "industries": [],
       "value_type": "amount",
@@ -1951,6 +1959,440 @@
         "支付其他与经营活动有关的现金"
       ],
       "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-reinsurance-contracts-net-expense",
+      "standard_name": "持有的再保合同净费用",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "持有的再保合同净费用",
+        "再保险合同净费用",
+        "分出再保险合同净费用"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-investment-return",
+      "standard_name": "其他投资回报",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他投资回报",
+        "其他投资收益"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-investment-return",
+      "standard_name": "投资回报",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "投资回报"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-investment-contract-liability-change",
+      "standard_name": "投资合约负债变动净额",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "投资合约负债变动净额",
+        "投资合同负债变动净额",
+        "投资合约负债净变动"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-net-investment-result",
+      "standard_name": "净投资业绩",
+      "category": "subtotal",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "净投资业绩",
+        "净投资收益"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-operating-expenses",
+      "standard_name": "其他经营费用",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "其他经营费用",
+        "其他行政费用",
+        "其他经营开支"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-other-finance-costs",
+      "standard_name": "其他财务费用",
+      "category": "expense",
+      "statements": [
+        "利润表",
+        "收入表",
+        "现金流量表"
+      ],
+      "aliases": [
+        "其他财务费用"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "pl-basic-eps",
+      "standard_name": "基本每股盈利",
+      "category": "per_share",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "基本每股盈利",
+        "基本每股收益"
+      ],
+      "industries": [],
+      "value_type": "per_share",
+      "enabled": true
+    },
+    {
+      "id": "pl-diluted-eps",
+      "standard_name": "摊薄每股盈利",
+      "category": "per_share",
+      "statements": [
+        "利润表"
+      ],
+      "aliases": [
+        "摊薄每股盈利",
+        "摊薄每股收益"
+      ],
+      "industries": [],
+      "value_type": "per_share",
+      "enabled": true
+    },
+    {
+      "id": "pl-interest-revenue-financial-assets-not-fvtpl",
+      "standard_name": "不以公允价值计量且其变动计入损益的金融资产利息收益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "不以公允价值计量且其变动计入损益的金融资产利息收益",
+        "非公允价值计量金融资产利息收益"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true,
+      "parent_id": "pl-interest-income"
+    },
+    {
+      "id": "pl-interest-revenue-financial-assets-fvtpl",
+      "standard_name": "以公允价值计量且其变动计入损益的金融资产利息收益",
+      "category": "revenue",
+      "statements": [
+        "利润表",
+        "收入表"
+      ],
+      "aliases": [
+        "以公允价值计量且其变动计入损益的金融资产利息收益",
+        "公允价值计量金融资产利息收益"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true,
+      "parent_id": "pl-interest-income"
+    },
+    {
+      "id": "bs-statutory-deposits",
+      "standard_name": "法定存款",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "法定存款"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-goodwill",
+      "standard_name": "商誉",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "商誉"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-financial-investments",
+      "standard_name": "金融投资",
+      "category": "subtotal",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "金融投资"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-financial-investments-amortised-cost",
+      "standard_name": "以摊余成本计量的金融投资",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "以摊余成本计量的金融投资",
+        "摊余成本金融投资"
+      ],
+      "industries": [
+        "保险",
+        "银行",
+        "证券"
+      ],
+      "value_type": "amount",
+      "enabled": true,
+      "parent_id": "bs-financial-investments"
+    },
+    {
+      "id": "bs-due-from-group-companies",
+      "standard_name": "应收集团内公司款项",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应收集团内公司款项",
+        "集团内公司应收款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-insurance-contract-assets",
+      "standard_name": "保险合同资产",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "保险合同资产",
+        "保险合约资产"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-finance-lease-receivables",
+      "standard_name": "应收金融租赁款",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应收金融租赁款",
+        "金融租赁应收款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-restricted-bank-deposits",
+      "standard_name": "已抵押及受限制银行存款",
+      "category": "asset",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "已抵押及受限制银行存款",
+        "受限银行存款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-investment-contract-liabilities",
+      "standard_name": "投资合约负债",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "投资合约负债",
+        "投资合同负债"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-bank-borrowings",
+      "standard_name": "银行贷款",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "银行贷款",
+        "银行借款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-due-to-group-companies",
+      "standard_name": "应付集团内公司款项",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "应付集团内公司款项",
+        "集团内公司应付款"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-other-payables-accruals",
+      "standard_name": "其他应付及应计款项",
+      "category": "liability",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "其他应付及应计款项",
+        "其他应付款及预提费用"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "bs-net-assets",
+      "standard_name": "资产净值",
+      "category": "subtotal",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "资产净值",
+        "净资产"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "equity-reserves",
+      "standard_name": "储备",
+      "category": "equity",
+      "statements": [
+        "资产负债表",
+        "股东权益变动表"
+      ],
+      "aliases": [
+        "储备"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true,
+      "parent_id": "bs-equity-total"
+    },
+    {
+      "id": "bs-perpetual-subordinated-capital-securities",
+      "standard_name": "永续次级资本证券",
+      "category": "equity",
+      "statements": [
+        "资产负债表"
+      ],
+      "aliases": [
+        "永续次级资本证券"
+      ],
+      "industries": [
+        "保险",
+        "银行"
+      ],
       "value_type": "amount",
       "enabled": true
     }
