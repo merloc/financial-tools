@@ -25,7 +25,35 @@ CHINESE_COMPAT = str.maketrans({
     "損": "损", "營": "营", "總": "总", "額": "额", "應": "应", "證": "证",
     "單": "单", "報": "报", "預": "预", "錄": "录", "國": "国", "餘": "余",
     "賬": "账", "淨": "净", "萬": "万", "億": "亿", "貨": "货", "幣": "币",
+    "務": "务", "費": "费", "開": "开", "綜": "综", "銀": "银", "貸": "贷",
+    "義": "义",
 })
+CJK_SEGMENT = re.compile(r"[\u3400-\u9fff]+")
+LATIN_SEGMENT = re.compile(r"[A-Za-z][A-Za-z\s'&/-]*[A-Za-z]|[A-Za-z]")
+SOFT_PREFIX = re.compile(
+    r"^(?:(?:本年度|本年度内|本年度內|本期|本年|当期|當期|截至.{0,16}止期间|截至.{0,16}止期間|"
+    r"其中|加|減|减)[:：]?)+"
+)
+LEADING_REFERENCE = re.compile(
+    r"^(?:[一二三四五六七八九十百\d]+[、.．]|[（(][一二三四五六七八九十百\d]+[）)]|"
+    r"(?:附注|附註|注|註)[:：]?\s*[一二三四五六七八九十百\d]+(?:\s*/\s*\d+)?)"
+)
+TRAILING_UNIT = re.compile(
+    r"(?:人民币|人民幣|港元|港币|港幣|美元|千元|万元|萬元|百万元|百萬元|亿元|億元|"
+    r"(?:\$|￥|¥)?[’']?000)?$"
+)
+BROAD_TERMS = {
+    "基本", "摊薄", "攤薄", "储备", "儲備", "其他收益", "其他资产", "其他資產",
+    "其他负债", "其他負債", "投资收益", "投資收益", "净利润", "淨利潤",
+}
+STRUCTURAL_PATTERNS = (
+    re.compile(r"^(?:19|20)\d{2}(?:年|年度)?$"),
+    re.compile(r"^(?:19|20)\d{2}年\d{1,2}月\d{1,2}日$"),
+    re.compile(r"^(?:for)?the?yearended.*$"),
+    re.compile(r"^notes?.*(?:000|千元|千元以下|附註).*$"),
+    re.compile(r"^.*(?:年报|年報|年度报告|年度報告)$"),
+    re.compile(r"^.*(?:页|頁|page)\s*\d+$"),
+)
 
 
 class TerminologyStore:
@@ -229,6 +257,39 @@ class TerminologyStore:
         text = re.sub(r"[\(\[（【].*?[\)\]）】]", "", text)
         return re.sub(r"[^0-9a-z\u3400-\u9fff]", "", text)
 
+    @classmethod
+    def normalize_core(cls, value):
+        """Remove bridge text that is not part of the accounting concept."""
+        text = unicodedata.normalize("NFKC", str(value or "")).translate(CHINESE_COMPAT)
+        text = re.sub(r"\s+", "", text)
+        text = text.replace("（", "(").replace("）", ")").replace("：", ":")
+        text = LEADING_REFERENCE.sub("", text)
+        text = SOFT_PREFIX.sub("", text)
+        text = re.sub(r"[\(\[（【].*?[\)\]）】]", "", text)
+        text = TRAILING_UNIT.sub("", text)
+        return cls.normalize_label(text)
+
+    @staticmethod
+    def cjk_segments(value):
+        return tuple(CJK_SEGMENT.findall(str(value or "")))
+
+    @staticmethod
+    def latin_segments(value):
+        return tuple(
+            re.sub(r"\s+", " ", match.group(0)).strip()
+            for match in LATIN_SEGMENT.finditer(str(value or ""))
+            if re.search(r"[A-Za-z]", match.group(0))
+        )
+
+    @classmethod
+    def is_structural_label(cls, value):
+        compact = re.sub(r"\s+", "", str(value or "")).casefold()
+        if not compact:
+            return True
+        return any(pattern.fullmatch(compact) for pattern in STRUCTURAL_PATTERNS) or (
+            "附注" in compact and any(unit in compact for unit in ("000", "千元", "千元以下"))
+        )
+
     @staticmethod
     def _similarity(left, right):
         if not left or not right:
@@ -238,13 +299,33 @@ class TerminologyStore:
         jaccard = len(character_sets[0] & character_sets[1]) / len(character_sets[0] | character_sets[1])
         return max(sequence, jaccard * 0.85 + sequence * 0.15)
 
-    def match(self, label, statement=None, industry=None):
+    @classmethod
+    def _contains_score(cls, label, name):
+        if len(label) < 4 or len(name) < 4:
+            return 0.0
+        if label in BROAD_TERMS or name in BROAD_TERMS:
+            return 0.0
+        if label == name:
+            return 1.0
+        shorter, longer = sorted((label, name), key=len)
+        if shorter not in longer:
+            return 0.0
+        ratio = len(shorter) / max(1, len(longer))
+        if ratio < 0.72:
+            return 0.0
+        return 0.88 + min(0.06, 0.06 * ratio)
+
+    def match(self, label, statement=None, industry=None, candidate_kind="full"):
         """Return exact, normalized and conservative fuzzy candidates."""
-        cache_key = (str(label or ""), str(statement or ""), str(industry or ""))
+        cache_key = (str(label or ""), str(statement or ""), str(industry or ""), str(candidate_kind or "full"))
         cached = self._match_cache.get(cache_key)
         if cached is not None:
             return [dict(item) for item in cached]
+        if self.is_structural_label(label):
+            self._match_cache[cache_key] = ()
+            return []
         normalized = self.normalize_label(label)
+        normalized_core = self.normalize_core(label)
         candidates = []
         for term in self.entries:
             if not term["enabled"]:
@@ -262,10 +343,22 @@ class TerminologyStore:
             for name, basis in names:
                 normalized_name = self.normalize_label(name)
                 if normalized_name == normalized:
-                    score = 1.0 if name == label else 0.98
-                    candidate_basis = basis if name == label else "normalized"
+                    raw_exact = str(name) == str(label)
+                    score = 1.0 if raw_exact else 0.98
+                    candidate_basis = basis if raw_exact else "normalized"
+                    if candidate_kind in {"cjk", "latin"} and not raw_exact:
+                        candidate_basis = f"{candidate_kind}_exact"
                     best = (score, candidate_basis, name)
                     break
+                normalized_name_core = self.normalize_core(name)
+                if normalized_core and normalized_name_core == normalized_core:
+                    best = (0.96, "normalized_core", name)
+                    break
+                contains_score = self._contains_score(normalized, normalized_name)
+                if contains_score:
+                    candidate = (contains_score, "contains", name)
+                    if best is None or contains_score > best[0]:
+                        best = candidate
                 score = self._similarity(normalized, normalized_name)
                 if score >= FUZZY_MIN_SCORE:
                     candidate = (score, "fuzzy", name)
@@ -280,11 +373,17 @@ class TerminologyStore:
                 "statements": list(term["statements"]),
                 "level": term.get("level", 0), "priority": term.get("priority", 0),
                 "match_basis": basis, "match_score": round(score, 4),
-                "matched_text": matched_text,
+                "matched_text": matched_text, "candidate_kind": candidate_kind,
             })
         # Exact and deterministic-normalized matches outrank fuzzy candidates.
         # Fuzzy search is only a fallback when no exact/normalized term exists.
-        high_confidence = [item for item in candidates if item["match_score"] >= 0.98]
+        deterministic_bases = {
+            "exact", "alias", "variant", "normalized", "normalized_core",
+            "cjk_exact", "latin_exact",
+        }
+        high_confidence = [
+            item for item in candidates if item["match_basis"] in deterministic_bases
+        ]
         if high_confidence:
             candidates = high_confidence
         candidates.sort(key=lambda item: (-item["match_score"], -item["priority"], item["standard_name"]))
@@ -293,7 +392,7 @@ class TerminologyStore:
             margin = item["match_score"] - (candidates[1]["match_score"] if index == 0 and len(candidates) > 1 else 0.0)
             item["candidate_count"] = len(candidates)
             item["requires_review"] = bool(
-                item["match_basis"] == "fuzzy"
+                item["match_basis"] in {"fuzzy", "contains"}
                 and (item["match_score"] < AUTO_BIND_MIN_SCORE or margin < 0.08)
             )
         self._match_cache[cache_key] = tuple(dict(item) for item in candidates)

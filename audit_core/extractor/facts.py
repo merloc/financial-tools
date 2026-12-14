@@ -5,6 +5,7 @@ import re
 from collections import Counter
 
 from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
+from audit_core.semantics.terminology import TerminologyStore
 
 from audit_core.contracts.document import (
     AmountCell,
@@ -137,6 +138,36 @@ def _normalize_label(value):
     return text.strip(" |:：-—_")
 
 
+def _concept_candidates(label):
+    """Generate ordered matching views without changing the disclosure label."""
+    raw = str(label or "").strip()
+    if not raw:
+        return []
+    normalized = TerminologyStore.normalize_label(raw)
+    core = TerminologyStore.normalize_core(raw)
+    values = [("full", raw)]
+    if normalized and normalized != raw:
+        values.append(("normalized_full", normalized))
+    if core and core not in {raw, normalized}:
+        values.append(("normalized_core", core))
+    for segment in TerminologyStore.cjk_segments(raw):
+        values.append(("cjk", segment))
+    if not TerminologyStore.cjk_segments(raw) and normalized:
+        for segment in TerminologyStore.cjk_segments(normalized):
+            values.append(("cjk", segment))
+    for segment in TerminologyStore.latin_segments(raw):
+        values.append(("latin", segment))
+    candidates = []
+    seen = set()
+    for kind, text in values:
+        key = (kind, TerminologyStore.normalize_label(text))
+        if not key[1] or key in seen:
+            continue
+        seen.add(key)
+        candidates.append({"kind": kind, "text": text})
+    return candidates
+
+
 def _profile_hint(profile_hints, label, statement):
     """Return one explicitly declared profile hint, never a fuzzy guess."""
     if not profile_hints or not label:
@@ -164,27 +195,59 @@ def _profile_hint(profile_hints, label, statement):
 def _match_concept(terminology, label, statement, industry, profile_hints=None):
     if not label:
         return "", "", "", ["concept_unknown"]
-    candidates = []
+    if TerminologyStore.is_structural_label(label):
+        return "", "", "", ["concept_unknown"]
+    candidates = {}
     if terminology is not None:
-        labels = [str(label)]
-        cleaned = _normalize_label(label)
-        if cleaned and cleaned != str(label):
-            labels.append(cleaned)
-        for candidate_label in labels:
+        for candidate_label in _concept_candidates(label):
             try:
-                candidates = terminology.match(
-                    candidate_label,
+                matched = terminology.match(
+                    candidate_label["text"],
                     statement if statement not in {"未知表格", "附注"} else None,
                     industry,
+                    candidate_kind=candidate_label["kind"],
                 )
-            except (AttributeError, TypeError, ValueError):
-                candidates = []
-            if candidates:
-                break
-    if len(candidates) > 1:
+            except TypeError:
+                try:
+                    matched = terminology.match(
+                        candidate_label["text"],
+                        statement if statement not in {"未知表格", "附注"} else None,
+                        industry,
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    matched = []
+            except (AttributeError, ValueError):
+                matched = []
+            for item in matched:
+                concept_id = str(item.get("id") or "")
+                if not concept_id:
+                    continue
+                item = dict(item)
+                if candidate_label["kind"] == "normalized_full" and item.get("match_basis") == "exact":
+                    item["match_basis"] = "normalized"
+                    item["match_score"] = min(float(item.get("match_score") or 0), 0.98)
+                elif candidate_label["kind"] == "normalized_core" and item.get("match_basis") == "exact":
+                    item["match_basis"] = "normalized_core"
+                    item["match_score"] = min(float(item.get("match_score") or 0), 0.96)
+                elif candidate_label["kind"] == "cjk" and item.get("match_basis") == "exact":
+                    item["match_basis"] = "cjk_exact"
+                    item["match_score"] = min(float(item.get("match_score") or 0), 0.96)
+                elif candidate_label["kind"] == "latin" and item.get("match_basis") == "exact":
+                    item["match_basis"] = "latin_exact"
+                    item["match_score"] = min(float(item.get("match_score") or 0), 0.96)
+                previous = candidates.get(concept_id)
+                if previous is None or float(item.get("match_score") or 0) > float(
+                    previous.get("match_score") or 0
+                ):
+                    candidates[concept_id] = item
+    ordered = sorted(
+        candidates.values(),
+        key=lambda item: (-float(item.get("match_score") or 0), str(item.get("id") or "")),
+    )
+    if len(ordered) > 1:
         return "", "", f"ambiguous:{len(candidates)}", ["concept_ambiguous"]
-    if len(candidates) == 1:
-        winner = candidates[0]
+    if len(ordered) == 1:
+        winner = ordered[0]
         score = float(winner.get("match_score") or 0)
         if winner.get("requires_review") or score < 0.94:
             return (
