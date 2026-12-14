@@ -73,6 +73,24 @@ class ExecutionStrategyTests(unittest.TestCase):
         self.assertEqual(0, organizer["movement_check_count"])
         self.assertEqual(0, organizer["relation_gap_count"])
 
+    def test_achieve_reports_l1_l2_l3_progress(self):
+        events = []
+        producer = DataOrganizerProducer(profile="achieve")
+        producer.set_progress(events.append)
+        producer.produce(ProcessingContext(
+            task_id="task",
+            source={"id": "source", "name": "sample.pdf"},
+            fact_collection=FactCollection(facts()),
+        ))
+        self.assertEqual(
+            ["L1", "L1", "L2", "L2", "L3", "L3"],
+            [event["level"] for event in events],
+        )
+        self.assertEqual(
+            ["start", "finish", "start", "finish", "start", "finish"],
+            [event["phase"] for event in events],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
