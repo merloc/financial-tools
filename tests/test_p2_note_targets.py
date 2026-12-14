@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, FactCollection, Period
@@ -169,8 +170,12 @@ class P2NoteTargetTests(unittest.TestCase):
                 run = _run([main, note])
                 check = run.checks[0]
 
+                expected_status = (
+                    "NOTE_PERIOD_NOT_PROVIDED"
+                    if name == "period" else "TARGET_NOT_FOUND"
+                )
                 self.assertEqual("无法核对", check.conclusion)
-                self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+                self.assertEqual(expected_status, check.resolution_status)
                 self.assertEqual("", check.metadata["target_fact_id"])
                 self.assertIsNone(check.difference)
                 self.assertTrue(any(
@@ -192,6 +197,46 @@ class P2NoteTargetTests(unittest.TestCase):
         self.assertEqual("一致", check.conclusion)
         self.assertEqual("title_exact", check.metadata["match_basis"])
         self.assertEqual(note.id, check.metadata["target_fact_id"])
+
+    def test_period_lane_missing_not_claimed_when_same_period_title_conflict_exists(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        other_period = _note(
+            "note-old", concept="bs-cash", title="货币资金", period_year="2024",
+        )
+        same_period_wrong_title = _note(
+            "note-wrong", concept="bs-cash", title="其他应付款",
+            period_year="2025",
+        )
+
+        check = _run([main, other_period, same_period_wrong_title]).checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("TITLE_MISMATCH", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
+
+    def test_period_lane_missing_not_claimed_when_note_period_is_unknown(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        note = _note("note-unknown", concept="bs-cash", title="货币资金")
+        note = replace(note, period=Period("unknown"))
+
+        check = _run([main, note]).checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
+
+    def test_period_lane_missing_not_claimed_with_scope_conflict(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        note = _note(
+            "note-both", concept="bs-cash", title="货币资金",
+            period_year="2024", scope="母公司",
+        )
+
+        check = _run([main, note]).checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
 
     def test_multiple_title_candidates_are_explicitly_ambiguous(self):
         main = _main(label="货币资金", concept="bs-cash")

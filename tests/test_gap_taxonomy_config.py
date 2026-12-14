@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -119,6 +120,25 @@ class GapTaxonomyConfigTests(unittest.TestCase):
                 policy=policy,
             )[0],
         )
+
+    def test_non_period_dimension_conflicts_are_not_period_mismatch(self):
+        main = _amount(
+            "same", Period("as_of", as_of="2025-12-31"), fact_id="main",
+        )
+        target = _amount(
+            "same", Period("as_of", as_of="2025-12-31"), fact_id="target",
+        )
+
+        for field, value in (
+            ("scope", "parent"),
+            ("currency", "HKD"),
+            ("unit", "K"),
+        ):
+            with self.subTest(field=field):
+                changed = replace(target, **{field: value})
+                subreason, details = target_fact_diagnosis(main, [changed])
+                self.assertNotEqual("period_mismatch", subreason)
+                self.assertEqual([], details)
 
     def test_invalid_priority_config_is_rejected(self):
         payload = {

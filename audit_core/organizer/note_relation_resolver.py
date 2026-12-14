@@ -15,6 +15,7 @@ from .gap_taxonomy import (
     NOT_VERIFIABLE_AMOUNT_ONLY,
     NOTE_CELL_BINDING_INCOMPLETE,
     NOTE_HEADING_MISSING,
+    NOTE_PERIOD_NOT_PROVIDED,
     NOTE_TABLE_NOT_FOUND,
     TARGET_FACT_NOT_FOUND,
     TARGET_NOT_FOUND,
@@ -186,6 +187,89 @@ def _period_status(main: AmountFact, note: AmountFact) -> str:
     if (left_restatement == "unknown") != (right_restatement == "unknown"):
         missing = True
     return "unknown" if missing else "matched"
+
+
+_NON_PERIOD_TARGET_DIMENSIONS = (
+    "note_path", "scope", "currency", "unit", "measure_role",
+)
+
+
+def _bound_period_value(fact: AmountFact) -> tuple[str, ...]:
+    period = fact.period
+    if period.kind == "as_of" and period.as_of:
+        return ("as_of", str(period.as_of))
+    if period.kind == "flow" and period.end_date:
+        return (
+            "flow", str(period.start_date or ""), str(period.end_date),
+        )
+    return ()
+
+
+def _known_period_conflict(main: AmountFact, note: AmountFact) -> bool:
+    main_value = _bound_period_value(main)
+    note_value = _bound_period_value(note)
+    return bool(main_value and note_value and main_value != note_value)
+
+
+def _dimension_statuses(validation: NoteTargetValidation) -> dict[str, str]:
+    return {
+        item.dimension: item.status for item in validation.evidence
+    }
+
+
+def _period_lane_missing(
+    main: AmountFact,
+    diagnostic_rows: list[tuple[AmountFact, NoteTargetValidation]],
+) -> bool:
+    """Return true only when every target candidate is an explicit
+    other-period fact and no same-period or unknown-period candidate exists.
+
+    Scope/currency/unit/role differences are never re-labelled as a period
+    gap.  Identity conflicts are allowed because they do not create a period
+    lane; same-period identity conflicts are caught before this helper.
+    """
+    if not diagnostic_rows:
+        return False
+    for fact, validation in diagnostic_rows:
+        if not _known_period_conflict(main, fact):
+            return False
+        statuses = _dimension_statuses(validation)
+        if any(
+            statuses.get(dimension) != "matched"
+            for dimension in _NON_PERIOD_TARGET_DIMENSIONS
+        ):
+            return False
+    return True
+
+
+def _period_lane_missing_for_facts(
+    main: AmountFact,
+    facts: list[AmountFact],
+) -> bool:
+    relevant = [
+        fact for fact in facts
+        if fact.measure_role in {"note_total", "note_subtotal"}
+    ] or list(facts)
+    if not relevant:
+        return False
+    main_concept = str(main.concept_id or "").strip()
+    if main_concept and main_concept not in {"unknown", "note_raw"}:
+        same_concept = [
+            fact for fact in relevant
+            if str(fact.concept_id or "").strip() == main_concept
+        ]
+        if same_concept:
+            relevant = same_concept
+    for fact in relevant:
+        if not _known_period_conflict(main, fact):
+            return False
+        if str(fact.scope or "unknown") != str(main.scope or "unknown"):
+            return False
+        if str(fact.currency or "") != str(main.currency or ""):
+            return False
+        if str(fact.unit or "") != str(main.unit or ""):
+            return False
+    return True
 
 
 def _validate_note_target(
@@ -487,17 +571,19 @@ def select_note_target(
         if selection is not None:
             return selection
 
-    diagnostic_rows = linked_invalid or invalid
+    diagnostic_rows = list(linked_invalid) + list(invalid)
     diagnostics = _dedupe_facts([fact for fact, _ in diagnostic_rows])
-    reason_codes = {validation.reason_code for _, validation in invalid}
-    if TITLE_MISMATCH in reason_codes:
+    reason_codes = {
+        validation.reason_code for _, validation in diagnostic_rows
+    }
+    if _period_lane_missing(main, diagnostic_rows):
+        reason_code = NOTE_PERIOD_NOT_PROVIDED
+    elif TITLE_MISMATCH in reason_codes:
         reason_code = TITLE_MISMATCH
     elif degraded and NOT_VERIFIABLE_AMOUNT_ONLY in reason_codes:
         reason_code = NOT_VERIFIABLE_AMOUNT_ONLY
     elif degraded:
         reason_code = TARGET_NOT_FOUND
-    elif TITLE_MISMATCH in reason_codes:
-        reason_code = TITLE_MISMATCH
     else:
         reason_code = ""
     evidence = next(
@@ -505,11 +591,20 @@ def select_note_target(
          if validation.evidence),
         (),
     )
-    missing_reasons = next(
-        (validation.missing_reasons for _, validation in diagnostic_rows
-         if validation.reason_code == reason_code and validation.missing_reasons),
-        (),
-    )
+    if reason_code == NOTE_PERIOD_NOT_PROVIDED:
+        missing_reasons = next(
+            (validation.missing_reasons for fact, validation in diagnostic_rows
+             if _known_period_conflict(main, fact)
+             and validation.missing_reasons),
+            ("period_mismatch",),
+        )
+    else:
+        missing_reasons = next(
+            (validation.missing_reasons for _, validation in diagnostic_rows
+             if validation.reason_code == reason_code
+             and validation.missing_reasons),
+            (),
+        )
     return NoteTargetSelection(
         note_fact=None,
         candidate_facts=tuple(diagnostics),
@@ -564,6 +659,21 @@ def _resolved_reference_gap(
     subreason, details = target_fact_diagnosis(
         main, family_facts, policy=gap_taxonomy_policy,
     )
+    if (
+        subreason == "period_mismatch"
+        and _period_lane_missing_for_facts(main, family_facts)
+    ):
+        return NoteGapResult(
+            NOTE_PERIOD_NOT_PROVIDED,
+            "note_period_not_provided",
+            tuple(details),
+            ("note_total_missing", NOTE_PERIOD_NOT_PROVIDED, *details),
+            NOTE_PERIOD_NOT_PROVIDED,
+        )
+    if not subreason:
+        subreason = "target_dimension_mismatch"
+    if not details:
+        details = [subreason]
     return NoteGapResult(
         TARGET_FACT_NOT_FOUND, subreason, tuple(details),
         ("note_total_missing", subreason, *details),
@@ -619,6 +729,15 @@ def diagnose_note_gap(
             MULTIPLE_TARGETS, "multiple_note_candidates",
             ("multiple_note_candidates",), ("multiple_note_candidates",),
             "NOTE_TABLE_BOUNDARY_AMBIGUOUS",
+        )
+    if selection.reason_code == NOTE_PERIOD_NOT_PROVIDED:
+        details = selection.missing_reasons or ("note_period_not_provided",)
+        return NoteGapResult(
+            NOTE_PERIOD_NOT_PROVIDED,
+            "note_period_not_provided",
+            details,
+            tuple(dict.fromkeys((NOTE_PERIOD_NOT_PROVIDED, *details))),
+            NOTE_PERIOD_NOT_PROVIDED,
         )
     if selection.reason_code == MULTIPLE_TARGETS:
         return NoteGapResult(

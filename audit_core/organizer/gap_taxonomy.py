@@ -17,6 +17,7 @@ from audit_core.facts import AmountFact
 NOTE_HEADING_MISSING = "NOTE_HEADING_MISSING"
 NOTE_TABLE_NOT_FOUND = "NOTE_TABLE_NOT_FOUND"
 NOTE_CELL_BINDING_INCOMPLETE = "NOTE_CELL_BINDING_INCOMPLETE"
+NOTE_PERIOD_NOT_PROVIDED = "NOTE_PERIOD_NOT_PROVIDED"
 TARGET_FACT_NOT_FOUND = "TARGET_FACT_NOT_FOUND"
 MULTIPLE_TARGETS = "MULTIPLE_TARGETS"
 TITLE_MISMATCH = "TITLE_MISMATCH"
@@ -124,12 +125,18 @@ def _period_without_restatement(fact: AmountFact) -> tuple[str, str, str, str]:
     )
 
 
-def _target_key_matches(main: AmountFact, note: AmountFact) -> bool:
+def _target_context_matches(main: AmountFact, note: AmountFact) -> bool:
     return (
         str(note.scope or "unknown") == str(main.scope or "unknown")
         and str(note.currency or "") == str(main.currency or "")
         and str(note.unit or "") == str(main.unit or "")
-        and _period_without_restatement(note)
+    )
+
+
+def _target_period_matches(main: AmountFact, note: AmountFact) -> bool:
+    """Compare only the bound period value, never restatement."""
+    return (
+        _period_without_restatement(note)
         == _period_without_restatement(main)
     )
 
@@ -160,22 +167,31 @@ def _target_diagnosis_candidates(
         ]}
 
     candidates: dict[str, list[str]] = {}
-    relaxed_matches = [
+    # Scope/currency/unit are target-dimension failures in their own right.
+    # They must not be reported as a missing period lane.
+    same_context = [
         fact for fact in same_concept
-        if _target_key_matches(main, fact)
+        if _target_context_matches(main, fact)
     ]
-    if relaxed_matches:
+    if not same_context:
+        return {}
+
+    same_period = [
+        fact for fact in same_context
+        if _target_period_matches(main, fact)
+    ]
+    if same_period:
         candidates["restatement_mismatch"] = [
             "target_restatement_mismatch",
             *[
                 f"target_restatement:{fact.period.restatement}"
-                for fact in relaxed_matches[:5]
+                for fact in same_period[:5]
                 if fact.period.restatement
             ],
         ]
     period_mismatches = [
-        fact for fact in same_concept
-        if not _target_key_matches(main, fact)
+        fact for fact in same_context
+        if not _target_period_matches(main, fact)
     ]
     if period_mismatches:
         candidates["period_mismatch"] = [
@@ -183,11 +199,9 @@ def _target_diagnosis_candidates(
             *[
                 f"target_period:{fact.period.kind}:{fact.period.as_of}:"
                 f"{fact.period.start_date}:{fact.period.end_date}"
-                for fact in same_concept[:5]
+                for fact in period_mismatches[:5]
             ],
         ]
-    if not candidates:
-        candidates["period_mismatch"] = ["target_period_mismatch"]
     return candidates
 
 
@@ -239,6 +253,7 @@ __all__ = [
     "MULTIPLE_TARGETS",
     "NOTE_CELL_BINDING_INCOMPLETE",
     "NOTE_HEADING_MISSING",
+    "NOTE_PERIOD_NOT_PROVIDED",
     "NOTE_TABLE_NOT_FOUND",
     "TARGET_FACT_NOT_FOUND",
     "TARGET_FACT_SUBREASONS",

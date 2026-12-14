@@ -92,6 +92,30 @@ def summarize_level(checks: Iterable[CheckResult], level: str,
         )
         summary["matched"] = int(metrics.get("matched") or 0)
         summary["match_basis"] = dict(metrics.get("match_basis") or {})
+        summary["main_note_ref_count"] = int(
+            metrics.get("main_note_ref_count") or 0
+        )
+        summary["note_fact_ref_coverage"] = float(
+            metrics.get("note_fact_ref_coverage") or 0.0
+        )
+        summary["note_ref_missing_count"] = int(
+            metrics.get("note_ref_missing_count") or 0
+        )
+        summary["note_target_candidate_count"] = int(
+            metrics.get("note_target_candidate_count") or 0
+        )
+        summary["period_lane_missing_count"] = int(
+            metrics.get("period_lane_missing_count") or 0
+        )
+        summary["title_identity_conflict_count"] = int(
+            metrics.get("title_identity_conflict_count") or 0
+        )
+        summary["multiple_target_count"] = int(
+            metrics.get("multiple_target_count") or 0
+        )
+        summary["unique_target_resolution_rate"] = float(
+            metrics.get("unique_target_resolution_rate") or 0.0
+        )
     if level in {"L1", "L3"}:
         summary["component_sources"] = dict(
             metrics.get("component_sources") or {}

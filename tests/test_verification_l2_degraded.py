@@ -155,7 +155,7 @@ class DegradedL2VerificationTests(unittest.TestCase):
         ])
 
         self.assertEqual("无法核对", run.checks[0].conclusion)
-        self.assertEqual("TARGET_NOT_FOUND", run.checks[0].resolution_status)
+        self.assertEqual("NOTE_PERIOD_NOT_PROVIDED", run.checks[0].resolution_status)
 
     def test_amount_like_row_suffix_does_not_create_l2_candidate(self):
         main = _fact("m", 132.894, label="2025amountedtoHK$132.894")

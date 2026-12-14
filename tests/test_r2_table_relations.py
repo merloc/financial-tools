@@ -17,6 +17,7 @@ from audit_core.contracts.document import (
 from audit_core.extractor.table_catalog import build_table_catalog
 from audit_core.organizer import DataOrganizerProducer
 from audit_core.organizer.fact_book import FactBook
+from audit_core.organizer.gap_taxonomy import target_fact_diagnosis
 from audit_core.organizer.table_relations import evaluate_table_relations
 from audit_core.contracts.results import CheckResult, ProcessingContext
 
@@ -670,13 +671,34 @@ class R2TableRelationTests(unittest.TestCase):
                     row_role="total", label="合计", table_title="货币资金",
                     period_year=note_year, restatement=note_restatement,
                 )
-                report = evaluate_table_relations(
-                    FactBook(FactCollection([main, note])),
-                    source_id="src", source_name="sample.pdf",
+                self.assertEqual(
+                    expected, target_fact_diagnosis(main, [note])[0],
                 )
-                row = report.main_note_usage_ledger[0]
-                self.assertEqual("TARGET_FACT_NOT_FOUND", row["gap_reason"])
-                self.assertEqual(expected, row["gap_subreason"])
+
+    def test_resolved_note_period_gap_is_note_period_not_provided(self):
+        main = _fact(
+            "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(1)", note_child="1",
+            label="货币资金", period_year="2025",
+        )
+        note = _fact(
+            "bs-cash", 100, fact_id="note", table_id="NOTE-10-1",
+            statement="附注", source_type="CITED_NOTE",
+            measure_role="note_total", note_reference="10", note_child="1",
+            row_role="total", label="合计", table_title="货币资金",
+            period_year="2024",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, note])),
+            source_id="src", source_name="sample.pdf",
+        )
+        row = report.main_note_usage_ledger[0]
+
+        self.assertEqual("NOTE_PERIOD_NOT_PROVIDED", row["gap_reason"])
+        self.assertEqual("note_period_not_provided", row["gap_subreason"])
+        self.assertEqual("not_verifiable", row["comparison_status"])
+        self.assertEqual("", row["note_fact_id"])
 
     def test_resolved_note_without_recovered_facts_is_table_not_found(self):
         main = _fact(
