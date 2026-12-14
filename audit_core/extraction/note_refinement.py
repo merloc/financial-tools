@@ -7,6 +7,10 @@ from typing import Any, Callable, Iterable
 from audit_core.extraction.coverage import analyze_document_coverage, load_extraction_policy
 from audit_core.extraction.ocr_executor import execute_ocr_graph
 from audit_core.extraction.ocr_tasks import plan_ocr_graph
+from audit_core.extraction.tesseract_budget import (
+    OcrBackpressureState,
+    TesseractProcessBudget,
+)
 
 
 def _page_number(page: dict[str, Any]) -> int | None:
@@ -35,6 +39,9 @@ def refine_note_ocr_pages(
     heading_pages: Iterable[int] = (),
     ocr_page: Callable[[int], tuple[str, float, str, list[dict[str, Any]]]] | None = None,
     policy: dict[str, Any] | None = None,
+    process_budget: TesseractProcessBudget | None = None,
+    backpressure: OcrBackpressureState | None = None,
+    cancel=None,
 ) -> dict[str, Any]:
     """Run one bounded OCR pass for note candidates that still lack evidence."""
     policy = policy or load_extraction_policy()
@@ -108,6 +115,9 @@ def refine_note_ocr_pages(
             graph,
             ocr_page=ocr_page,
             policy=policy,
+            process_budget=process_budget,
+            backpressure=backpressure,
+            cancel=cancel,
         )
     return {
         "status": "executed" if graph.get("targets") else "no_target",

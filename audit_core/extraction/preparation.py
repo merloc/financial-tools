@@ -32,6 +32,10 @@ from audit_core.extraction.ocr_tasks import (
     PageGeometryBuilder,
     plan_ocr_graph,
 )
+from audit_core.extraction.tesseract_budget import (
+    OcrBackpressureState,
+    TesseractProcessBudget,
+)
 
 
 @dataclass
@@ -279,7 +283,8 @@ def _quality_report(pages, navigation, candidate_regions, coverage=None, ocr_pla
 
 
 def _prepare_pdf_navigation(path: Path, pages, *, ocr_page=None, policy, toc_ocr_budget=None,
-                            target_ocr_budget=None, max_front_pages=None, defer_ocr=True):
+                            target_ocr_budget=None, max_front_pages=None, defer_ocr=True,
+                            process_budget=None, backpressure=None):
     """Discover navigation targets without starting OCR when deferred."""
     try:
         with fitz.open(path) as document:
@@ -287,12 +292,14 @@ def _prepare_pdf_navigation(path: Path, pages, *, ocr_page=None, policy, toc_ocr
                 pages, document=document, ocr_page=ocr_page,
                 max_front_pages=max_front_pages, toc_ocr_budget=toc_ocr_budget,
                 policy=policy, defer_ocr=defer_ocr,
+                process_budget=process_budget, backpressure=backpressure,
             )
             if not defer_ocr:
                 budget = policy.target_ocr_budget if target_ocr_budget is None else target_ocr_budget
                 recovery = recover_target_pages(
                     pages, navigation.get("targets") or [], document=document,
                     ocr_page=ocr_page, max_attempts=budget, policy=policy,
+                    process_budget=process_budget, backpressure=backpressure,
                 )
                 navigation.setdefault("ocr", {}).update(recovery)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -402,6 +409,9 @@ def prepare_document(
     toc_ocr_budget: int | None = None,
     target_ocr_budget: int | None = None,
     max_front_pages: int | None = None,
+    process_budget: TesseractProcessBudget | None = None,
+    backpressure: OcrBackpressureState | None = None,
+    cancel=None,
 ) -> PreparedDocument:
     """Read and prepare one file without generating business facts.
 
@@ -430,6 +440,7 @@ def prepare_document(
             path, pages, ocr_page=ocr_page, policy=policy,
             toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
             max_front_pages=max_front_pages, defer_ocr=True,
+            process_budget=process_budget, backpressure=backpressure,
         )
     else:
         navigation = {
@@ -463,7 +474,10 @@ def prepare_document(
         round_graphs.append(graph)
         if graph.get("targets"):
             stage = perf_counter()
-            execute_ocr_graph(path, pages, graph, ocr_page=ocr_page, policy=extraction_policy)
+            execute_ocr_graph(
+                path, pages, graph, ocr_page=ocr_page, policy=extraction_policy,
+                process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+            )
             timings["ocr_execution_seconds"] = round(perf_counter() - stage, 3)
 
         stage = perf_counter()
@@ -473,6 +487,7 @@ def prepare_document(
             path, pages, ocr_page=ocr_page, policy=policy,
             toc_ocr_budget=toc_ocr_budget, target_ocr_budget=target_ocr_budget,
             max_front_pages=max_front_pages, defer_ocr=True,
+            process_budget=process_budget, backpressure=backpressure,
         )
         candidate_regions = _candidate_regions(pages, navigation)
         page_coverage = analyze_document_coverage(
@@ -511,7 +526,10 @@ def prepare_document(
             follow_graph["target_count"] = len(follow_graph["targets"])
             follow_graph["batch_count"] = len(follow_graph["batches"])
             stage = perf_counter()
-            execute_ocr_graph(path, pages, follow_graph, ocr_page=ocr_page, policy=extraction_policy)
+            execute_ocr_graph(
+                path, pages, follow_graph, ocr_page=ocr_page, policy=extraction_policy,
+                process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+            )
             timings[f"ocr_follow_up_round_{round_number}_seconds"] = round(perf_counter() - stage, 3)
             round_graphs.append(follow_graph)
             previous_graph = follow_graph

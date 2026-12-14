@@ -88,9 +88,16 @@ class FactAssemblyStage:
         self,
         note_fact_producer: Callable,
         note_ocr_refiner: Callable[..., dict[str, Any]] | None = None,
+        *,
+        process_budget: Any | None = None,
+        backpressure: Any | None = None,
+        cancel: Callable[[], bool] | None = None,
     ) -> None:
         self.note_fact_producer = note_fact_producer
         self.note_ocr_refiner = note_ocr_refiner or refine_note_ocr_pages
+        self.process_budget = process_budget
+        self.backpressure = backpressure
+        self.cancel = cancel
 
     def run(self, *, source: dict[str, Any], extracted: ExtractionOutput,
             extraction_mode: bool, terminology: Any, note_rules: Any,
@@ -122,11 +129,18 @@ class FactAssemblyStage:
                     if reference in resolved_references and values
                 ]
                 try:
+                    refiner_kwargs = {
+                        "note_pages": discovery.pages,
+                        "heading_pages": heading_pages,
+                    }
+                    if self.process_budget is not None:
+                        refiner_kwargs["process_budget"] = self.process_budget
+                    if self.backpressure is not None:
+                        refiner_kwargs["backpressure"] = self.backpressure
+                    if self.cancel is not None:
+                        refiner_kwargs["cancel"] = self.cancel
                     ocr_refinement = self.note_ocr_refiner(
-                        document_path,
-                        extracted.pages,
-                        note_pages=discovery.pages,
-                        heading_pages=heading_pages,
+                        document_path, extracted.pages, **refiner_kwargs,
                     )
                 except Exception as exc:
                     ocr_refinement = {

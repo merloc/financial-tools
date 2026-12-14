@@ -312,13 +312,19 @@ def _footer_page_number(page, policy=DEFAULT_NAVIGATION_POLICY):
     return max(candidates)[-1] if candidates else None
 
 
-def _with_ocr(page, path=None, document=None, ocr_page=None):
+def _with_ocr(page, path=None, document=None, ocr_page=None, *,
+              process_budget=None, backpressure=None):
     if page.get("ocr_alternative") or page.get("toc_ocr"):
         return True
     if ocr_page:
         text, confidence, method, words = ocr_page(page.get("page"))
     elif document is not None and page.get("page"):
-        text, confidence, method, words = _ocr_page(document[page["page"] - 1], hint=page.get("raw", ""))
+        text, confidence, method, words = _ocr_page(
+            document[page["page"] - 1],
+            hint=page.get("raw", ""),
+            process_budget=process_budget,
+            backpressure=backpressure,
+        )
     else:
         return False
     if not text:
@@ -533,7 +539,9 @@ def _merge_ocr_rows(page, ocr_words, policy=DEFAULT_NAVIGATION_POLICY):
     return "\n".join(line for line in lines if line)
 
 
-def recover_target_pages(pages, targets, document=None, ocr_page=None, max_attempts=None, policy=DEFAULT_NAVIGATION_POLICY):
+def recover_target_pages(pages, targets, document=None, ocr_page=None, max_attempts=None,
+                         policy=DEFAULT_NAVIGATION_POLICY, process_budget=None,
+                         backpressure=None):
     """OCR target pages that still lack amounts, preserving original text."""
     attempts = []
     skipped = []
@@ -552,7 +560,12 @@ def recover_target_pages(pages, targets, document=None, ocr_page=None, max_attem
             if ocr_page:
                 text, confidence, method, words = ocr_page(number)
             elif document is not None:
-                text, confidence, method, words = _ocr_page(document[number - 1], hint=page.get("raw", ""))
+                text, confidence, method, words = _ocr_page(
+                    document[number - 1],
+                    hint=page.get("raw", ""),
+                    process_budget=process_budget,
+                    backpressure=backpressure,
+                )
             else:
                 continue
             budget -= 1
@@ -582,7 +595,8 @@ def recover_target_pages(pages, targets, document=None, ocr_page=None, max_attem
 
 
 def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc_ocr_budget=None,
-                  policy=DEFAULT_NAVIGATION_POLICY, defer_ocr=False):
+                  policy=DEFAULT_NAVIGATION_POLICY, defer_ocr=False,
+                  process_budget=None, backpressure=None):
     """Locate TOC entries, establish page mappings and verify statement ranges."""
     max_front_pages = policy.max_front_pages if max_front_pages is None else max_front_pages
     toc_ocr_budget = policy.toc_ocr_budget if toc_ocr_budget is None else toc_ocr_budget
@@ -613,7 +627,10 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
                 continue
             if len(used_toc_ocr) >= toc_ocr_budget:
                 break
-            _with_ocr(page, path="toc", document=document, ocr_page=ocr_page)
+            _with_ocr(
+                page, path="toc", document=document, ocr_page=ocr_page,
+                process_budget=process_budget, backpressure=backpressure,
+            )
             used_toc_ocr.append(page.get("page"))
             entries_by_page[page.get("page")] = parse_toc_page(page, policy)
 
@@ -652,7 +669,9 @@ def locate_report(pages, document=None, ocr_page=None, max_front_pages=None, toc
     }
 
 
-def navigate(path, pages, *, max_front_pages=None, toc_ocr_budget=None, target_ocr_budget=None, policy=DEFAULT_NAVIGATION_POLICY):
+def navigate(path, pages, *, max_front_pages=None, toc_ocr_budget=None,
+             target_ocr_budget=None, policy=DEFAULT_NAVIGATION_POLICY,
+             process_budget=None, backpressure=None):
     """Run TOC navigation and target OCR for a PDF file."""
     navigation = {"status": "not_applicable", "reason": "仅 PDF 支持目录页与目标页 OCR"}
     if Path(path).suffix.lower() != ".pdf":
@@ -661,10 +680,13 @@ def navigate(path, pages, *, max_front_pages=None, toc_ocr_budget=None, target_o
         navigation = locate_report(
             pages, document=document, max_front_pages=max_front_pages,
             toc_ocr_budget=toc_ocr_budget, policy=policy,
+            process_budget=process_budget, backpressure=backpressure,
         )
         target_ocr_budget = policy.target_ocr_budget if target_ocr_budget is None else target_ocr_budget
         recovery = recover_target_pages(pages, navigation.get("targets", []), document=document,
-                                        max_attempts=target_ocr_budget, policy=policy)
+                                        max_attempts=target_ocr_budget, policy=policy,
+                                        process_budget=process_budget,
+                                        backpressure=backpressure)
     navigation["ocr"].update(recovery)
     navigation["status"] = "located" if navigation.get("targets") else "fallback"
     if not navigation.get("targets"):

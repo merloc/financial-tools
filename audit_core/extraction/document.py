@@ -15,6 +15,8 @@ from docx.table import Table
 
 from .amounts import amount_tokens
 from .methods import DOCX, OCR_FAILED, OCR_UNAVAILABLE, PDF_OCR, PDF_TEXT, PDF_TEXT_REGION_OCR, REGION_OCR
+from .tesseract_budget import OcrBackpressureState, TesseractProcessBudget
+from .tesseract_runner import run_tesseract
 from .tesseract_setup import probe_runtime
 
 
@@ -69,7 +71,10 @@ def _ocr_language(hint, languages):
     return "+".join(filter(None, (chinese, "eng" if "eng" in languages else "")))
 
 
-def _ocr_page(page, language=None, hint="", clip=None):
+def _ocr_page(page, language=None, hint="", clip=None, *,
+              process_budget: TesseractProcessBudget | None = None,
+              backpressure: OcrBackpressureState | None = None,
+              cancel=None):
     executable, data_dir, languages = tesseract_runtime()
     if not executable or not data_dir:
         return None, 0.0, OCR_UNAVAILABLE, []
@@ -81,16 +86,18 @@ def _ocr_page(page, language=None, hint="", clip=None):
         timeout = max(30, float(os.environ.get("ANNUAL_CHECK_OCR_TIMEOUT_SECONDS", "180")))
     except ValueError:
         timeout = 180
-    try:
-        process = subprocess.run(
-            [executable, "stdin", "stdout", "--tessdata-dir", data_dir, "-l", language, "tsv"],
-            input=pixmap.tobytes("png"), capture_output=True, timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    result = run_tesseract(
+        [executable, "stdin", "stdout", "--tessdata-dir", data_dir, "-l", language, "tsv"],
+        payload=pixmap.tobytes("png"),
+        timeout=timeout,
+        process_budget=process_budget,
+        backpressure=backpressure,
+        cancel=cancel,
+        metadata={"source": "document_page"},
+    )
+    if not result.ok:
         return None, 0.0, OCR_FAILED, []
-    if process.returncode:
-        return None, 0.0, "ocr-failed", []
-    lines = process.stdout.decode("utf-8", errors="replace").splitlines()
+    lines = result.stdout.decode("utf-8", errors="replace").splitlines()
     words, text = [], {}
     scores = []
     for line in lines[1:]:

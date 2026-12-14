@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import io
 import os
-import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +16,11 @@ from audit_core.extraction import document as document_module
 from audit_core.extraction.coverage import load_extraction_policy
 from audit_core.extraction.evidence import fuse_page_evidence
 from audit_core.extraction.ocr_tasks import OcrResult, OcrTarget
+from audit_core.extraction.tesseract_budget import (
+    OcrBackpressureState,
+    TesseractProcessBudget,
+)
+from audit_core.extraction.tesseract_runner import run_tesseract
 
 _RENDER_LOCK = threading.Lock()
 
@@ -85,7 +89,10 @@ def _parse_tsv_page(output: bytes, page_index: int, clip: fitz.Rect,
 
 
 def _run_tesseract_batch(document: fitz.Document, targets: list[dict[str, Any]], *,
-                         language: str, psm: int) -> list[OcrResult]:
+                         language: str, psm: int,
+                         process_budget: TesseractProcessBudget | None = None,
+                         backpressure: OcrBackpressureState | None = None,
+                         cancel=None) -> list[OcrResult]:
     images: list[Image.Image] = []
     clips: list[fitz.Rect] = []
     scales: list[float] = []
@@ -128,35 +135,35 @@ def _run_tesseract_batch(document: fitz.Document, targets: list[dict[str, Any]],
     except ValueError:
         timeout = 180
     started = time.perf_counter()
-    try:
-        process = subprocess.run(
-            [executable, "stdin", "stdout", "--tessdata-dir", data_dir,
-             "-l", selected_language, "--psm", str(psm), "--dpi", "200", "tsv"],
-            input=payload, capture_output=True, timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        elapsed = time.perf_counter() - started
+    result = run_tesseract(
+        [executable, "stdin", "stdout", "--tessdata-dir", data_dir,
+         "-l", selected_language, "--psm", str(psm), "--dpi", "200", "tsv"],
+        payload=payload,
+        timeout=timeout,
+        process_budget=process_budget,
+        backpressure=backpressure,
+        cancel=cancel,
+        metadata={
+            "source": "ocr_batch",
+            "batch_id": str(targets[0].get("batch_id") or ""),
+            "target_count": len(targets),
+        },
+    )
+    elapsed = result.duration_seconds
+    if not result.ok:
+        error = result.error or result.stderr.decode("utf-8", errors="replace")[-500:]
         return [
             OcrResult(target_id=str(target["target_id"]), page=int(target["page"]),
                       bbox=list(target["bbox"]) if target.get("bbox") else None,
                       text="", confidence=0.0, method="ocr-failed", words=[],
-                      duration_seconds=elapsed, error=str(exc))
-            for target in targets
-        ]
-    elapsed = time.perf_counter() - started
-    if process.returncode:
-        error = process.stderr.decode("utf-8", errors="replace")[-500:]
-        return [
-            OcrResult(target_id=str(target["target_id"]), page=int(target["page"]),
-                      bbox=list(target["bbox"]) if target.get("bbox") else None,
-                      text="", confidence=0.0, method="ocr-failed", words=[],
-                      duration_seconds=elapsed, error=error or f"returncode:{process.returncode}")
+                      duration_seconds=elapsed,
+                      error=error or f"returncode:{result.returncode}")
             for target in targets
         ]
     results = []
     for index, target in enumerate(targets):
         text, confidence, words = _parse_tsv_page(
-            process.stdout, index, clips[index], scales[index], "ocr-batch",
+            result.stdout, index, clips[index], scales[index], "ocr-batch",
         )
         results.append(OcrResult(
             target_id=str(target["target_id"]), page=int(target["page"]),
@@ -175,8 +182,22 @@ def execute_ocr_graph(
     *,
     ocr_page: Callable[[int], tuple[str, float, str, list[dict[str, Any]]]] | None = None,
     policy: dict[str, Any] | None = None,
+    process_budget: TesseractProcessBudget | None = None,
+    backpressure: OcrBackpressureState | None = None,
+    cancel=None,
 ) -> dict[str, Any]:
     """Execute one planned graph and fuse all task results back by target id."""
+    def run_batch(document: fitz.Document, targets: list[dict[str, Any]], *,
+                  language: str, psm: int) -> list[OcrResult]:
+        kwargs: dict[str, Any] = {"language": language, "psm": psm}
+        if process_budget is not None:
+            kwargs["process_budget"] = process_budget
+        if backpressure is not None:
+            kwargs["backpressure"] = backpressure
+        if cancel is not None:
+            kwargs["cancel"] = cancel
+        return _run_tesseract_batch(document, targets, **kwargs)
+
     policy = policy or load_extraction_policy()
     batch_policy = policy.get("ocr_batch") or {}
     page_by_number = {
@@ -216,7 +237,7 @@ def execute_ocr_graph(
                     for batch, targets in prepared_runs:
                         process_starts += 1
                         futures.append((batch, targets, executor.submit(
-                            _run_tesseract_batch, document, targets,
+                            run_batch, document, targets,
                             language=str(batch.get("language") or ""),
                             psm=int(batch.get("psm") or 6),
                         )))
@@ -251,7 +272,7 @@ def execute_ocr_graph(
                     ))
             elif document is not None:
                 process_starts += 1
-                batch_results = _run_tesseract_batch(
+                batch_results = run_batch(
                     document, targets, language=str(batch.get("language") or ""),
                     psm=int(batch.get("psm") or 6),
                 )
@@ -259,7 +280,7 @@ def execute_ocr_graph(
                 if failed_indices and bool(batch_policy.get("single_page_fallback", True)):
                     for index in sorted(failed_indices):
                         process_starts += 1
-                        single = _run_tesseract_batch(
+                        single = run_batch(
                             document, [targets[index]],
                             language=str(targets[index].get("language") or batch.get("language") or ""),
                             psm=int(targets[index].get("psm") or batch.get("psm") or 6),
@@ -280,7 +301,7 @@ def execute_ocr_graph(
                 if failed_indices and bool(batch_policy.get("single_page_fallback", True)):
                     for index in sorted(failed_indices):
                         process_starts += 1
-                        single = _run_tesseract_batch(
+                        single = run_batch(
                             document, [targets[index]],
                             language=str(targets[index].get("language") or batch.get("language") or ""),
                             psm=int(targets[index].get("psm") or batch.get("psm") or 6),

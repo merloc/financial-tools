@@ -15,6 +15,10 @@ from audit_core.extraction import navigation as navigation_module
 from audit_core.extraction.document import extract_document
 from audit_core.extraction.providers import build_provider_registry
 from audit_core.extractor import GenericExtractionPipeline
+from audit_core.extraction.tesseract_budget import (
+    OcrBackpressureState,
+    TesseractProcessBudget,
+)
 
 from application.processing_service import ProcessingService, runtime_diagnostics
 from application.task_service import TaskService, now
@@ -39,13 +43,18 @@ def assemble_task_processing(*, root: Path, data_dir: Path, files_dir: Path,
                              extract_fn: Callable, diagnostics_fn: Callable,
                              now_fn: Callable[[], str], lock: threading.RLock | None = None,
                              file_diagnostics_fn: Callable | None = None,
-                             metadata_fn: Callable | None = None) -> tuple[TaskService, ProcessingService]:
+                             metadata_fn: Callable | None = None,
+                             process_budget: TesseractProcessBudget | None = None,
+                             backpressure: OcrBackpressureState | None = None,
+                             cancel: Callable[[], bool] | None = None,
+                             ) -> tuple[TaskService, ProcessingService]:
     task = TaskService(tasks_dir, current_version=version, lock=lock)
     processing = ProcessingService(
         task_service=task, files_dir=files_dir, root=root, data_dir=data_dir,
         application_version=version, terminology=terminology, extract_fn=extract_fn,
         file_diagnostics_fn=file_diagnostics_fn, metadata_fn=metadata_fn,
-        runtime_diagnostics_fn=diagnostics_fn, now_fn=now_fn)
+        runtime_diagnostics_fn=diagnostics_fn, now_fn=now_fn,
+        process_budget=process_budget, backpressure=backpressure, cancel=cancel)
     return task, processing
 
 
@@ -60,18 +69,26 @@ class WebServices:
     batch: BatchService
     logging: LoggingFactory
     rules: list[dict[str, Any]]
+    process_budget: TesseractProcessBudget
+    backpressure: OcrBackpressureState
 
 
 def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path,
                  template: Path, version: str, terminology: Any,
                  terminology_overlay: Path, lock: threading.RLock,
                  extract_fn: Callable, file_diagnostics_fn: Callable,
-                 metadata_fn: Callable, now_fn: Callable[[], str]) -> WebServices:
+                 metadata_fn: Callable, now_fn: Callable[[], str],
+                 process_budget: TesseractProcessBudget | None = None,
+                 backpressure: OcrBackpressureState | None = None,
+                 ) -> WebServices:
+    process_budget = process_budget or TesseractProcessBudget(capacity=2)
+    backpressure = backpressure or OcrBackpressureState()
     task, processing = assemble_task_processing(
         root=root, data_dir=data_dir, files_dir=files_dir, tasks_dir=tasks_dir,
         version=version, terminology=terminology, extract_fn=extract_fn,
         diagnostics_fn=lambda: runtime_diagnostics(version), now_fn=now_fn,
-        lock=lock, file_diagnostics_fn=file_diagnostics_fn, metadata_fn=metadata_fn)
+        lock=lock, file_diagnostics_fn=file_diagnostics_fn, metadata_fn=metadata_fn,
+        process_budget=process_budget, backpressure=backpressure)
     task.terminology_loader = lambda: TerminologyStore.load(
         root / "config" / "terminology.default.json", terminology_overlay)
     logging = LoggingFactory()
@@ -81,7 +98,8 @@ def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path
         review=ReviewService(), extraction=ExtractionService(current_version=version),
         export=ExportService(root=root, template=template, current_version=version,
                              now=now_fn, rules=rules),
-        batch=assemble_batch(root=root, logging=logging), logging=logging, rules=rules)
+        batch=assemble_batch(root=root, logging=logging), logging=logging, rules=rules,
+        process_budget=process_budget, backpressure=backpressure)
 
 
 def _digest(path: Path) -> str:
@@ -154,10 +172,13 @@ def assemble_runtime(
         else config_dir / "terminology.overrides.json",
     )
     extract_fn = extract_document if ocr_enabled else _extract_without_ocr
+    process_budget = TesseractProcessBudget(capacity=2)
+    backpressure = OcrBackpressureState()
     task_service, processing_service = assemble_task_processing(
         root=root_path, data_dir=work, files_dir=files_dir, tasks_dir=tasks_dir,
         version=version, terminology=terminology, extract_fn=extract_fn,
-        diagnostics_fn=lambda: runtime_info, now_fn=now_fn)
+        diagnostics_fn=lambda: runtime_info, now_fn=now_fn,
+        process_budget=process_budget, backpressure=backpressure)
     task_service.terminology_loader = lambda: terminology
     runtime_info = runtime_diagnostics(version)
     provider_registry = build_provider_registry(terminology=terminology)

@@ -263,6 +263,9 @@ class ProcessingService:
         now_fn: Callable[[], str] | None = None,
         error_callback: Callable[[BaseException, str], None] | None = None,
         log: Any | None = None,
+        process_budget: Any | None = None,
+        backpressure: Any | None = None,
+        cancel: Callable[[], bool] | None = None,
     ) -> None:
         from audit_core.extraction.document import extract_document
 
@@ -285,11 +288,18 @@ class ProcessingService:
         self.now_fn = now_fn or (lambda: task_service._now())
         self.error_callback = error_callback
         self.log = log
+        self.process_budget = process_budget
+        self.backpressure = backpressure
+        self.cancel = cancel
         self.extraction_stage = DocumentExtractionStage(
             files_dir=self.files_dir, prepare_fn=self.prepare_fn, extract_fn=self.extract_fn,
             file_diagnostics_fn=self.file_diagnostics_fn, metadata_fn=self.metadata_fn,
-            attach_generic=attach_generic_extraction, project_generic=project_extraction_metadata)
-        self.fact_stage = FactAssemblyStage(self.note_fact_producer)
+            attach_generic=attach_generic_extraction, project_generic=project_extraction_metadata,
+            process_budget=process_budget, backpressure=backpressure, cancel=cancel)
+        self.fact_stage = FactAssemblyStage(
+            self.note_fact_producer, process_budget=process_budget,
+            backpressure=backpressure, cancel=cancel,
+        )
         self.analysis_stage = AnalysisStage(self.producer_factory)
         self.persistence = ResultPersistenceStage(self.task_service, self.application_version)
 

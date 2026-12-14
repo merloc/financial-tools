@@ -21,7 +21,10 @@ class ExtractionOutput:
 class DocumentExtractionStage:
     def __init__(self, *, files_dir: Path, prepare_fn: Callable, extract_fn: Callable,
                  file_diagnostics_fn: Callable, metadata_fn: Callable,
-                 attach_generic: Callable, project_generic: Callable) -> None:
+                 attach_generic: Callable, project_generic: Callable,
+                 process_budget: Any | None = None,
+                 backpressure: Any | None = None,
+                 cancel: Callable[[], bool] | None = None) -> None:
         self.files_dir = files_dir
         self.prepare_fn = prepare_fn
         self.extract_fn = extract_fn
@@ -29,6 +32,9 @@ class DocumentExtractionStage:
         self.metadata_fn = metadata_fn
         self.attach_generic = attach_generic
         self.project_generic = project_generic
+        self.process_budget = process_budget
+        self.backpressure = backpressure
+        self.cancel = cancel
 
     def run(self, source: dict[str, Any], pipeline: Any, timings: dict[str, float],
             document_progress: Callable, progress: Callable,
@@ -36,8 +42,17 @@ class DocumentExtractionStage:
         input_path = self.files_dir / source["stored"]
         source["diagnostics"]["input"]["size_bytes"] = input_path.stat().st_size
         started = perf_counter()
-        prepared = self.prepare_fn(input_path, extract_fn=self.extract_fn,
-                                   progress_callback=document_progress)
+        prepare_kwargs = {
+            "extract_fn": self.extract_fn,
+            "progress_callback": document_progress,
+        }
+        if self.process_budget is not None:
+            prepare_kwargs["process_budget"] = self.process_budget
+        if self.backpressure is not None:
+            prepare_kwargs["backpressure"] = self.backpressure
+        if self.cancel is not None:
+            prepare_kwargs["cancel"] = self.cancel
+        prepared = self.prepare_fn(input_path, **prepare_kwargs)
         pages = prepared.pages
         methods = Counter(str(page.get("method") or "unknown") for page in pages)
         emit_safely(emitter, "extraction.document_opened", data={
