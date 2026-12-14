@@ -39,17 +39,53 @@ SCOPE_HEADING = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]|\d{1,2}[、.．])?\s*"
     r"(合并|合併|公司|母公司|本公司).{0,30}?(?:附注|附註|注释|註釋)(?:[（(]续[）)])?$"
 )
+_NOTE_NUMBER = r"[一二三四五六七八九十\d]{1,3}"
 PARENT_HEADING = re.compile(
-    r"^(?:附注|附註)?\s*(\d{1,2})(?:\s*[.．、]\s*|\s+)(.+)$"
+    rf"^(?:附注|附註)?\s*({_NOTE_NUMBER})(?:\s*[.．、]\s*|\s+)(.+)$"
 )
-CHILD_HEADING = re.compile(r"^[（(](\d{1,2})[）)]\s*(.+)$")
-NOTE_NUMBER_ONLY = re.compile(r"^(\d{1,2})\s*[.．、]?$")
+CHILD_HEADING = re.compile(
+    rf"^[（(]\s*({_NOTE_NUMBER})\s*[）)]\s*(.+)$"
+)
+NOTE_NUMBER_ONLY = re.compile(rf"^({_NOTE_NUMBER})\s*[.．、]?$")
 CHINESE_NUMERALS = {
     "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
     "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12, "十三": 13,
     "十四": 14, "十五": 15, "十六": 16, "十七": 17, "十八": 18,
     "十九": 19, "二十": 20,
 }
+GENERIC_NOTE_TITLES = {
+    "财务报表附注", "財務報表附註", "财务报表附注续", "財務報表附註續",
+    "财务报表项目附注", "财务报表项目注释", "财务报表附注及重要会计政策",
+}
+
+
+def _note_number(value: object) -> int | None:
+    text = str(value or "").strip()
+    if text.isdigit():
+        return int(text)
+    if text in CHINESE_NUMERALS:
+        return CHINESE_NUMERALS[text]
+    if "十" not in text:
+        return CHINESE_NUMERALS.get(text)
+    left, _, right = text.partition("十")
+    digits = {
+        "零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
+        "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+    }
+    tens = digits.get(left, 1) if left else 1
+    ones = digits.get(right, 0) if right else 0
+    return tens * 10 + ones
+
+
+def is_generic_note_title(value: object) -> bool:
+    text = _compact(value)
+    text = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "续", text)
+    if text in GENERIC_NOTE_TITLES:
+        return True
+    return bool(re.fullmatch(
+        r"(?:20\d{2}年度)?(?:财务报表附注|財務報表附註)(?:续|續)?",
+        text,
+    ))
 
 
 @dataclass
@@ -98,17 +134,23 @@ def _heading(line):
     raw = unicodedata.normalize("NFKC", str(line or ""))
     raw = re.sub(r"\s+", " ", raw).strip()
     text = _compact(raw)
-    if not text or "财务报表附注" in text or "財務報表附註" in text:
+    if (
+        not text
+        or "财务报表附注" in text
+        or "財務報表附註" in text
+        or is_generic_note_title(text)
+    ):
         return None
     if "年度" in text or "年报" in text or "年報" in text or "第十二节" in text:
         return None
     match = PARENT_HEADING.fullmatch(raw)
     if match is None:
         match = re.fullmatch(
-            r"(?:附注|附註)?(\d{1,2})([\u3400-\u9fff].*)",
+            rf"(?:附注|附註)?({_NOTE_NUMBER})([\u3400-\u9fff].*)",
             text,
         )
     if match:
+        number = _note_number(match.group(1))
         title = match.group(2).strip("：: ")
         title = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "", title).strip()
         compact_title = _compact(title)
@@ -118,18 +160,39 @@ def _heading(line):
             and re.search(r"[\u3400-\u9fff]", compact_title)
             and len(compact_title) <= 60
             and not amount_tokens(compact_title)
+            and not is_generic_note_title(compact_title)
         ):
-            return int(match.group(1)), title, "parent"
+            return number, title, "parent"
     match = CHILD_HEADING.fullmatch(text)
     if match:
+        number = _note_number(match.group(1))
         title = match.group(2).strip("：: ")
         title = re.sub(r"[（(]\s*(?:续|續)\s*[）)]", "", title).strip()
-        if title and re.search(r"[\u3400-\u9fffA-Za-z]", _compact(title)):
-            return int(match.group(1)), title, "child"
+        if (
+            number is not None
+            and title
+            and not is_generic_note_title(title)
+            and re.search(r"[\u3400-\u9fffA-Za-z]", _compact(title))
+        ):
+            return number, title, "child"
     match = NOTE_NUMBER_ONLY.fullmatch(text)
     if match:
-        return int(match.group(1)), "", "number_only"
+        return _note_number(match.group(1)), "", "number_only"
     return None
+
+
+def _has_unnumbered_table_anchor(following_lines) -> bool:
+    for item in following_lines[:8]:
+        text = _compact(item.text)
+        if re.search(
+            r"(?:20\d{2}\s*(?:年|[-/.])|期末余额|期末餘額|期初余额|"
+            r"期初餘額|账面价值|賬面價值|本年金额|上年金额)",
+            text,
+        ):
+            return True
+        if amount_tokens(item.text):
+            return False
+    return False
 
 
 def _unnumbered_title(line, following_lines) -> str:
@@ -155,6 +218,8 @@ def _unnumbered_title(line, following_lines) -> str:
     )
     if any(marker in title for marker in header_markers):
         return ""
+    if is_generic_note_title(title) or not _has_unnumbered_table_anchor(following_lines):
+        return ""
     numeric_following = sum(
         bool(amount_tokens(item.text))
         for item in following_lines
@@ -162,14 +227,20 @@ def _unnumbered_title(line, following_lines) -> str:
     return title if numeric_following >= 2 else ""
 
 
-def _unnumbered_heading(lines):
+def _unnumbered_headings(lines):
+    values = []
     for index, line in enumerate(lines[:-1]):
-        title = _unnumbered_title(line, lines[index + 1:index + 7])
+        title = _unnumbered_title(line, lines[index + 1:index + 9])
         if not title:
             continue
         identity = hashlib.sha256(normalize_text(title).encode("utf-8")).hexdigest()[:8]
-        return index, f"AUTO-{identity}", title
-    return None
+        values.append((index, f"AUTO-{identity}", title))
+    return values
+
+
+def _unnumbered_heading(lines):
+    values = _unnumbered_headings(lines)
+    return values[0] if values else None
 
 
 def _physical_reference(page_number, start, title):
@@ -277,6 +348,13 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
                 pending_number = None
                 parent_reference = ""
                 parent_title = ""
+                explicit_scope = _scope_from_line(line.text)
+                if explicit_scope:
+                    page_scope = explicit_scope
+                structure_records.append(_identity_record(
+                    "chapter_title", line.text, page, page_scope,
+                ))
+                continue
             parsed = _heading(line.text)
             if parsed is None and pending_number is not None:
                 title = _compact(line.text)
@@ -425,9 +503,7 @@ def _discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown"):
             ))
             pending_number = None
         if not heading_starts and allow_unnumbered:
-            unnumbered = _unnumbered_heading(lines)
-            if unnumbered is not None:
-                start, physical_reference, title = unnumbered
+            for start, physical_reference, title in _unnumbered_headings(lines):
                 identity = NoteIdentity(
                     chapter_scope=page_scope,
                     explicit_reference="",

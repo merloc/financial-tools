@@ -1,7 +1,12 @@
 import unittest
 
 from audit_core.contracts.document import DocumentPage
-from audit_core.extractor.notes import discover_note_heads, extract_note_tables
+from audit_core.extractor.notes import (
+    _heading,
+    discover_note_heads,
+    extract_note_tables,
+    is_generic_note_title,
+)
 
 
 def _word(text, x0, y0, width=120, height=15):
@@ -116,6 +121,74 @@ class P1NoteIdentityTests(unittest.TestCase):
         inherited = next(head for head in heads if head.page == 31)
         self.assertEqual("continuation", inherited.identity.status)
         self.assertEqual("page_continuation", inherited.identity.basis)
+
+    def test_heading_variants_and_generic_titles(self):
+        self.assertEqual((1, "货币资金", "parent"), _heading("1、货币资金"))
+        self.assertEqual((2, "其他应收款", "parent"), _heading("二.其他应收款"))
+        self.assertEqual((1, "子公司", "child"), _heading("(1)子公司"))
+        self.assertEqual((2, "合营企业", "child"), _heading("（二）合营企业"))
+        self.assertEqual((23, "分部信息", "parent"), _heading("二十三.分部信息"))
+        self.assertTrue(is_generic_note_title("财务报表附注（续）"))
+        self.assertIsNone(_heading("1.财务报表附注（续）"))
+
+    def test_two_unnumbered_note_tables_on_one_page_are_split(self):
+        page = _page(40, [
+            _word("2025年度财务报表附注（续）", 220, 15, 330, 20),
+            _word("七、合并财务报表主要项目注释", 220, 45, 320, 18),
+            _word("货币资金", 70, 75, 120, 18),
+            _word("2025年12月31日", 450, 105, 120),
+            _word("2024年12月31日", 620, 105, 120),
+            _word("库存现金", 70, 135, 100),
+            _word("100", 470, 135, 60),
+            _word("90", 640, 135, 60),
+            _word("银行存款", 70, 170, 100),
+            _word("1,000", 470, 170, 60),
+            _word("900", 640, 170, 60),
+            _word("合计", 70, 205, 60),
+            _word("1,100", 470, 205, 60),
+            _word("990", 640, 205, 60),
+            _word("买入返售金融资产", 70, 245, 180, 18),
+            _word("2025年12月31日", 450, 275, 120),
+            _word("2024年12月31日", 620, 275, 120),
+            _word("债券", 70, 305, 80),
+            _word("500", 470, 305, 60),
+            _word("400", 640, 305, 60),
+            _word("银行间市场", 70, 340, 120),
+            _word("300", 470, 340, 60),
+            _word("250", 640, 340, 60),
+            _word("合计", 70, 375, 60),
+            _word("800", 470, 375, 60),
+            _word("650", 640, 375, 60),
+        ], "2025年度财务报表附注（续）\n七、合并财务报表主要项目注释")
+        heads = discover_note_heads([page], [40], fallback_scope="合并")
+
+        self.assertEqual(
+            ["货币资金", "买入返售金融资产"],
+            [head.title for head in heads],
+        )
+        self.assertTrue(all(head.reference == "" for head in heads))
+        self.assertEqual(2, len({head.physical_reference for head in heads}))
+
+        tables, _, diagnostics = extract_note_tables(
+            [page], [40], fallback_scope="合并",
+            default_currency="人民币", default_unit="百万元",
+        )
+        self.assertEqual(2, len(tables))
+        self.assertEqual(
+            ["货币资金", "买入返售金融资产"],
+            [table.title for table in tables],
+        )
+        self.assertEqual(2, len({table.id for table in tables}))
+        self.assertEqual([40], diagnostics["multi_table_note_pages"])
+        for table in tables:
+            self.assertEqual(2, len(table.columns))
+            self.assertEqual(
+                [2025, 2024],
+                [int(column.period["year"]) for column in table.columns],
+            )
+            self.assertFalse(
+                str(table.evidence[0].get("note_reference") or "").startswith("AUTO-")
+            )
 
 
 if __name__ == "__main__":
