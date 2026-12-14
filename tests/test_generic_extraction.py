@@ -5,7 +5,7 @@ from pathlib import Path
 
 from audit_core.contracts.document import DocumentPage, GenericExtractionResult
 from audit_core.extractor import GenericExtractionPipeline
-from audit_core.extractor.grid import build_table_grids
+from audit_core.extractor.grid import _data_groups, build_table_grids, visual_lines
 from audit_core.extractor.facts import row_note_reference
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +26,62 @@ class StubTerminology:
 
 
 class GenericExtractionTests(unittest.TestCase):
+    def test_adjacent_9_8pt_amount_rows_and_headers_remain_separate(self):
+        words = [
+            _word("合并利润表", 250, 30, 240, 20),
+            _word("单位：人民币百万元", 380, 60, 220, 12),
+            _word("项目", 70, 82, 60, 12),
+            _word("2025年12月31日", 430, 82, 120, 12),
+            _word("2024年12月31日", 570, 82, 120, 12),
+            _word("保险服务收入", 70, 120, 110, 10),
+            _word("1,200", 480, 120, 70, 10),
+            _word("保险服务费用", 70, 129.8, 110, 10),
+            _word("800", 480, 129.8, 70, 10),
+            _word("投资回报", 70, 139.6, 80, 10),
+            _word("400", 480, 139.6, 70, 10),
+        ]
+        page = DocumentPage(
+            page_number=1, raw="合并利润表", width=1000, height=841.89,
+            method="pdf-text", confidence=0.95, words=words,
+        )
+        grammar = json.loads((ROOT / "config" / "generic_table_grammar.json").read_text(encoding="utf-8"))
+        lines = visual_lines(page, grammar)
+        groups = _data_groups(lines, grammar)
+        self.assertEqual(
+            ["保险服务收入", "保险服务费用", "投资回报"],
+            [label for _line, label in groups],
+        )
+        self.assertFalse(any("2025年12月31日" in label for _line, label in groups))
+        self.assertFalse(any("单位" in label for _line, label in groups))
+
+    def test_prior_total_label_does_not_replace_a_current_row_label(self):
+        words = [
+            _word("合并资产负债表", 250, 30, 240, 20),
+            _word("项目", 70, 62, 60, 12),
+            _word("2025年", 480, 62, 70, 12),
+            _word("2024年", 630, 62, 70, 12),
+            _word("合计", 70, 94, 60, 12),
+            _word("保险服务收入", 70, 118, 110, 12),
+            _word("1,200", 480, 118, 70, 12),
+            _word("900", 630, 118, 70, 12),
+            _word("保险服务费用", 70, 140, 110, 12),
+            _word("800", 480, 140, 70, 12),
+            _word("600", 630, 140, 70, 12),
+            _word("其他资产", 70, 162, 80, 12),
+            _word("100", 480, 162, 70, 12),
+            _word("90", 630, 162, 70, 12),
+        ]
+        page = DocumentPage(
+            page_number=1, raw="合并资产负债表", width=1000, height=841.89,
+            method="pdf-text", confidence=0.95, words=words,
+        )
+        grammar = json.loads((ROOT / "config" / "generic_table_grammar.json").read_text(encoding="utf-8"))
+        groups = _data_groups(visual_lines(page, grammar), grammar)
+        labels = [label for _line, label in groups]
+        self.assertIn("保险服务收入", labels)
+        self.assertIn("保险服务费用", labels)
+        self.assertNotIn("合计保险服务收入", labels)
+
     def test_coordinate_grid_binds_period_scope_unit_and_facts(self):
         words = [
             _word("合并资产负债表", 250, 40, 240, 22),

@@ -26,6 +26,10 @@ from .headers import bind_header, classify_statement, find_title_line, normalize
 from .table_context import bind_table_context
 
 YEAR_ONLY = re.compile(r"\s*20\d{2}\s*年?\s*")
+FOOTER_OR_TITLE = re.compile(
+    r"^(?:.*(?:有限公司|股份有限公司).*(?:年報|年报|年度报告|年度報告)(?:\d+)?|"
+    r"(?:for)?the?yearended.*|notes?\$?[’']?000.*|.*(?:页|頁|page)\d+)$"
+)
 
 
 @dataclass
@@ -137,7 +141,10 @@ def visual_lines(page, grammar):
     width = float(page.width or 0)
     height = float(page.height or 0)
     if words:
-        tolerance = max(2.5, height * float(grammar["geometry"]["line_y_tolerance_ratio"]))
+        tolerance = max(
+            2.5,
+            min(6.0, height * float(grammar["geometry"]["line_y_tolerance_ratio"])),
+        )
         groups = []
         for word in sorted(words, key=lambda item: ((item.get("bbox") or [0, 0, 0, 0])[1], (item.get("bbox") or [0, 0, 0, 0])[0])):
             bbox = word.get("bbox")
@@ -268,6 +275,25 @@ def _is_note_header_line(line, amounts):
     )
 
 
+def _is_table_metadata_line(line):
+    compact = normalize_text(line.text)
+    return bool(
+        not compact
+        or FOOTER_OR_TITLE.fullmatch(compact)
+        or compact in {"项目", "項目", "附注", "附註", "单位", "單位"}
+        or compact.startswith(("单位:", "單位:"))
+    )
+
+
+def _line_has_independent_label(line, amounts):
+    for amount in amounts:
+        candidate = _label_from_line(line, amount)
+        compact = normalize_text(candidate)
+        if candidate and re.search(r"[\u3400-\u9fffA-Za-z]", compact):
+            return True
+    return False
+
+
 def _data_groups(lines, grammar=None):
     groups = []
     previous_label_line = None
@@ -279,9 +305,14 @@ def _data_groups(lines, grammar=None):
                 or _is_split_date_header(line, amounts)
             )
         )
+        note_header = bool(amounts and _is_note_header_line(line, amounts))
+        if date_header or note_header or _is_table_metadata_line(line):
+            previous_label_line = None
+            continue
+        current_has_label = bool(amounts and _line_has_independent_label(line, amounts))
         reusable_label = False
         reusable_amounts = []
-        if previous_label_line is not None and amounts:
+        if previous_label_line is not None and amounts and not current_has_label:
             prior_text = normalize_text(previous_label_line.text)
             terminal_label = prior_text in {
                 "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
@@ -300,13 +331,15 @@ def _data_groups(lines, grammar=None):
                 and not re.match(r"^\d+[.．、]", prior_text)
                 and (terminal_label or row_role in {"total", "subtotal"})
             )
-        if amounts and (date_header or _is_note_header_line(line, amounts)):
-            if not reusable_label:
-                previous_label_line = None
-                continue
         if not amounts:
-            if re.search(r"[\u3400-\u9fffA-Za-z]", line.text) and len(normalize_text(line.text)) <= 80:
+            if (
+                not _is_table_metadata_line(line)
+                and re.search(r"[\u3400-\u9fffA-Za-z]", line.text)
+                and len(normalize_text(line.text)) <= 80
+            ):
                 previous_label_line = line
+            else:
+                previous_label_line = None
             continue
         amount_start = 0
         label = ""
@@ -335,7 +368,7 @@ def _data_groups(lines, grammar=None):
                     break
             data_amounts = amounts[amount_start:] if label else amounts
             group = line
-        if not label and previous_label_line is not None:
+        if not label and previous_label_line is not None and not current_has_label:
             label = re.sub(r"\s+", "", previous_label_line.text).strip(" |:：-—_")
             group = GridLine(index=line.index, text=previous_label_line.text + " " + line.text,
                              bbox=_union_bbox(previous_label_line.bbox, line.bbox),
@@ -489,7 +522,12 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
     data_groups = _data_groups(lines[start:], grammar)
     amount_rows = [(line, label) for line, label in data_groups]
     if not amount_rows:
-        return None, "no_numeric_rows"
+        reason = (
+            "too_few_numeric_rows"
+            if any(_line_amount_tokens(line) for line in lines[start:])
+            else "no_numeric_rows"
+        )
+        return None, reason
     first_data_index = next((i for i, line in enumerate(lines[start:]) if line.index == amount_rows[0][0].index), 0)
     header_lines = lines[start:start + first_data_index]
     tokens_by_line = [(line.index, _line_amount_tokens(line)) for line, _ in amount_rows]
