@@ -137,8 +137,10 @@ class TaskService:
             raise FileNotFoundError("任务不存在")
         try:
             if cache_path.is_file() and cache_path.stat().st_mtime >= task_path.stat().st_mtime:
-                return read_json(cache_path)
-        except OSError:
+                cached = read_json(cache_path)
+                if "queue" in cached:
+                    return cached
+        except (OSError, ValueError, json.JSONDecodeError):
             pass
         task = self.get(task_id)
         snapshot = view_snapshot(task)
@@ -155,12 +157,14 @@ class TaskService:
                 task_id = task_path.stem
                 summary_path = self._sidecar(TASK_INDEX_DIR, task_id)
                 try:
+                    summary = None
                     if summary_path.is_file() and summary_path.stat().st_mtime >= task_path.stat().st_mtime:
-                        summary = read_json(summary_path)
-                    else:
+                        cached_summary = read_json(summary_path)
+                        if "queue" in cached_summary:
+                            summary = cached_summary
+                    if summary is None:
                         task = read_json(task_path)
                         summary = task_summary(task)
-                        _atomic_json(task_path, task)
                         _atomic_json(summary_path, summary)
                         snapshot = view_snapshot(task)
                         if snapshot is not None:

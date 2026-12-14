@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import unittest
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +31,18 @@ class ProcessingSchedulerTests(unittest.TestCase):
         self.assertTrue(config.enabled)
         self.assertEqual(1, config.max_active_tasks)
         self.assertEqual(2, config.max_global_ocr_processes)
+
+    def test_legacy_task_index_is_rebuilt_with_queue_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = TaskService(root / "tasks", current_version="test")
+            task = self.make_task(tasks, "legacy.pdf")
+            index = root / "tasks" / ".task-index" / f"{task['id']}.json"
+            legacy = json.loads(index.read_text(encoding="utf-8"))
+            legacy.pop("queue", None)
+            index.write_text(json.dumps(legacy), encoding="utf-8")
+            summaries = tasks.list_summaries()
+            self.assertEqual("waiting", summaries[0]["queue"]["state"])
 
     def make_task(self, tasks, name):
         return tasks.create(
