@@ -126,6 +126,28 @@ class TerminologyTests(unittest.TestCase):
             term = next(item for item in store.entries if item["id"] == concept_id)
             self.assertIn("现金流量表", term["statements"])
 
+    def test_default_terminology_has_production_aliases_without_overlay(self):
+        store = TerminologyStore.load(DEFAULT, Path("/nonexistent/terminology.overrides.json"))
+        cases = {
+            "营业收入合计": "pl-revenue",
+            "保险服务收入合计": "pl-insurance-revenue",
+            "保险服务费用小计": "pl-insurance-service-expense",
+            "营业总支出": "pl-operating-expenses",
+            "投资活动使用的现金流量净额": "cf-investing-net-cash",
+            "现金及现金等价物的年末余额": "cf-ending-cash",
+            "现金及现金等价物的年初余额": "cf-beginning-cash",
+            "权益法下不可转损益的其他综合收益":
+                "pl-oci-equity-method-nonreclassifiable",
+            "承保财务损失": "pl-insurance-finance-result",
+        }
+        for label, concept_id in cases.items():
+            with self.subTest(label=label):
+                matched_id, _name, _basis, reasons = _match_concept(
+                    store, label, "附注", "保险",
+                )
+                self.assertEqual(concept_id, matched_id)
+                self.assertEqual([], reasons)
+
     def test_default_vocabulary_rejects_duplicate_aliases(self):
         data = json.loads(DEFAULT.read_text(encoding="utf-8"))
         data["terms"][0]["aliases"].append(data["terms"][0]["aliases"][0])
