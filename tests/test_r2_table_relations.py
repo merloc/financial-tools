@@ -903,7 +903,7 @@ class R2TableRelationTests(unittest.TestCase):
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
             row=0, note_reference="9", label="货币资金",
         )
-        producer = DataOrganizerProducer()
+        producer = DataOrganizerProducer(profile="legacy")
         envelope = producer.produce(ProcessingContext(
             task_id="task",
             source={"id": "src", "name": "sample.pdf", "status": "done"},
@@ -962,7 +962,7 @@ class R2TableRelationTests(unittest.TestCase):
             for index, concept in enumerate(("bs-cash", "bs-inventory", "bs-loan"))
         ]
 
-        envelope = DataOrganizerProducer().produce(ProcessingContext(
+        envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
             task_id="task",
             source={"id": "src", "name": "sample.pdf", "status": "done"},
             stage="reconciliation",
@@ -1004,7 +1004,7 @@ class R2TableRelationTests(unittest.TestCase):
             "bs-cash", 100, fact_id="main", table_id="MAIN-BS",
             row=0, note_reference="9", label="货币资金",
         )
-        envelope = DataOrganizerProducer().produce(ProcessingContext(
+        envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
             task_id="task",
             source={"id": "src", "name": "sample.pdf", "status": "done"},
             stage="reconciliation",

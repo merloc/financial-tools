@@ -384,7 +384,7 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
     def test_data_organizer_implements_result_producer_without_reading_pdf(self):
         facts = [fact("bs-assets-total", 100), fact("bs-liabilities-total", 60),
                  fact("bs-equity-total", 40), fact("bs-liabilities-equity", 100)]
-        producer = DataOrganizerProducer()
+        producer = DataOrganizerProducer(profile="legacy")
         self.assertIsInstance(producer, ResultProducer)
         envelope = producer.produce(ProcessingContext(
             task_id="task", source={"id": "src", "name": "sample.pdf", "status": "done"},
@@ -461,8 +461,10 @@ class Phase1NoteAndProducerTests(unittest.TestCase):
             self.assertEqual("done", view.sources[0].status)
             self.assertEqual(100, view.sources[0].progress["percent"])
             book = load_workbook(io.BytesIO(app.EXPORT_SERVICE.export_xlsx(persisted, "full", {})))
-            self.assertIn("数字核对", book.sheetnames)
-            self.assertIn("合理性分析", book.sheetnames)
+            self.assertIn("检查汇总", book.sheetnames)
+            self.assertIn("L1-主表内部核对", book.sheetnames)
+            self.assertIn("L2-主表附注核对", book.sheetnames)
+            self.assertIn("L3-附注内部核对", book.sheetnames)
 
 
 if __name__ == "__main__":

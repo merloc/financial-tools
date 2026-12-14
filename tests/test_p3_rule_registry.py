@@ -90,7 +90,7 @@ class P3RuleRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_executable_rules(definitions, rules)
 
-    def test_default_production_rules_come_from_catalog_not_legacy_loader(self):
+    def test_legacy_production_rules_come_from_catalog_not_legacy_loader(self):
         facts = [
             fact("bs-assets-total", 100),
             fact("bs-liabilities-total", 60),
@@ -100,7 +100,7 @@ class P3RuleRegistryTests(unittest.TestCase):
             "audit_core.organizer.pipeline.load_relation_rules",
             side_effect=AssertionError("legacy loader must not run by default"),
         ):
-            envelope = DataOrganizerProducer().produce(ProcessingContext(
+            envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
                 task_id="task",
                 source={"id": "source", "name": "sample.pdf"},
                 fact_collection=FactCollection(facts),
@@ -117,7 +117,7 @@ class P3RuleRegistryTests(unittest.TestCase):
             fact("bs-liabilities-total", 60),
             fact("bs-equity-total", 40),
         ]
-        envelope = DataOrganizerProducer().produce(ProcessingContext(
+        envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
             task_id="task",
             source={"id": "source", "name": "sample.pdf"},
             fact_collection=FactCollection(facts),
@@ -155,7 +155,7 @@ class P3RuleRegistryTests(unittest.TestCase):
             fact("bs-liabilities-total", 60),
             fact("bs-equity-total", 40),
         ]
-        envelope = DataOrganizerProducer().produce(ProcessingContext(
+        envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
             task_id="a" * 32,
             source={"id": "source", "name": "sample.pdf"},
             fact_collection=FactCollection(facts),
@@ -245,7 +245,7 @@ class P3RuleRegistryTests(unittest.TestCase):
                 "table_id": "NOTE",
             },
         })
-        envelope = DataOrganizerProducer().produce(ProcessingContext(
+        envelope = DataOrganizerProducer(profile="legacy").produce(ProcessingContext(
             task_id="task",
             source={"id": "source", "name": "sample.pdf"},
             fact_collection=FactCollection([detail_a, detail_b, total]),

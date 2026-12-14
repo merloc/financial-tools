@@ -57,8 +57,14 @@ class ExecutionStrategyTests(unittest.TestCase):
         self.assertEqual(1, levels["L1"]["generated"])
         self.assertEqual(0, levels["L1"]["not_verifiable"])
 
-    def test_legacy_profile_remains_default(self):
+    def test_achieve_profile_is_default(self):
         envelope = produce(None)
+        self.assertEqual("achieve", envelope.metadata["execution_profile"])
+        self.assertNotIn("reconciliation_items", envelope.coverage)
+        self.assertIn("verification", envelope.coverage)
+
+    def test_legacy_profile_remains_explicitly_selectable(self):
+        envelope = produce("legacy")
         self.assertEqual("legacy", envelope.metadata["execution_profile"])
         self.assertIn("reconciliation_items", envelope.coverage)
 
