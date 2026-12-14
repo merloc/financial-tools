@@ -217,13 +217,27 @@ class ProcessingScheduler:
             self._thread.start()
             self._condition.notify_all()
 
-    def stop(self, *, wait: bool = False, timeout: float = 5.0) -> None:
+    def stop(self, *, wait: bool = True, timeout: float = 5.0) -> None:
+        """Stop admission and optionally wait for the dispatcher and workers.
+
+        Waiting is the safe default for tests and embedding callers: an active
+        worker may still be updating task sidecars when shutdown returns.  The
+        application can opt into a non-blocking shutdown with ``wait=False``.
+        """
         with self._condition:
             self._stopping = True
             self._condition.notify_all()
             thread = self._thread
         if wait and thread is not None:
             thread.join(timeout)
+        if wait:
+            deadline = time.monotonic() + max(0.0, timeout)
+            with self._condition:
+                while self._active:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._condition.wait(remaining)
         with self._condition:
             self._running = False
             self._thread = None
