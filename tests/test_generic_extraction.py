@@ -118,7 +118,7 @@ class GenericExtractionTests(unittest.TestCase):
         self.assertTrue(result.facts[0].evidence["amount_source"])
         self.assertTrue(result.facts[0].evidence["region_id"])
 
-    def test_headerless_amounts_stay_pending_not_facts(self):
+    def test_headerless_amounts_enter_factbook_without_dimensions(self):
         words = [
             _word("项目", 70, 40, 60, 14),
             _word("货币资金", 70, 90, 110, 14), _word("1,200", 480, 90, 70, 14), _word("1,100", 630, 90, 70, 14),
@@ -127,15 +127,19 @@ class GenericExtractionTests(unittest.TestCase):
         ]
         page = DocumentPage(page_number=2, width=1000, height=500, method="pdf-text",
                             confidence=0.95, words=words)
-        result = GenericExtractionPipeline(StubTerminology()).run(pages=[page])
+        result = GenericExtractionPipeline(StubTerminology()).run(
+            pages=[page], source={"sha256": "source-hash"},
+        )
         self.assertEqual(1, len(result.tables))
-        self.assertEqual([], result.facts)
-        self.assertEqual(6, len(result.pending_items))
-        reasons = set(reason for item in result.pending_items for reason in item.reasons)
-        self.assertIn("period_unbound", reasons)
-        self.assertIn("scope_unbound", reasons)
-        self.assertIn("unit_unbound", reasons)
-        self.assertIn("statement_title_unbound", reasons)
+        self.assertEqual(6, len(result.facts))
+        self.assertEqual([], result.pending_items)
+        self.assertTrue(all(fact.readiness.structure_ready for fact in result.facts))
+        self.assertTrue(all(not fact.readiness.rule_ready for fact in result.facts))
+        self.assertTrue(all("period" in fact.readiness.missing_fields for fact in result.facts))
+        self.assertTrue(all("unit" in fact.readiness.missing_fields for fact in result.facts))
+        self.assertTrue(all(
+            "statement_type" in fact.readiness.missing_fields for fact in result.facts
+        ))
 
     def test_docx_table_rows_use_explicit_cells(self):
         pages = [
@@ -151,7 +155,9 @@ class GenericExtractionTests(unittest.TestCase):
             DocumentPage(None, node_type="table_row", table_index=0, row_index=4,
                          cells=["营业收入", "1,000", "900"], method="python-docx"),
         ]
-        result = GenericExtractionPipeline(StubTerminology()).run(pages=pages)
+        result = GenericExtractionPipeline(StubTerminology()).run(
+            pages=pages, source={"sha256": "source-hash"},
+        )
         self.assertEqual(1, len(result.tables))
         table = result.tables[0]
         self.assertEqual("利润表", table.statement_type)

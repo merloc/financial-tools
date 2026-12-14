@@ -4,7 +4,16 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
+from audit_core.facts import (
+    AmountFact,
+    FactReadiness,
+    MAIN_STATEMENTS,
+    Period,
+    READINESS_OBSERVED,
+    READINESS_RULE,
+    READINESS_SEMANTIC,
+    READINESS_STRUCTURE,
+)
 from audit_core.semantics.terminology import TerminologyStore
 
 from audit_core.contracts.document import (
@@ -470,7 +479,7 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 binding=binding,
             )
             cells.append(cell)
-            if status != "bound":
+            if status != "bound" and not _fact_eligible(cell):
                 pending.append(PendingAmount(
                     table_id=table.id, page=cell.page, row=row.index, column=cell.column,
                     label=row.label, raw_amount=grid_cell.raw_text, reasons=reasons,
@@ -557,11 +566,106 @@ def binding_diagnostics(cells, pending, tables=None):
     }
 
 
+def _fact_eligible(cell, document_sha256: str | None = None) -> bool:
+    if cell.value is None or not str(cell.raw_amount or "").strip():
+        return False
+    if (
+        {"invalid_amount", "source_conflict", "column_alignment_uncertain"}
+        .intersection(cell.reasons)
+    ):
+        return False
+    if document_sha256 is not None and not document_sha256:
+        return False
+    return bool(cell.table_id and cell.row is not None and cell.column is not None)
+
+
+def _cell_readiness(cell, table, document_sha256: str) -> FactReadiness:
+    statement_type = str(table.statement_type if table else "").strip()
+    canonical_concept = (
+        bool(cell.concept_id)
+        and cell.concept_kind not in {"contextual_role", "unresolved"}
+    )
+    conflict = "dimension_conflict" in cell.reasons
+
+    def status(present: bool, *, optional: bool = False,
+               conflicted: bool = False) -> str:
+        if conflicted:
+            return "conflict"
+        if present:
+            return "bound"
+        return "optional_missing" if optional else "missing"
+
+    field_status = {
+        "raw_amount": status(bool(cell.raw_amount)),
+        "value": status(cell.value is not None),
+        "document_sha256": status(bool(document_sha256)),
+        "location": status(cell.page is not None or bool(cell.table_id)),
+        "source_type": "bound",
+        "table_id": status(bool(cell.table_id)),
+        "row_index": status(cell.row is not None),
+        "column_index": status(cell.column is not None),
+        "bbox": status(bool(cell.bbox), optional=True),
+        "row_role": status(bool(cell.row_role), optional=True),
+        "parent_row": status(cell.parent_row is not None, optional=True),
+        "period": status(bool((cell.period or {}).get("year")), conflicted=conflict),
+        "scope": status(
+            bool(cell.scope and cell.scope != "unknown"), conflicted=conflict,
+        ),
+        "currency": status(bool(cell.currency), conflicted=conflict),
+        "unit": status(bool(cell.unit), conflicted=conflict),
+        "statement_type": status(
+            bool(statement_type and statement_type != "未知表格"),
+        ),
+        "concept_id": status(canonical_concept),
+        "measure_role": status(
+            bool(cell.role and cell.role != "unknown"),
+            conflicted=conflict,
+        ),
+        "note_reference": status(bool(cell.note_reference), optional=True),
+    }
+    missing_fields = tuple(
+        name for name, value in field_status.items() if value == "missing"
+    )
+    structure_ready = (
+        field_status["value"] == "bound"
+        and field_status["location"] == "bound"
+        and field_status["source_type"] == "bound"
+        and field_status["table_id"] == "bound"
+        and field_status["row_index"] == "bound"
+        and field_status["column_index"] == "bound"
+    )
+    dimensions_ready = all(
+        field_status[name] == "bound"
+        for name in ("period", "scope", "currency", "unit")
+    )
+    semantic_ready = (
+        structure_ready
+        and dimensions_ready
+        and field_status["statement_type"] == "bound"
+        and field_status["concept_id"] == "bound"
+    )
+    rule_ready = semantic_ready and field_status["measure_role"] == "bound"
+    level = (
+        READINESS_RULE if rule_ready
+        else READINESS_SEMANTIC if semantic_ready
+        else READINESS_STRUCTURE if structure_ready
+        else READINESS_OBSERVED
+    )
+    return FactReadiness(
+        level=level,
+        field_status=field_status,
+        missing_fields=missing_fields,
+        structure_ready=structure_ready,
+        semantic_ready=semantic_ready,
+        rule_ready=rule_ready,
+    )
+
+
 def facts_from_cells(cells, document_sha256, entity="", tables=None):
     table_by_id = {table.id: table for table in (tables or [])}
     facts = []
     for cell in cells:
-        if cell.status != "bound" or cell.value is None:
+        if not _fact_eligible(cell, document_sha256):
             continue
         table = table_by_id.get(cell.table_id)
         period = _period_object(cell.period)
@@ -578,7 +682,7 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
             location=f"generic-table:{cell.table_id}:row:{cell.row}:column:{cell.column}",
             entity=entity or "unknown",
             scope=cell.scope,
-            concept_id=cell.concept_id or cell.concept_name,
+            concept_id=cell.concept_id or "",
             period=period,
             measure_role=cell.role,
             currency=cell.currency,
@@ -587,6 +691,7 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
             source_path=(cell.table_id, f"row:{cell.row}", f"column:{cell.column}"),
             method=cell.method,
             confidence=cell.confidence,
+            readiness=_cell_readiness(cell, table, document_sha256),
             evidence={
                 "raw_label": cell.label,
                 "standard_label": cell.concept_name,
@@ -620,6 +725,8 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "concept_match_basis": cell.concept_match_basis,
                 "concept_kind": cell.concept_kind,
                 "binding_kind": cell.binding_kind,
+                "binding_status": cell.status,
+                "binding_reasons": list(cell.reasons),
                 "row_role": cell.row_role,
                 "row_level": cell.row_level,
                 "parent_row": cell.parent_row,

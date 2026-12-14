@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.results import CheckResult, NOTE_RECONCILIATION
-from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_is_rule_ready
 from audit_core.note_refs import parse_reference
 
 from .fact_book import FactBook, FactKey, FactSelection, period_label
@@ -115,6 +115,8 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
     gaps: list[dict[str, Any]] = []
     linked_main_ids: set[str] = set()
     for note_fact in book.facts:
+        if not fact_is_rule_ready(note_fact):
+            continue
         links = list(note_fact.evidence.get("note_links") or [])
         if not links:
             links = [{"main_fact_id": main_id} for main_id in note_fact.evidence.get("linked_main_fact_ids") or []]
@@ -124,7 +126,7 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
         for link in links:
             main_id = str(link.get("main_fact_id") or "")
             main_fact = book.get(str(main_id))
-            if main_fact is None:
+            if main_fact is None or not fact_is_rule_ready(main_fact):
                 gaps.append({
                     "kind": "note_link",
                     "note_reference": note_reference,
@@ -147,6 +149,8 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
     # reference is either checked or represented as an explicit gap.
     seen: set[FactKey] = set()
     for main_fact in book.facts:
+        if not fact_is_rule_ready(main_fact):
+            continue
         statement = str(main_fact.evidence.get("statement_type") or "")
         note_reference = str(main_fact.evidence.get("note_reference") or "").strip()
         if statement not in MAIN_STATEMENTS or not note_reference:
@@ -169,6 +173,7 @@ def evaluate_notes(book: FactBook, *, source_id: str, source_name: str,
             note_reference=parent_reference or note_reference,
             note_child_reference=child_reference,
             measure_role="note_total",
+            rule_ready_only=True,
         )
         candidate_decisions.extend(decision for selection in (main, note)
                                    for decision in selection.decisions)
@@ -194,6 +199,8 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
     checks: list[CheckResult] = []
     candidate_decisions: list[Any] = []
     for total in book.facts:
+        if not fact_is_rule_ready(total):
+            continue
         if total.measure_role != "note_total":
             continue
         component_ids = [str(item) for item in total.evidence.get("component_fact_ids") or []]
@@ -203,6 +210,8 @@ def evaluate_note_internal(book: FactBook, *, source_id: str, source_name: str,
         if any(item is None for item in components):
             continue
         component_facts = [item for item in components if item is not None]
+        if any(not fact_is_rule_ready(item) for item in component_facts):
+            continue
         if any(item.measure_role not in {"note_detail", "note_subtotal"} for item in component_facts):
             continue
         calculated = sum((item.value for item in component_facts), Decimal(0))

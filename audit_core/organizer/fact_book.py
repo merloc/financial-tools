@@ -11,6 +11,7 @@ from audit_core.facts import (
     FactCollection,
     Period,
     UNKNOWN,
+    fact_is_rule_ready,
 )
 from audit_core.note_refs import parse_reference
 
@@ -146,8 +147,11 @@ class FactBook:
                note_child_reference: str | None = None,
                page: int | None = None,
                min_confidence: float | None = None,
-               measure_role: str | None = None) -> FactSelection:
+               measure_role: str | None = None,
+               rule_ready_only: bool = False) -> FactSelection:
         candidates = list(self._by_key.get(key, ()))
+        if rule_ready_only:
+            candidates = [fact for fact in candidates if fact_is_rule_ready(fact)]
         filters = {
             "source_table_id": source_table_id,
             "note_reference": note_reference,
@@ -155,6 +159,7 @@ class FactBook:
             "page": page,
             "min_confidence": min_confidence,
             "measure_role": measure_role,
+            "rule_ready_only": rule_ready_only,
         }
         if source_table_id is not None:
             candidates = [fact for fact in candidates

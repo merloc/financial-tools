@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 from audit_core.config import load_config
 from audit_core.contracts.results import CheckResult, NUMERIC_RECONCILIATION
-from audit_core.facts import AmountFact
+from audit_core.facts import AmountFact, fact_is_rule_ready
 
 from .fact_book import FactBook, FactKey, FactSelection, period_label
 
@@ -115,7 +115,7 @@ def _operand_selections(book: FactBook, rule: dict[str, Any], target_key: FactKe
         currency=target_key.currency,
         unit=target_key.unit,
         concept_id=str(operand["concept"]),
-    )) for operand in rule["operands"]]
+    ), rule_ready_only=True) for operand in rule["operands"]]
 
 
 def _build_check(rule: dict[str, Any], target: FactSelection,
@@ -226,6 +226,8 @@ def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
         statement = str(rule["statement"])
         target_concept = str(rule["target"])
         for fact in book.facts:
+            if not fact_is_rule_ready(fact):
+                continue
             if str(fact.evidence.get("statement_type") or "") != statement:
                 continue
             key = book.key_for(fact)
@@ -238,7 +240,7 @@ def evaluate_relations(book: FactBook, rules: Iterable[dict[str, Any]], *,
             if marker in seen:
                 continue
             seen.add(marker)
-            target = book.unique(key)
+            target = book.unique(key, rule_ready_only=True)
             operands = _operand_selections(book, rule, key)
             candidate_decisions.extend(decision for selection in (target, *operands)
                                        for decision in selection.decisions)

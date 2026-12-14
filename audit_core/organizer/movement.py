@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.results import CheckResult, REASONABLENESS
-from audit_core.facts import MAIN_STATEMENTS, AmountFact
+from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_is_rule_ready
 
 from .fact_book import FactBook, FactKey, period_label, period_sort_value
 from .relations import _decimal, _fact_evidence, _result_key
@@ -81,6 +81,8 @@ def evaluate_movements(book: FactBook, *, source_id: str, source_name: str,
     groups: dict[tuple[str, str, str, str, str], dict[str, FactKey]] = defaultdict(dict)
     sort_values: dict[str, str] = {}
     for fact in book.facts:
+        if not fact_is_rule_ready(fact):
+            continue
         statement = str(fact.evidence.get("statement_type") or "")
         if statement not in MAIN_STATEMENTS:
             continue
@@ -96,8 +98,8 @@ def evaluate_movements(book: FactBook, *, source_id: str, source_name: str,
         ordered = sorted(periods.values(),
                          key=lambda key: (sort_values.get(key.period, ""), key.period))
         for prior_key, current_key in zip(ordered, ordered[1:]):
-            prior = book.unique(prior_key)
-            current = book.unique(current_key)
+            prior = book.unique(prior_key, rule_ready_only=True)
+            current = book.unique(current_key, rule_ready_only=True)
             candidate_decisions.extend(list(prior.decisions) + list(current.decisions))
             if prior.fact is None or current.fact is None:
                 continue
