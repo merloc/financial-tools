@@ -304,7 +304,16 @@ class TaskService:
         tasks = []
         with self.lock:
             for path in self.tasks_dir.glob("*.json"):
+                task_id = path.stem
+                summary_path = self._sidecar(TASK_INDEX_DIR, task_id)
                 try:
+                    if (
+                        summary_path.is_file()
+                        and summary_path.stat().st_mtime >= path.stat().st_mtime
+                    ):
+                        summary = read_json(summary_path)
+                        if summary.get("status") not in ("queued", "processing"):
+                            continue
                     task = read_json(path)
                 except (OSError, ValueError, json.JSONDecodeError):
                     continue

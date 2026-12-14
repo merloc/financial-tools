@@ -9,6 +9,7 @@ from application.processing_scheduler import (
     ProcessingScheduler,
     ResourceSnapshot,
     SchedulerConfig,
+    load_scheduler_config,
 )
 from application.task_service import TaskService
 
@@ -24,6 +25,12 @@ def good_resource(_path):
 
 
 class ProcessingSchedulerTests(unittest.TestCase):
+    def test_repository_scheduler_config_is_conservative(self):
+        config = load_scheduler_config(Path(__file__).resolve().parents[1])
+        self.assertTrue(config.enabled)
+        self.assertEqual(1, config.max_active_tasks)
+        self.assertEqual(2, config.max_global_ocr_processes)
+
     def make_task(self, tasks, name):
         return tasks.create(
             [{"id": name, "name": name, "stored": name, "status": "queued"}],

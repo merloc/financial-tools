@@ -221,10 +221,12 @@ class Phase2BArchitectureTests(unittest.TestCase):
                 "id": "source", "name": "processing.pdf", "status": "processing",
                 "progress": {"percent": 42, "stage": "document_extraction", "label": "解析 PDF 页 3/8"},
             }],
+            "queue": {"state": "waiting", "position": 2},
         }
         view = QueryService(current_version=app.APP_VERSION).task_view(task)
         self.assertEqual("processing", view.sources[0].status)
         self.assertEqual(42, view.sources[0].progress["percent"])
+        self.assertEqual(2, view.queue["position"])
         self.assertEqual(0, len(view.results))
         self.assertIn("尚未生成", view.sources[0].analysisWarning)
 

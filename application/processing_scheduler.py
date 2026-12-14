@@ -431,15 +431,15 @@ class ProcessingScheduler:
         except Exception as exc:
             self.task_service.mark_scheduler_failed(item.task_id, str(exc))
         finally:
-            with self._condition:
-                self._active.pop(item.task_id, None)
-                self._condition.notify_all()
             try:
                 self.task_service.update_queue_metadata(
                     item.task_id, state="finished", position=0,
                 )
             except (OSError, ValueError, FileNotFoundError):
                 pass
+            with self._condition:
+                self._active.pop(item.task_id, None)
+                self._condition.notify_all()
 
     def _refresh_queue_metadata_locked(self) -> None:
         for position, (_, _, task_id) in enumerate(sorted(self._heap), start=1):
