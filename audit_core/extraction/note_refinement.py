@@ -42,6 +42,8 @@ def refine_note_ocr_pages(
     process_budget: TesseractProcessBudget | None = None,
     backpressure: OcrBackpressureState | None = None,
     cancel=None,
+    stage_progress: Callable[[dict[str, Any]], None] | None = None,
+    retry_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one bounded OCR pass for note candidates that still lack evidence."""
     policy = policy or load_extraction_policy()
@@ -74,6 +76,16 @@ def refine_note_ocr_pages(
             "target_count": 0,
         }
     selected_pages = [page_by_number[number] for number in selected]
+    if stage_progress is not None:
+        try:
+            stage_progress({
+                "stage": "note_ocr",
+                "label": f"附注 OCR 候选 {len(selected)} 页",
+                "completed": 0,
+                "total": len(selected),
+            })
+        except Exception:
+            pass
     regions = [{
         "id": f"NOTE-OCR-{number}",
         "kind": "note_ocr_candidate",
@@ -118,6 +130,14 @@ def refine_note_ocr_pages(
             process_budget=process_budget,
             backpressure=backpressure,
             cancel=cancel,
+            progress=lambda event: stage_progress({
+                "stage": "note_ocr",
+                "label": f"附注 OCR 批次 {event.get('completed_batches', 0)}/"
+                         f"{event.get('total_batches', 0)}",
+                "completed": event.get("completed_targets"),
+                "total": event.get("total_targets"),
+            }) if stage_progress is not None else None,
+            retry_policy=retry_policy,
         )
     return {
         "status": "executed" if graph.get("targets") else "no_target",

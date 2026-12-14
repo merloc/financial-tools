@@ -144,6 +144,102 @@ class OcrExecutorTests(unittest.TestCase):
             self.assertEqual(1, mocked.call_count)
             self.assertEqual(1, graph["execution"]["process_starts"])
 
+    def test_progress_reports_batch_completion(self):
+        targets = [
+            {"target_id": "t1", "page": 1, "bbox": [0, 0, 100, 100],
+             "region_kind": "table_band", "source": "coverage", "priority": 2,
+             "reason": "gap", "estimated_cost": 1000, "language": "chi_sim+eng",
+             "psm": 6, "resolution_scale": 2.0, "status": "planned"},
+        ]
+        graph = {
+            "targets": targets,
+            "batches": [
+                {"batch_id": "b1", "target_ids": ["t1"], "targets": targets,
+                 "language": "chi_sim+eng", "psm": 6,
+                 "resolution_scale": 2.0, "estimated_pixels": 1000},
+            ],
+        }
+        pages = [{"page": 1, "text": "项目 货币资金", "raw": "项目 货币资金",
+                  "words": [], "method": "pdf-text", "confidence": 0.9}]
+
+        def fake_batch(document, batch_targets, *, language, psm):
+            target = batch_targets[0]
+            return [OcrResult(target["target_id"], target["page"], target["bbox"],
+                              "1,000", 0.9, "ocr-batch",
+                              [{"text": "1,000", "bbox": [400, 100, 470, 112]}])]
+
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.pdf"
+            document = fitz.open()
+            document.new_page()
+            document.save(path)
+            document.close()
+            with patch("audit_core.extraction.ocr_executor._run_tesseract_batch",
+                       side_effect=fake_batch):
+                execute_ocr_graph(
+                    path, pages, graph,
+                    policy={"ocr_batch": {"max_workers": 1}},
+                    progress=events.append,
+                )
+        self.assertEqual(1, events[-1]["completed_batches"])
+        self.assertEqual(1, events[-1]["completed_targets"])
+
+    def test_timeout_retries_smaller_batches_once(self):
+        targets = [
+            {"target_id": f"t{i}", "page": i, "bbox": [0, 0, 100, 100],
+             "region_kind": "table_band", "source": "coverage", "priority": 2,
+             "reason": "gap", "estimated_cost": 1000, "language": "chi_sim+eng",
+             "psm": 6, "resolution_scale": 2.0, "status": "planned"}
+            for i in (1, 2)
+        ]
+        graph = {
+            "targets": targets,
+            "batches": [
+                {"batch_id": f"b{i}", "target_ids": [target["target_id"]],
+                 "targets": [target], "language": "chi_sim+eng", "psm": 6}
+                for i, target in enumerate(targets, 1)
+            ],
+        }
+        pages = [
+            {"page": i, "text": "项目 货币资金", "raw": "项目 货币资金",
+             "words": [], "method": "pdf-text", "confidence": 0.9}
+            for i in (1, 2)
+        ]
+        calls = {"count": 0}
+
+        def fake_batch(document, batch_targets, *, language, psm):
+            calls["count"] += 1
+            target = batch_targets[0]
+            if calls["count"] % 2:
+                return [OcrResult(target["target_id"], target["page"], target["bbox"],
+                                  "", 0.0, "ocr-failed", [],
+                                  error="Command timed out after 180.0 seconds")]
+            return [OcrResult(target["target_id"], target["page"], target["bbox"],
+                              "1,000", 0.9, "ocr-batch",
+                              [{"text": "1,000", "bbox": [400, 100, 470, 112]}])]
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.pdf"
+            document = fitz.open()
+            document.new_page()
+            document.new_page()
+            document.save(path)
+            document.close()
+            with patch("audit_core.extraction.ocr_executor._run_tesseract_batch",
+                       side_effect=fake_batch):
+                execute_ocr_graph(
+                    path, pages, graph,
+                    policy={"ocr_batch": {"max_workers": 1}},
+                    retry_policy={
+                        "timeout_retry_attempts": 1,
+                        "timeout_backoff_seconds": [0],
+                        "small_batch_max_targets": 1,
+                    },
+                )
+        self.assertEqual(4, calls["count"])
+        self.assertEqual(2, graph["execution"]["retry_count"])
+
 
 if __name__ == "__main__":
     unittest.main()

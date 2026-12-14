@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from audit_core.contracts.results import UnifiedResultEnvelope
@@ -71,6 +72,49 @@ class ProcessingStageTests(unittest.TestCase):
             service.fact_stage.run.assert_not_called()
             service.analysis_stage.run.assert_not_called()
             self.assertEqual(result, tasks.get(task["id"]))
+
+    def test_empty_fact_warning_and_task_completion_are_saved_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = root / "files"
+            files.mkdir()
+            (files / "source.pdf").write_bytes(b"stub")
+            tasks = TaskService(root / "tasks", current_version="test")
+            task = {
+                "id": "c" * 32, "stage": "reconciliation", "status": "processing",
+                "files": [{
+                    "id": "source", "name": "source.pdf", "stored": "source.pdf",
+                    "status": "queued", "diagnostics": {"input": {}},
+                }],
+            }
+            tasks.save(task)
+            service = ProcessingService(
+                task_service=tasks, files_dir=files, root=root,
+                data_dir=root, application_version="test",
+                terminology=object(), runtime_diagnostics_fn=lambda: {},
+            )
+            service._load_rules = Mock(return_value=(None, None))
+            extracted = SimpleNamespace(
+                pages=[], meta={},
+                generic=SimpleNamespace(
+                    facts=[], pending_items=[], diagnostics={},
+                ),
+            )
+            service.extraction_stage.run = Mock(return_value=extracted)
+            service.fact_stage.run = Mock(return_value=SimpleNamespace(
+                facts=[], pending=[], diagnostics={"main_fact_count": 0},
+            ))
+            service.analysis_stage.run = Mock(return_value=UnifiedResultEnvelope(
+                source={"id": "source", "name": "source.pdf", "status": "done"},
+                diagnostics={"organizer": {}},
+                coverage={"status": "FACTS_ONLY"},
+            ))
+            result = service.process(task["id"])
+            source = result["files"][0]
+            self.assertEqual("complete", result["status"])
+            self.assertEqual("done", source["status"])
+            self.assertEqual(100, source["progress"]["percent"])
+            self.assertIn("没有生成可绑定 AmountFact", source["analysis_warning"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,13 @@ class AnalysisStage:
     def run(self, *, task: dict[str, Any], source: dict[str, Any], collection: Any,
             generic: Any, terminology: Any, extraction_mode: bool,
             application_version: str, previous_reviews: list[Any],
-            emitter: LogEmitter | None = None) -> UnifiedResultEnvelope:
+            emitter: LogEmitter | None = None,
+            progress: Callable | None = None) -> UnifiedResultEnvelope:
+        if progress is not None:
+            progress(
+                90, "analysis", "执行数据核对",
+                substage="analysis_start",
+            )
         producer = self.producer_factory(terminology)
         envelope = producer.produce(ProcessingContext(
             task_id=task["id"], source=source,
@@ -26,6 +32,11 @@ class AnalysisStage:
             metadata={"application_version": application_version},
             previous_reviews=previous_reviews,
         ), emitter=emitter)
+        if progress is not None:
+            progress(
+                98, "analysis", "数据核对完成",
+                substage="analysis_complete", force=True,
+            )
         if emitter is not None:
             try:
                 self.emit_summary(source, generic, collection, envelope, emitter)

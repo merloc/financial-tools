@@ -5,7 +5,7 @@ import io
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import as_completed, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -185,10 +185,15 @@ def execute_ocr_graph(
     process_budget: TesseractProcessBudget | None = None,
     backpressure: OcrBackpressureState | None = None,
     cancel=None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    retry_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute one planned graph and fuse all task results back by target id."""
+    retry_policy = dict(retry_policy or {})
+
     def run_batch(document: fitz.Document, targets: list[dict[str, Any]], *,
                   language: str, psm: int) -> list[OcrResult]:
+        nonlocal retry_count, timeout_count
         kwargs: dict[str, Any] = {"language": language, "psm": psm}
         if process_budget is not None:
             kwargs["process_budget"] = process_budget
@@ -196,9 +201,65 @@ def execute_ocr_graph(
             kwargs["backpressure"] = backpressure
         if cancel is not None:
             kwargs["cancel"] = cancel
-        return _run_tesseract_batch(document, targets, **kwargs)
+        results = _run_tesseract_batch(document, targets, **kwargs)
+        if not any(result.error and "timed out" in result.error.lower() for result in results):
+            return results
+        timeout_count += 1
+        attempts = max(0, int(retry_policy.get("timeout_retry_attempts", 0)))
+        if attempts <= 0:
+            return results
+        backoffs = list(retry_policy.get("timeout_backoff_seconds") or [15])
+        for attempt in range(attempts):
+            if cancel is not None and cancel():
+                return results
+            delay = float(backoffs[min(attempt, len(backoffs) - 1)] or 0)
+            if delay > 0:
+                time.sleep(delay)
+            retry_count += 1
+            limit = max(1, int(retry_policy.get("small_batch_max_targets", 2)))
+            if len(targets) > limit:
+                retried = []
+                for index in range(0, len(targets), limit):
+                    retried.extend(
+                        _run_tesseract_batch(document, targets[index:index + limit], **kwargs)
+                    )
+                return retried
+            results = _run_tesseract_batch(document, targets, **kwargs)
+            if not any(result.error and "timed out" in result.error.lower() for result in results):
+                return results
+        return results
+
+    retry_count = 0
+    timeout_count = 0
 
     policy = policy or load_extraction_policy()
+    batches = list(graph.get("batches") or [])
+    total_targets = len(graph.get("targets") or [])
+    completed_batches = 0
+    completed_targets = 0
+    failed_targets = 0
+
+    def emit_progress(*, batch_id: str = "", batch_targets: int = 0,
+                      batch_failed: int = 0) -> None:
+        nonlocal completed_batches, completed_targets, failed_targets
+        completed_batches += 1
+        completed_targets += batch_targets
+        failed_targets += batch_failed
+        if progress is None:
+            return
+        try:
+            progress({
+                "round": int(graph.get("round_number") or 0),
+                "batch_id": batch_id,
+                "completed_batches": completed_batches,
+                "total_batches": len(batches),
+                "completed_targets": completed_targets,
+                "total_targets": total_targets,
+                "failed_targets": failed_targets,
+            })
+        except Exception:
+            pass
+
     batch_policy = policy.get("ocr_batch") or {}
     page_by_number = {
         page.get("page", page.get("page_number")): page
@@ -217,7 +278,6 @@ def execute_ocr_graph(
                 document = fitz.open(path)
             except Exception as exc:
                 graph["open_error"] = str(exc)
-        batches = list(graph.get("batches") or [])
         batch_runs: list[tuple[dict[str, Any], list[dict[str, Any]], list[OcrResult]]] = []
         if ocr_page is None and document is not None and batches:
             max_workers = min(
@@ -232,17 +292,25 @@ def execute_ocr_graph(
                                if target_id in target_by_id]
                     if targets:
                         prepared_runs.append((batch, targets))
-                futures = []
+                future_map = {}
                 with ThreadPoolExecutor(max_workers=max_workers) as executor:
                     for batch, targets in prepared_runs:
                         process_starts += 1
-                        futures.append((batch, targets, executor.submit(
+                        future = executor.submit(
                             run_batch, document, targets,
                             language=str(batch.get("language") or ""),
                             psm=int(batch.get("psm") or 6),
-                        )))
-                    for batch, targets, future in futures:
-                        batch_runs.append((batch, targets, future.result()))
+                        )
+                        future_map[future] = (batch, targets)
+                    for future in as_completed(future_map):
+                        batch, targets = future_map[future]
+                        batch_results = future.result()
+                        batch_runs.append((batch, targets, batch_results))
+                        emit_progress(
+                            batch_id=str(batch.get("batch_id") or ""),
+                            batch_targets=len(targets),
+                            batch_failed=sum(bool(result.error) for result in batch_results),
+                        )
         for batch in batches:
             targets = [target_by_id[target_id] for target_id in batch.get("target_ids") or []
                        if target_id in target_by_id]
@@ -296,6 +364,12 @@ def execute_ocr_graph(
                     )
                     for target in targets
                 ]
+            if parallel_run is None:
+                emit_progress(
+                    batch_id=str(batch.get("batch_id") or ""),
+                    batch_targets=len(targets),
+                    batch_failed=sum(bool(result.error) for result in batch_results),
+                )
             if parallel_run is not None and document is not None:
                 failed_indices = {index for index, result in enumerate(batch_results) if result.error}
                 if failed_indices and bool(batch_policy.get("single_page_fallback", True)):
@@ -357,6 +431,8 @@ def execute_ocr_graph(
         "failed_count": len(failed),
         "deferred_count": sum(item.get("status") == "deferred" for item in target_by_id.values()),
         "single_page_fallback": bool(batch_policy.get("single_page_fallback", True)),
+        "timeout_count": timeout_count,
+        "retry_count": retry_count,
     }
     graph["deferred_count"] = graph["execution"]["deferred_count"]
     return graph

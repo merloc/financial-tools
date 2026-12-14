@@ -266,6 +266,7 @@ class ProcessingService:
         process_budget: Any | None = None,
         backpressure: Any | None = None,
         cancel: Callable[[], bool] | None = None,
+        retry_policy: dict[str, Any] | None = None,
     ) -> None:
         from audit_core.extraction.document import extract_document
 
@@ -291,14 +292,16 @@ class ProcessingService:
         self.process_budget = process_budget
         self.backpressure = backpressure
         self.cancel = cancel
+        self.retry_policy = dict(retry_policy or {})
         self.extraction_stage = DocumentExtractionStage(
             files_dir=self.files_dir, prepare_fn=self.prepare_fn, extract_fn=self.extract_fn,
             file_diagnostics_fn=self.file_diagnostics_fn, metadata_fn=self.metadata_fn,
             attach_generic=attach_generic_extraction, project_generic=project_extraction_metadata,
-            process_budget=process_budget, backpressure=backpressure, cancel=cancel)
+            process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+            retry_policy=self.retry_policy)
         self.fact_stage = FactAssemblyStage(
             self.note_fact_producer, process_budget=process_budget,
-            backpressure=backpressure, cancel=cancel,
+            backpressure=backpressure, cancel=cancel, retry_policy=self.retry_policy,
         )
         self.analysis_stage = AnalysisStage(self.producer_factory)
         self.persistence = ResultPersistenceStage(self.task_service, self.application_version)

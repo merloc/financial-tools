@@ -92,12 +92,14 @@ class FactAssemblyStage:
         process_budget: Any | None = None,
         backpressure: Any | None = None,
         cancel: Callable[[], bool] | None = None,
+        retry_policy: dict[str, Any] | None = None,
     ) -> None:
         self.note_fact_producer = note_fact_producer
         self.note_ocr_refiner = note_ocr_refiner or refine_note_ocr_pages
         self.process_budget = process_budget
         self.backpressure = backpressure
         self.cancel = cancel
+        self.retry_policy = dict(retry_policy or {})
 
     def run(self, *, source: dict[str, Any], extracted: ExtractionOutput,
             extraction_mode: bool, terminology: Any, note_rules: Any,
@@ -129,9 +131,26 @@ class FactAssemblyStage:
                     if reference in resolved_references and values
                 ]
                 try:
+                    def note_ocr_progress(event):
+                        completed = event.get("completed")
+                        total = event.get("total")
+                        ratio = (
+                            min(1.0, float(completed) / float(total))
+                            if isinstance(completed, int) and isinstance(total, int) and total > 0
+                            else 0.0
+                        )
+                        progress(
+                            76 + int(11 * ratio), "note_facts",
+                            str(event.get("label") or "附注 OCR"),
+                            substage=str(event.get("stage") or "note_ocr"),
+                            completed=completed if isinstance(completed, int) else None,
+                            total=total if isinstance(total, int) else None,
+                        )
+
                     refiner_kwargs = {
                         "note_pages": discovery.pages,
                         "heading_pages": heading_pages,
+                        "stage_progress": note_ocr_progress,
                     }
                     if self.process_budget is not None:
                         refiner_kwargs["process_budget"] = self.process_budget
@@ -139,6 +158,8 @@ class FactAssemblyStage:
                         refiner_kwargs["backpressure"] = self.backpressure
                     if self.cancel is not None:
                         refiner_kwargs["cancel"] = self.cancel
+                    if self.retry_policy:
+                        refiner_kwargs["retry_policy"] = self.retry_policy
                     ocr_refinement = self.note_ocr_refiner(
                         document_path, extracted.pages, **refiner_kwargs,
                     )
@@ -178,7 +199,10 @@ class FactAssemblyStage:
             _attach_range_diagnostic(note_fact_diagnostics, discovery)
             timings["note_fact_production_seconds"] = round(perf_counter() - started, 3)
             source["diagnostics"]["note_fact_producer"] = note_fact_diagnostics
-            progress(88, "note_facts", "附注事实生产完成", force=True)
+            progress(
+                88, "note_facts", "附注事实生产完成",
+                substage="note_facts_complete", force=True,
+            )
         note_pending = list(note_fact_diagnostics.get("pending_items") or [])
         collection = FactCollection(
             facts=[*main_facts, *note_facts],

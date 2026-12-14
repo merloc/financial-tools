@@ -412,6 +412,8 @@ def prepare_document(
     process_budget: TesseractProcessBudget | None = None,
     backpressure: OcrBackpressureState | None = None,
     cancel=None,
+    stage_progress: Callable[[dict[str, Any]], None] | None = None,
+    retry_policy: dict[str, Any] | None = None,
 ) -> PreparedDocument:
     """Read and prepare one file without generating business facts.
 
@@ -421,6 +423,22 @@ def prepare_document(
     """
     path = Path(path)
     started = perf_counter()
+
+    def notify(stage: str, label: str, *, completed: int | None = None,
+               total: int | None = None) -> None:
+        if stage_progress is None:
+            return
+        try:
+            stage_progress({
+                "stage": stage,
+                "label": label,
+                "completed": completed,
+                "total": total,
+            })
+        except Exception:
+            pass
+
+    notify("document_read", "读取 PDF 页", completed=0, total=0)
     if extract_fn is None:
         pages = list(extract_document(
             path, progress_callback=progress_callback, defer_ocr=True,
@@ -432,8 +450,13 @@ def prepare_document(
         page.setdefault("page", page.get("page_number"))
         if page.get("page") is None and page.get("node_type") != "table_row":
             page["page"] = index + 1
+    notify(
+        "document_read", f"PDF 页读取完成 {len(pages)}/{len(pages)}",
+        completed=len(pages), total=len(pages),
+    )
 
     extraction_policy = load_extraction_policy()
+    notify("navigation", "识别目录和报表范围")
     stage = perf_counter()
     if path.suffix.lower() == ".pdf":
         navigation = _prepare_pdf_navigation(
@@ -451,6 +474,7 @@ def prepare_document(
             "ocr": {},
         }
     timings["navigation_seconds"] = round(perf_counter() - stage, 3)
+    notify("coverage", "分析页面覆盖率")
 
     stage = perf_counter()
     candidate_regions = _candidate_regions(pages, navigation)
@@ -464,6 +488,7 @@ def prepare_document(
     ocr_plan: dict[str, Any] = {}
     round_graphs: list[dict[str, Any]] = []
     if path.suffix.lower() == ".pdf":
+        notify("ocr_planning", "规划 OCR 目标")
         stage = perf_counter()
         graph = plan_ocr_graph(
             pages, page_coverage, navigation=navigation,
@@ -471,16 +496,31 @@ def prepare_document(
             round_number=0,
         )
         timings["ocr_planning_seconds"] = round(perf_counter() - stage, 3)
+        target_count = len(graph.get("targets") or [])
+        batch_count = len(graph.get("batches") or [])
+        notify(
+            "ocr_planning", f"OCR 目标 {target_count}，批次 {batch_count}",
+            completed=target_count, total=target_count,
+        )
         round_graphs.append(graph)
         if graph.get("targets"):
             stage = perf_counter()
             execute_ocr_graph(
                 path, pages, graph, ocr_page=ocr_page, policy=extraction_policy,
                 process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+                progress=lambda event: notify(
+                    "ocr_execution",
+                    f"OCR 批次 {event.get('completed_batches', 0)}/"
+                    f"{event.get('total_batches', 0)}",
+                    completed=int(event.get("completed_targets") or 0),
+                    total=int(event.get("total_targets") or 0),
+                ),
+                retry_policy=retry_policy,
             )
             timings["ocr_execution_seconds"] = round(perf_counter() - stage, 3)
 
         stage = perf_counter()
+        notify("ocr_reanalysis", "重新分析页面与目录")
         # Navigation can improve after TOC OCR. Re-run only deterministic
         # parsing and let follow-up planning decide whether extra OCR is needed.
         navigation = _prepare_pdf_navigation(
@@ -526,9 +566,24 @@ def prepare_document(
             follow_graph["target_count"] = len(follow_graph["targets"])
             follow_graph["batch_count"] = len(follow_graph["batches"])
             stage = perf_counter()
+            round_targets = len(follow_graph.get("targets") or [])
+            round_batches = len(follow_graph.get("batches") or [])
+            notify(
+                "ocr_follow_up",
+                f"OCR 跟进第 {round_number} 轮：{round_targets} 个目标，{round_batches} 批",
+                completed=round_targets, total=round_targets,
+            )
             execute_ocr_graph(
                 path, pages, follow_graph, ocr_page=ocr_page, policy=extraction_policy,
                 process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+                progress=lambda event, round_number=round_number: notify(
+                    "ocr_follow_up",
+                    f"OCR 跟进第 {round_number} 轮批次 "
+                    f"{event.get('completed_batches', 0)}/{event.get('total_batches', 0)}",
+                    completed=int(event.get("completed_targets") or 0),
+                    total=int(event.get("total_targets") or 0),
+                ),
+                retry_policy=retry_policy,
             )
             timings[f"ocr_follow_up_round_{round_number}_seconds"] = round(perf_counter() - stage, 3)
             round_graphs.append(follow_graph)
@@ -547,6 +602,7 @@ def prepare_document(
             "deferred_count": int(ocr_plan.get("deferred_count") or 0),
             "execution": dict(ocr_plan.get("execution") or {}),
         })
+        notify("document_finalize", "合并 OCR 和页面结构结果")
     else:
         page_geometry = []
     timings["total_seconds"] = round(perf_counter() - started, 3)

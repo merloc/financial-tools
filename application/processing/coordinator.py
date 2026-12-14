@@ -61,10 +61,11 @@ class ProcessingCoordinator:
 
             def document_progress(done, total):
                 total = max(1, int(total or 0))
-                percent = 5 + int(60 * min(done, total) / total)
+                percent = 5 + int(30 * min(done, total) / total)
                 update_progress(
                     percent, "document_extraction",
                     f"解析 PDF 页 {done}/{total}",
+                    substage="document_read", completed=done, total=total,
                 )
             try:
                 extracted = self.extraction_stage.run(
@@ -83,21 +84,30 @@ class ProcessingCoordinator:
                     terminology=terminology, extraction_mode=extraction_mode,
                     application_version=self.application_version, previous_reviews=previous_reviews,
                     emitter=file_log.child(component="analysis", stage="analysis")
-                    if file_log is not None else None)
+                    if file_log is not None else None,
+                    progress=update_progress)
                 self.persistence.envelope(source, envelope)
                 timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
+                if not extraction_mode and not envelope.checks:
+                    if envelope.facts:
+                        source["analysis_warning"] = (
+                            "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
+                            "未生成自动结论。"
+                        )
+                    else:
+                        source["analysis_warning"] = (
+                            "已提取金额单元格，但没有生成可绑定 AmountFact；"
+                            "未生成自动结论。"
+                        )
+                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
+                self.persistence.diagnostics(source, envelope, timings)
                 source["status"] = "done"
-                update_progress(100, "done", "解析完成", force=True)
+                update_progress(
+                    100, "done", "解析完成", force=True, persist=False,
+                )
                 if file_log is not None:
                     file_log.emit("processing.file_finished", data={"status": "done"},
                                   duration_seconds=perf_counter() - source_started)
-                if not extraction_mode and not envelope.checks:
-                    source["analysis_warning"] = (
-                        "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
-                        "未生成自动结论。"
-                    )
-                timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
-                self.persistence.diagnostics(source, envelope, timings)
             except Exception as exc:
                 if file_log is not None:
                     file_log.child(stage=recorder.stage).error(exc, code="PROCESSING_FAILED")
@@ -135,13 +145,21 @@ class ProcessingCoordinator:
                         )
                     except OSError:
                         pass
+            statuses = [source["status"] for source in task["files"]]
+            task["status"] = (
+                "complete" if all(status == "done" for status in statuses)
+                else "processing"
+                if any(status in ("queued", "processing") for status in statuses)
+                else "partial"
+            )
             task["updated"] = self.now_fn()
             self.persistence.save(task)
-        task["status"] = (
-            "complete"
-            if all(source["status"] == "done" for source in task["files"])
-            else "partial"
-        )
+        if task["status"] == "processing":
+            task["status"] = (
+                "complete"
+                if all(source["status"] == "done" for source in task["files"])
+                else "partial"
+            )
         if extraction_mode:
             task["extraction_stats"] = {
                 "records": sum(len(source.get("extractions", [])) for source in task["files"]),

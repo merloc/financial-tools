@@ -38,13 +38,22 @@ def task_metadata(task: dict[str, Any], current_version: str) -> dict[str, Any]:
 
 
 def default_progress(*, percent: int = 0, stage: str = "queued",
-                     label: str = "等待解析", updated: str = "") -> dict[str, Any]:
-    return {
+                     label: str = "等待解析", updated: str = "",
+                     substage: str = "", completed: int | None = None,
+                     total: int | None = None) -> dict[str, Any]:
+    payload = {
         "percent": max(0, min(100, int(percent))),
         "stage": str(stage),
         "label": str(label),
         "updated": str(updated),
     }
+    if substage:
+        payload["substage"] = str(substage)
+    if completed is not None:
+        payload["completed"] = max(0, int(completed))
+    if total is not None:
+        payload["total"] = max(0, int(total))
+    return payload
 
 
 def _replace_with_retry(source: Path, target: Path, *, attempts: int = 6) -> None:

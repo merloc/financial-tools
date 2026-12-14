@@ -24,7 +24,8 @@ class DocumentExtractionStage:
                  attach_generic: Callable, project_generic: Callable,
                  process_budget: Any | None = None,
                  backpressure: Any | None = None,
-                 cancel: Callable[[], bool] | None = None) -> None:
+                 cancel: Callable[[], bool] | None = None,
+                 retry_policy: dict[str, Any] | None = None) -> None:
         self.files_dir = files_dir
         self.prepare_fn = prepare_fn
         self.extract_fn = extract_fn
@@ -35,6 +36,7 @@ class DocumentExtractionStage:
         self.process_budget = process_budget
         self.backpressure = backpressure
         self.cancel = cancel
+        self.retry_policy = dict(retry_policy or {})
 
     def run(self, source: dict[str, Any], pipeline: Any, timings: dict[str, float],
             document_progress: Callable, progress: Callable,
@@ -45,6 +47,7 @@ class DocumentExtractionStage:
         prepare_kwargs = {
             "extract_fn": self.extract_fn,
             "progress_callback": document_progress,
+            "stage_progress": self._preparation_progress(progress),
         }
         if self.process_budget is not None:
             prepare_kwargs["process_budget"] = self.process_budget
@@ -52,6 +55,8 @@ class DocumentExtractionStage:
             prepare_kwargs["backpressure"] = self.backpressure
         if self.cancel is not None:
             prepare_kwargs["cancel"] = self.cancel
+        if self.retry_policy:
+            prepare_kwargs["retry_policy"] = self.retry_policy
         prepared = self.prepare_fn(input_path, **prepare_kwargs)
         pages = prepared.pages
         methods = Counter(str(page.get("method") or "unknown") for page in pages)
@@ -95,3 +100,38 @@ class DocumentExtractionStage:
         timings["generic_extraction_seconds"] = round(perf_counter() - started, 3)
         progress(75, "generic_extraction", "主表事实提取完成", force=True)
         return ExtractionOutput(pages, meta, generic)
+
+    @staticmethod
+    def _preparation_progress(progress: Callable) -> Callable[[dict[str, Any]], None]:
+        def report(event: dict[str, Any]) -> None:
+            substage = str(event.get("stage") or "document_extraction")
+            label = str(event.get("label") or "文档解析")
+            completed = event.get("completed")
+            total = event.get("total")
+            ratio = 0.0
+            if isinstance(completed, int) and isinstance(total, int) and total > 0:
+                ratio = max(0.0, min(1.0, completed / total))
+            if substage == "document_read":
+                percent = 5 + int(30 * ratio)
+            elif substage == "navigation":
+                percent = 36
+            elif substage == "coverage":
+                percent = 37
+            elif substage == "ocr_planning":
+                percent = 38
+            elif substage == "ocr_execution":
+                percent = 38 + int(24 * ratio)
+            elif substage == "ocr_reanalysis":
+                percent = 63
+            elif substage == "ocr_follow_up":
+                percent = 54 + int(9 * ratio)
+            elif substage == "document_finalize":
+                percent = 64
+            else:
+                percent = 35
+            progress(
+                percent, "document_extraction", label, substage=substage,
+                completed=completed if isinstance(completed, int) else None,
+                total=total if isinstance(total, int) else None,
+            )
+        return report

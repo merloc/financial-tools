@@ -48,6 +48,7 @@ def assemble_task_processing(*, root: Path, data_dir: Path, files_dir: Path,
                              process_budget: TesseractProcessBudget | None = None,
                              backpressure: OcrBackpressureState | None = None,
                              cancel: Callable[[], bool] | None = None,
+                             retry_policy: dict[str, Any] | None = None,
                              ) -> tuple[TaskService, ProcessingService]:
     task = TaskService(tasks_dir, current_version=version, lock=lock)
     processing = ProcessingService(
@@ -55,7 +56,8 @@ def assemble_task_processing(*, root: Path, data_dir: Path, files_dir: Path,
         application_version=version, terminology=terminology, extract_fn=extract_fn,
         file_diagnostics_fn=file_diagnostics_fn, metadata_fn=metadata_fn,
         runtime_diagnostics_fn=diagnostics_fn, now_fn=now_fn,
-        process_budget=process_budget, backpressure=backpressure, cancel=cancel)
+        process_budget=process_budget, backpressure=backpressure, cancel=cancel,
+        retry_policy=retry_policy)
     return task, processing
 
 
@@ -96,7 +98,12 @@ def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path
         version=version, terminology=terminology, extract_fn=extract_fn,
         diagnostics_fn=lambda: runtime_diagnostics(version), now_fn=now_fn,
         lock=lock, file_diagnostics_fn=file_diagnostics_fn, metadata_fn=metadata_fn,
-        process_budget=process_budget, backpressure=backpressure)
+        process_budget=process_budget, backpressure=backpressure,
+        retry_policy={
+            "timeout_retry_attempts": scheduler_config.timeout_retry_attempts,
+            "timeout_backoff_seconds": list(scheduler_config.timeout_backoff_seconds),
+            "small_batch_max_targets": scheduler_config.small_batch_max_targets,
+        })
     task.terminology_loader = lambda: TerminologyStore.load(
         root / "config" / "terminology.default.json", terminology_overlay)
     logging = LoggingFactory()
@@ -193,7 +200,12 @@ def assemble_runtime(
         root=root_path, data_dir=work, files_dir=files_dir, tasks_dir=tasks_dir,
         version=version, terminology=terminology, extract_fn=extract_fn,
         diagnostics_fn=lambda: runtime_info, now_fn=now_fn,
-        process_budget=process_budget, backpressure=backpressure)
+        process_budget=process_budget, backpressure=backpressure,
+        retry_policy={
+            "timeout_retry_attempts": scheduler_config.timeout_retry_attempts,
+            "timeout_backoff_seconds": list(scheduler_config.timeout_backoff_seconds),
+            "small_batch_max_targets": scheduler_config.small_batch_max_targets,
+        })
     task_service.terminology_loader = lambda: terminology
     runtime_info = runtime_diagnostics(version)
     provider_registry = build_provider_registry(terminology=terminology)
