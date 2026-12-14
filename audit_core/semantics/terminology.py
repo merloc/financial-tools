@@ -202,6 +202,8 @@ class TerminologyStore:
                 raise ValueError(f"术语 {term['id']} 的 category 或 value_type 无效")
             if not isinstance(term["aliases"], list) or not all(isinstance(x, str) and x.strip() for x in term["aliases"]):
                 raise ValueError(f"术语 {term['id']} 的 aliases 必须为非空字符串数组")
+            if len(term["aliases"]) != len(set(term["aliases"])):
+                raise ValueError(f"术语 {term['id']} 的 aliases 含重复项")
             if not isinstance(term["statements"], list) or any(x not in statement_names for x in term["statements"]):
                 raise ValueError(f"术语 {term['id']} 含未知报表类别")
             if not isinstance(term["industries"], list) or not isinstance(term["enabled"], bool):
@@ -213,6 +215,8 @@ class TerminologyStore:
             term.setdefault("note_patterns", [])
             if not isinstance(term["variants"], list) or not all(isinstance(x, str) and x.strip() for x in term["variants"]):
                 raise ValueError(f"术语 {term['id']} 的 variants 必须为非空字符串数组")
+            if len(term["variants"]) != len(set(term["variants"])):
+                raise ValueError(f"术语 {term['id']} 的 variants 含重复项")
             if type(term["level"]) is not int or term["level"] < 0 or type(term["priority"]) is not int:
                 raise ValueError(f"术语 {term['id']} 的 level 或 priority 无效")
             if term["parent_id"] is not None and not isinstance(term["parent_id"], str):

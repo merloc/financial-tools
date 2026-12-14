@@ -100,6 +100,37 @@ class TerminologyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "必填字段"):
             TerminologyStore.validate(data)
 
+    def test_a4_common_aliases_and_cross_statement_scope(self):
+        store = TerminologyStore.load(DEFAULT, Path("/nonexistent/terminology.overrides.json"))
+        self.assertEqual("2026.5", store.vocabulary_version)
+        cases = {
+            "利息收益": "pl-interest-income",
+            "税项抵免": "pl-income-tax",
+            "保险合约负债": "bs-insurance-contract-liabilities",
+            "买入返售证券": "bs-reverse-repo-assets",
+            "经营活动现金净额": "cf-operating-net-cash",
+            "汇率变动影响": "cf-fx-effect",
+            "现金及现金等价物净变动": "cf-cash-net-change",
+        }
+        for label, concept_id in cases.items():
+            with self.subTest(label=label):
+                matches = store.match(label)
+                self.assertEqual([concept_id], [item["id"] for item in matches])
+                self.assertFalse(matches[0]["requires_review"])
+        for concept_id in (
+            "pl-interest-income", "pl-associate-investment-income",
+            "bs-credit-impairment-loss", "pl-other-asset-impairment-loss",
+            "pl-asset-impairment-loss",
+        ):
+            term = next(item for item in store.entries if item["id"] == concept_id)
+            self.assertIn("现金流量表", term["statements"])
+
+    def test_default_vocabulary_rejects_duplicate_aliases(self):
+        data = json.loads(DEFAULT.read_text(encoding="utf-8"))
+        data["terms"][0]["aliases"].append(data["terms"][0]["aliases"][0])
+        with self.assertRaisesRegex(ValueError, "aliases 含重复项"):
+            TerminologyStore.validate(data)
+
     def test_export_records_task_vocabulary_and_coverage_explanation(self):
         task = {
             "id": "task-id",
