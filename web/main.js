@@ -177,6 +177,7 @@ function renderReconciliation() {
   ].map(([label, value]) => `<div class="metric"><small>${label}</small><b>${value}</b></div>`).join('');
   elements.files.innerHTML = task.sources.map(source => {
     const progress = source.progress || {};
+    const queue = task.queue || {};
     const terminal = ['done', 'failed', 'unsupported'].includes(source.status);
     const percent = terminal ? 100 : Math.max(0, Math.min(100, Number(progress.percent) || 0));
     const status = source.status === 'done'
@@ -186,9 +187,9 @@ function renderReconciliation() {
         : source.status === 'unsupported'
           ? '暂未适配'
           : source.status === 'processing'
-            ? '解析中'
+            ? (progress.label || '解析中')
             : source.status === 'queued'
-              ? (progress.label || '等待处理')
+              ? `等待处理${queue.position ? ` · 前方 ${Math.max(0, queue.position - 1)} 个` : ''}`
               : '等待中';
     return `<span class="file-pill ${['failed', 'unsupported'].includes(source.status) ? 'failed' : ''}" title="${esc(source.error || progress.label || '')}">
       <span>${esc(source.name)} · ${esc(status)}</span>
