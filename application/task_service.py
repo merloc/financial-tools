@@ -140,6 +140,9 @@ class TaskService:
                 cached = read_json(cache_path)
                 if "queue" in cached:
                     return cached
+                if cached.get("status") not in ("queued", "processing"):
+                    cached["queue"] = {}
+                    return cached
         except (OSError, ValueError, json.JSONDecodeError):
             pass
         task = self.get(task_id)
@@ -162,6 +165,10 @@ class TaskService:
                         cached_summary = read_json(summary_path)
                         if "queue" in cached_summary:
                             summary = cached_summary
+                        elif cached_summary.get("status") not in ("queued", "processing"):
+                            cached_summary["queue"] = {}
+                            summary = cached_summary
+                            _atomic_json(summary_path, cached_summary)
                     if summary is None:
                         task = read_json(task_path)
                         summary = task_summary(task)
