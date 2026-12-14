@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "enabled": true,
   "max_active_tasks": 1,
   "max_global_ocr_processes": 2,
