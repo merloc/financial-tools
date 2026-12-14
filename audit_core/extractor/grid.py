@@ -289,9 +289,20 @@ def _line_has_independent_label(line, amounts):
     for amount in amounts:
         candidate = _label_from_line(line, amount)
         compact = normalize_text(candidate)
-        if candidate and re.search(r"[\u3400-\u9fffA-Za-z]", compact):
+        if candidate and (
+            re.search(r"[A-Za-z]", compact)
+            or any(char not in "年月日號号" for char in compact if "\u3400" <= char <= "\u9fff")
+        ):
             return True
     return False
+
+
+def _is_date_like_label(label):
+    compact = normalize_text(label)
+    return bool(compact) and not (
+        re.search(r"[A-Za-z]", compact)
+        or any(char not in "年月日號号" for char in compact if "\u3400" <= char <= "\u9fff")
+    )
 
 
 def _data_groups(lines, grammar=None):
@@ -384,6 +395,9 @@ def _data_groups(lines, grammar=None):
                 confidence=line.confidence,
             )
         if not label or not _row_signal(group):
+            previous_label_line = None
+            continue
+        if _is_date_like_label(label) and not reusable_label:
             previous_label_line = None
             continue
         if any(token in normalize_text(label) for token in ("单位:", "項目", "项目")):
