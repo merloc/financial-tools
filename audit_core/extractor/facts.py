@@ -634,12 +634,18 @@ def _cell_readiness(cell, table, document_sha256: str) -> FactReadiness:
         and field_status["row_index"] == "bound"
         and field_status["column_index"] == "bound"
     )
+    core_ready = (
+        field_status["value"] == "bound"
+        and field_status["document_sha256"] == "bound"
+        and field_status["location"] == "bound"
+        and field_status["source_type"] == "bound"
+    )
     dimensions_ready = all(
         field_status[name] == "bound"
         for name in ("period", "scope", "currency", "unit")
     )
     semantic_ready = (
-        structure_ready
+        core_ready
         and dimensions_ready
         and field_status["statement_type"] == "bound"
         and field_status["concept_id"] == "bound"

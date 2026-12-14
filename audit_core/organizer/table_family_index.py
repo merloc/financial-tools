@@ -88,14 +88,16 @@ def build_families(
             family_by_table_id[table_id] = family_id
     for fact in facts:
         table_id = _table_id(fact)
+        key = fact_family_key(fact)
         family_id = family_by_table_id.get(table_id)
+        if family_id and groups.get(family_id, {}).get("key") != key:
+            family_id = ""
         if not family_id:
-            key = fact_family_key(fact)
             family_id = _stable_id("TF", key)
             groups.setdefault(family_id, {
                 "key": key, "tables": [], "facts": [],
             })
-            if table_id:
+            if table_id and table_id not in family_by_table_id:
                 family_by_table_id[table_id] = family_id
         groups[family_id]["facts"].append(fact)
 

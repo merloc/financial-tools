@@ -153,8 +153,14 @@ class Phase3TableRecoveryTests(unittest.TestCase):
         table = result.tables[0]
         self.assertEqual("note_reference", table.columns[0].role)
         self.assertEqual(6, len(result.amount_cells))
-        self.assertEqual(4, len(result.facts))
-        self.assertEqual(2, len(result.pending_items))
+        self.assertEqual(6, len(result.facts))
+        self.assertEqual([], result.pending_items)
+        self.assertEqual(
+            4, sum(fact.readiness.semantic_ready for fact in result.facts)
+        )
+        self.assertEqual(
+            2, sum(not fact.concept_id for fact in result.facts)
+        )
         self.assertEqual("1", result.facts[0].evidence["note_reference"])
         restricted = next(row for row in table.rows if row.label == "其中：受限资金")
         self.assertEqual(1, restricted.level)
@@ -192,9 +198,10 @@ class Phase3TableRecoveryTests(unittest.TestCase):
         ambiguous = GenericExtractionPipeline(AmbiguousTerminology(), profile_hints=hints).run(
             pages=[page], source={"sha256": "hash"}
         )
-        self.assertFalse(any(item.evidence["raw_label"] == "专项储备" for item in ambiguous.facts))
-        pending = next(item for item in ambiguous.pending_items if item.label == "专项储备")
-        self.assertIn("concept_ambiguous", pending.reasons)
+        fact = next(item for item in ambiguous.facts if item.evidence["raw_label"] == "专项储备")
+        self.assertEqual("", fact.concept_id)
+        self.assertIn("concept_ambiguous", fact.evidence["binding_reasons"])
+        self.assertFalse(fact.readiness.semantic_ready)
 
     def test_fact_metadata_includes_hierarchy_and_source_geometry(self):
         words = _statement_words(

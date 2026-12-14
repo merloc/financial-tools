@@ -162,13 +162,15 @@ def family_by_fact_lookup(
     fact: AmountFact,
     families: dict[str, TableFamily],
 ) -> str:
+    key = _family_key(fact)
+    key_family_id = _stable_id("TF", key)
+    if key_family_id in families:
+        return key_family_id
     table_id = _table_id(fact)
     for family_id, family in families.items():
         if table_id and table_id in family.table_ids:
             return family_id
-    key = _family_key(fact)
-    family_id = _stable_id("TF", key)
-    return family_id if family_id in families else ""
+    return ""
 
 __all__ = [
     "build_note_total_index",
