@@ -88,6 +88,9 @@ def build_usage_row(
         "difference": _decimal_text(comparison.difference),
         "missing_reasons": list(gap.missing_reasons),
         "candidate_fact_ids": [fact.id for fact in selection.candidate_facts],
+        "selection_reason_code": selection.reason_code,
+        "selection_missing_reasons": list(selection.missing_reasons),
+        "target_evidence": [item.to_dict() for item in selection.evidence],
         "evidence_pages": sorted({
             int(fact.page) for fact in [main, *selection.candidate_facts]
             if fact.page is not None
@@ -134,6 +137,7 @@ def build_check_row(
         "tolerance": _decimal_text(DEFAULT_TOLERANCE),
         "status": comparison.status,
         "missing_reasons": list(gap.missing_reasons),
+        "target_evidence": [item.to_dict() for item in selection.evidence],
     }
 
 __all__ = [

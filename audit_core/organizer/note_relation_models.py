@@ -23,6 +23,35 @@ class NoteTargetSelection:
     candidate_facts: tuple[AmountFact, ...]
     basis: str = ""
     reason_code: str = ""
+    evidence: tuple["NoteTargetEvidence", ...] = ()
+    missing_reasons: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class NoteTargetEvidence:
+    dimension: str
+    status: str
+    main_value: str = ""
+    note_value: str = ""
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "dimension": self.dimension,
+            "status": self.status,
+            "main_value": self.main_value,
+            "note_value": self.note_value,
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True)
+class NoteTargetValidation:
+    valid: bool
+    reason_code: str = ""
+    identity_basis: str = ""
+    evidence: tuple[NoteTargetEvidence, ...] = ()
+    missing_reasons: tuple[str, ...] = ()
 
 @dataclass(frozen=True)
 class NoteComparisonResult:
@@ -39,6 +68,8 @@ class NoteGapResult:
 
 __all__ = [
     "NoteReferenceResolution",
+    "NoteTargetEvidence",
+    "NoteTargetValidation",
     "NoteTargetSelection",
     "NoteComparisonResult",
     "NoteGapResult",

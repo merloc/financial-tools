@@ -1,0 +1,294 @@
+import unittest
+from decimal import Decimal
+
+from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.organizer.fact_book import FactBook
+from audit_core.organizer.note_reference_index import note_title_matches
+from audit_core.organizer.verification.executor import VerificationExecutor
+from audit_core.organizer.verification.plan import create_plan
+from audit_core.organizer.verification.structure import build_structural_evaluation
+
+
+def _fact(
+    fact_id,
+    value,
+    *,
+    label,
+    concept,
+    table_id,
+    statement="资产负债表",
+    note_reference="7",
+    note_child="",
+    measure_role="reported_amount",
+    table_title="测试表",
+    period_year="2025",
+    scope="合并",
+    currency="人民币",
+    unit="百万元",
+    links=(),
+):
+    evidence = {
+        "raw_label": label,
+        "standard_label": label,
+        "statement_type": statement,
+        "table_id": table_id,
+        "table_title": table_title,
+        "row_index": 1,
+        "column_index": 1,
+        "row_role": "total" if measure_role == "note_total" else "item",
+        "note_reference": note_reference,
+        "note_child_reference": note_child,
+    }
+    if links:
+        evidence["note_links"] = [dict(link) for link in links]
+    return AmountFact(
+        id=fact_id,
+        document_sha256="hash",
+        raw_amount=str(value),
+        value=Decimal(str(value)),
+        page=127 if statement != "附注" else 221,
+        location=f"{table_id}:1:1",
+        entity="issuer",
+        scope=scope,
+        concept_id=concept,
+        period=Period("as_of", as_of=f"{period_year}-12-31"),
+        measure_role=measure_role,
+        currency=currency,
+        unit=unit,
+        source_type="CITED_NOTE" if statement == "附注" else "GENERIC_TABLE",
+        source_path=(table_id,),
+        method="pdf-text",
+        confidence=0.9,
+        evidence=evidence,
+    )
+
+
+def _run(facts):
+    evaluation = build_structural_evaluation(
+        FactBook(FactCollection(facts)),
+        source_id="src",
+        source_name="sample.pdf",
+    )
+    return VerificationExecutor(create_plan("l2", ("L2",))).execute(evaluation)
+
+
+def _main(fact_id="main", value=100, *, label, concept="bs-item"):
+    return _fact(
+        fact_id,
+        value,
+        label=label,
+        concept=concept,
+        table_id=f"MAIN-{fact_id}",
+        table_title="合并资产负债表",
+    )
+
+
+def _note(
+    fact_id="note",
+    value=100,
+    *,
+    label="合计",
+    concept="bs-item",
+    title,
+    main_fact_id="",
+    note_reference="7",
+    period_year="2025",
+    scope="合并",
+    currency="人民币",
+    unit="百万元",
+    measure_role="note_total",
+):
+    links = []
+    if main_fact_id:
+        links.append({
+            "main_fact_id": main_fact_id,
+            "source_multiplier": "1",
+            "target_selection": "semantic_path_label_role",
+        })
+    return _fact(
+        fact_id,
+        value,
+        label=label,
+        concept=concept,
+        table_id=f"NOTE-{fact_id}",
+        statement="附注",
+        note_reference=note_reference,
+        measure_role=measure_role,
+        table_title=title,
+        period_year=period_year,
+        scope=scope,
+        currency=currency,
+        unit=unit,
+        links=links,
+    )
+
+
+class P2NoteTargetTests(unittest.TestCase):
+    def test_prebound_title_mismatch_is_not_compared(self):
+        main = _main(label="定期存款", concept="bs-term-deposits")
+        note = _note(
+            "note-wrong-title",
+            concept="bs-term-deposits",
+            title="保险合同服务边际释放进展",
+            main_fact_id=main.id,
+        )
+
+        self.assertFalse(note_title_matches(main, note))
+        run = _run([main, note])
+        check = run.checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("TITLE_MISMATCH", check.resolution_status)
+        self.assertEqual("TITLE_MISMATCH", check.metadata["reason_code"])
+        self.assertEqual("", check.metadata["target_fact_id"])
+        self.assertIsNone(check.difference)
+        self.assertIn("note_title_mismatch", check.metadata["missing_reasons"])
+        identity = next(
+            item for item in check.metadata["dimension_evidence"]
+            if item["dimension"] == "identity"
+        )
+        self.assertEqual("conflict", identity["status"])
+
+    def test_known_dimension_conflicts_never_produce_amount_conclusion(self):
+        cases = (
+            ("period", {"period_year": "2024"}),
+            ("scope", {"scope": "母公司"}),
+            ("currency", {"currency": "港币"}),
+            ("unit", {"unit": "千元"}),
+        )
+        for name, overrides in cases:
+            with self.subTest(name=name):
+                main = _main(label="货币资金", concept="bs-cash")
+                note = _note(
+                    f"note-{name}",
+                    concept="bs-cash",
+                    title="货币资金",
+                    main_fact_id=main.id,
+                    **overrides,
+                )
+                run = _run([main, note])
+                check = run.checks[0]
+
+                self.assertEqual("无法核对", check.conclusion)
+                self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+                self.assertEqual("", check.metadata["target_fact_id"])
+                self.assertIsNone(check.difference)
+                self.assertTrue(any(
+                    item["dimension"] == name and item["status"] == "conflict"
+                    for item in check.metadata["dimension_evidence"]
+                ))
+
+    def test_unique_title_fallback_succeeds_without_concept_match(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        note = _note(
+            "note-level-cash",
+            concept="note-level-cash",
+            title="货币资金",
+        )
+
+        run = _run([main, note])
+        check = run.checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual("title_exact", check.metadata["match_basis"])
+        self.assertEqual(note.id, check.metadata["target_fact_id"])
+
+    def test_multiple_title_candidates_are_explicitly_ambiguous(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        first = _note(
+            "note-a", concept="bs-cash", title="货币资金",
+            main_fact_id=main.id,
+        )
+        second = _note(
+            "note-b", concept="bs-cash", title="货币资金",
+            main_fact_id="",
+        )
+
+        run = _run([main, first, second])
+        check = run.checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("MULTIPLE_TARGETS", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
+        self.assertEqual({first.id, second.id}, set(check.metadata["candidate_fact_ids"]))
+
+    def test_every_amount_conclusion_has_one_target_and_dimension_evidence(self):
+        main_pass = _main("main-pass", label="货币资金", concept="bs-cash")
+        note_pass = _note(
+            "note-pass", concept="bs-cash", title="货币资金",
+            main_fact_id=main_pass.id,
+        )
+        main_fail = _main("main-fail", 90, label="定期存款", concept="bs-term-deposits")
+        note_fail = _note(
+            "note-fail", concept="bs-term-deposits", title="定期存款",
+            main_fact_id=main_fail.id,
+        )
+
+        run = _run([main_pass, note_pass, main_fail, note_fail])
+        conclusions = {check.metadata["main_fact_id"]: check for check in run.checks}
+
+        for main_id in (main_pass.id, main_fail.id):
+            check = conclusions[main_id]
+            self.assertIn(check.conclusion, {"一致", "不一致"})
+            self.assertTrue(check.metadata["target_fact_id"])
+            evidence = {
+                item["dimension"]: item["status"]
+                for item in check.metadata["dimension_evidence"]
+            }
+            for dimension in (
+                "note_path", "period", "scope", "currency", "unit",
+                "measure_role", "identity",
+            ):
+                self.assertEqual("matched", evidence[dimension])
+
+    def test_legal_prebound_link_still_compares_with_presentation_multiplier(self):
+        main = _fact(
+            "main-expense", -100, label="业务及管理费",
+            concept="pl-admin-expenses", table_id="MAIN-PL",
+            statement="利润表", table_title="利润表",
+        )
+        note = _fact(
+            "note-expense", 100, label="业务及管理费",
+            concept="pl-admin-expenses", table_id="NOTE-38",
+            statement="附注", measure_role="note_total",
+            note_reference="7", table_title="业务及管理费",
+            links=[{
+                "main_fact_id": main.id,
+                "source_multiplier": "-1",
+                "target_selection": "semantic_path_label_role",
+            }],
+        )
+
+        check = _run([main, note]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(note.id, check.metadata["target_fact_id"])
+        self.assertEqual("-1", check.metadata["source_multiplier"])
+        self.assertEqual("0", check.difference)
+
+    def test_known_wrong_link_shapes_all_degrade_to_not_verifiable(self):
+        cases = (
+            ("term-deposit", "定期存款", "bs-term-deposits",
+             "保险合同服务边际释放进展"),
+            ("cash", "货币资金", "bs-cash", "其他应付款"),
+        )
+        facts = []
+        for suffix, label, concept, title in cases:
+            main = _main(f"main-{suffix}", label=label, concept=concept)
+            note = _note(
+                f"note-{suffix}", concept=concept, title=title,
+                main_fact_id=main.id,
+            )
+            facts.extend([main, note])
+
+        run = _run(facts)
+
+        self.assertEqual(len(cases), len(run.checks))
+        for check in run.checks:
+            self.assertEqual("无法核对", check.conclusion)
+            self.assertEqual("TITLE_MISMATCH", check.resolution_status)
+            self.assertEqual("", check.metadata["target_fact_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

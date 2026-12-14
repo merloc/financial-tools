@@ -198,9 +198,10 @@ def note_resolution_to_check(
         "" if status in {"passed", "failed"}
         else str(getattr(resolution.gap, "reason", "") or "not_verifiable")
     )
-    resolution_status = "CONFIRMED" if status in {"passed", "failed"} else reason_code
+    confirmed_target = status in {"passed", "failed"} and note_fact is not None
+    resolution_status = "CONFIRMED" if confirmed_target else reason_code
     evidence = [_fact_evidence(main, "main")]
-    if note_fact is not None:
+    if confirmed_target and note_fact is not None:
         evidence.append(_fact_evidence(note_fact, "note"))
     label = str(
         (main.evidence or {}).get("raw_label") or main.concept_id or ""
@@ -214,11 +215,16 @@ def note_resolution_to_check(
     metadata = {
         "note_reference": resolution.note_reference,
         "note_family_id": resolution.note_family_id,
-        "target_fact_id": note_fact.id if note_fact is not None else "",
+        "target_fact_id": note_fact.id if confirmed_target and note_fact is not None else "",
         "match_basis": resolution.match_basis,
+        "reason_code": reason_code,
         "gap_code": reason_code,
+        "missing_reasons": list(getattr(resolution.gap, "missing_reasons", ()) or ()),
         "candidate_fact_ids": [
             fact.id for fact in resolution.selection.candidate_facts
+        ],
+        "dimension_evidence": [
+            item.to_dict() for item in resolution.selection.evidence
         ],
         "reference_status": getattr(resolution.reference, "status", ""),
         "main_fact_id": main.id,
@@ -266,6 +272,10 @@ def note_resolution_to_gap(
     if str(resolution.comparison.status) in {"passed", "failed"}:
         return None
     reason = str(getattr(resolution.gap, "reason", "") or "not_verifiable")
+    details = tuple(dict.fromkeys((
+        *(getattr(resolution.gap, "detail_reasons", ()) or ()),
+        *(resolution.selection.missing_reasons or ()),
+    )))
     return VerificationGap(
         level=level,  # type: ignore[arg-type]
         reason_code=reason,
@@ -275,7 +285,7 @@ def note_resolution_to_gap(
         candidate_fact_ids=tuple(
             fact.id for fact in resolution.selection.candidate_facts
         ),
-        details=tuple(getattr(resolution.gap, "detail_reasons", ()) or ()),
+        details=details,
     )
 
 

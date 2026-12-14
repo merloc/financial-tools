@@ -571,7 +571,7 @@ def _build_note_resolutions(
             if selection.note_fact is not None else ""
         )
         match_basis = str(
-            getattr(selection, "basis", "") or reference.basis or ""
+            getattr(selection, "basis", "") if selection.note_fact is not None else ""
         )
         resolutions.append(NoteResolution(
             main=main,

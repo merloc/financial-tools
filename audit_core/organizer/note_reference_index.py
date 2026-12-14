@@ -71,10 +71,24 @@ def build_note_total_index(
                 linked[main_id] = fact
     return exact, loose, parent_loose, linked, reference_index
 
+_GENERIC_NOTE_TITLES = {
+    "", "附注", "附注表", "附注（续）", "续",
+    "财务报表附注", "合并财务报表附注",
+    "母公司财务报表附注", "公司财务报表附注",
+    "财务报表主要项目注释",
+    "合并财务报表主要项目注释",
+    "母公司财务报表主要项目注释",
+    "公司财务报表主要项目注释",
+    "主要项目注释", "财务报表", "合并财务报表",
+    "母公司财务报表", "公司财务报表",
+    "合计", "小计", "期末余额", "年末余额",
+    "账面价值", "账面净值", "净额",
+}
+
+
 def normalized_note_title(fact: AmountFact) -> str:
-    title = _compact(_evidence(fact).get("table_title") or "")
-    title = re.sub(r"^(?:附注|附註)?\d{1,2}(?:\(\d{1,2}\))?[.．、]?", "", title)
-    return title.strip(":：-—_")
+    return normalized_title(_evidence(fact).get("table_title") or "")
+
 
 def reference_parts(value: Any) -> tuple[str, str]:
     text = _compact(value)
@@ -86,7 +100,34 @@ def reference_parts(value: Any) -> tuple[str, str]:
 def normalized_title(value: Any) -> str:
     title = _compact(value)
     title = re.sub(r"^(?:附注|附註)?\d{1,2}(?:\(\d{1,2}\))?[.．、]?", "", title)
+    title = re.sub(r"[（(]续[）)]$", "", title)
     return title.strip(":：-—_")
+
+
+def note_identity_titles(fact: AmountFact) -> tuple[str, ...]:
+    evidence = _evidence(fact)
+    identity = evidence.get("note_identity") or {}
+    values = (
+        evidence.get("table_title"),
+        evidence.get("note_title"),
+        identity.get("title"),
+        identity.get("parent_title"),
+    )
+    return tuple(dict.fromkeys(
+        title for title in (normalized_title(value) for value in values) if title
+    ))
+
+
+def note_specific_titles(fact: AmountFact) -> tuple[str, ...]:
+    return tuple(
+        title for title in note_identity_titles(fact)
+        if title not in _GENERIC_NOTE_TITLES
+    )
+
+
+def has_specific_note_title(fact: AmountFact) -> bool:
+    return bool(note_specific_titles(fact))
+
 
 def main_label_matches_title(main: AmountFact, title: str) -> bool:
     main_label = _compact(_evidence(main).get("raw_label") or main.concept_id)
@@ -94,20 +135,11 @@ def main_label_matches_title(main: AmountFact, title: str) -> bool:
     return bool(main_label and normalized and main_label == normalized)
 
 def note_title_matches(main: AmountFact, note: AmountFact) -> bool:
-    for link in _evidence(note).get("note_links") or []:
-        if (
-            str(link.get("main_fact_id") or "") == main.id
-            and str(link.get("target_selection") or "")
-            == "semantic_path_label_role"
-        ):
-            return True
-    note_title = normalized_note_title(note)
-    parent_title = _compact(
-        (_evidence(note).get("note_identity") or {}).get("parent_title") or ""
+    return any(
+        main_label_matches_title(main, title)
+        for title in note_identity_titles(note)
     )
-    return main_label_matches_title(main, note_title) or main_label_matches_title(
-        main, parent_title
-    )
+
 
 def build_note_reference_index(
     families: dict[str, TableFamily],
@@ -178,6 +210,9 @@ __all__ = [
     "reference_parts",
     "normalized_title",
     "main_label_matches_title",
+    "note_identity_titles",
+    "note_specific_titles",
+    "has_specific_note_title",
     "note_title_matches",
     "build_note_reference_index",
     "family_by_fact_lookup",
