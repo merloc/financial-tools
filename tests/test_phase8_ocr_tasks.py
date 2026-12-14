@@ -272,6 +272,31 @@ class PlannerTests(unittest.TestCase):
         self.assertIn(graph["targets"][0]["region_kind"], {"amount_columns", "table_header", "table_band"})
         self.assertLess(graph["targets"][0]["estimated_cost"], 600 * 800 * 4)
 
+    def test_accepted_header_without_header_evidence_plans_table_body_follow_up(self):
+        from audit_core.extraction.ocr_tasks import OcrTargetPlanner
+        text = "?? 2025? 2024?\n????\n????"
+        words = [
+            {"text": "????", "bbox": [30, 110, 110, 120]},
+            {"text": "1,000", "bbox": [300, 110, 360, 120]},
+            {"text": "900", "bbox": [430, 110, 480, 120]},
+            {"text": "????", "bbox": [30, 140, 110, 150]},
+            {"text": "500", "bbox": [300, 140, 350, 150]},
+            {"text": "400", "bbox": [430, 140, 480, 150]},
+        ]
+        value = page(18, text, words=words, visual=True)
+        coverage = analyze_document_coverage([value])
+        graph = plan_ocr_graph([value], coverage)
+        target = dict(graph["targets"][0])
+        graph["executed"] = [{
+            "target_id": target["target_id"], "page": 18,
+            "diagnostic": {"accepted": True, "header_evidence": False, "accepted_numeric_tokens": 4},
+        }]
+        planner = OcrTargetPlanner(load_extraction_policy())
+        follow = planner.plan_follow_up([value], coverage, graph, round_number=1)
+        self.assertEqual(1, len(follow["targets"]))
+        self.assertEqual("table_body", follow["targets"][0].region_kind)
+        self.assertEqual("follow_up_after:table_header", follow["targets"][0].reason)
+
     def test_fusion_failure_does_not_retry_wider_region_without_crop_evidence(self):
         from audit_core.extraction.ocr_tasks import OcrTargetPlanner
         text = "项目 2025年 2024年\n货币资金\n应收账款"

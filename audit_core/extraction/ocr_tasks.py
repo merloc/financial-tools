@@ -878,13 +878,28 @@ class OcrTargetPlanner:
                 coverage_by_page[int(value.page)] = value
         targets: list[OcrTarget] = []
         skipped: list[dict[str, Any]] = []
+        executed = {
+            str(item.get("target_id") or ""): item
+            for item in previous_graph.get("executed") or []
+            if isinstance(item, dict) and item.get("target_id")
+        }
         attempted_keys = {target.dedupe_key(float(page_by_number.get(target.page, {}).get("width") or 0),
                                              float(page_by_number.get(target.page, {}).get("height") or 0))
                           for target in previous}
         fallback_order = ["amount_columns", "table_body", "table_band", "full_page"]
         configured = (self.policy.get("region_strategy") or {}).get("fallback_chain") or fallback_order
         for target in previous:
-            if target.required and target.target_id not in failed:
+            executed_item = executed.get(target.target_id, {})
+            diagnostic = dict(executed_item.get("diagnostic") or {})
+            accepted_for_target = bool(
+                executed_item.get("accepted") or diagnostic.get("accepted")
+            )
+            header_body_missing = (
+                target.region_kind == "table_header"
+                and accepted_for_target
+                and not bool(diagnostic.get("header_evidence"))
+            )
+            if target.required and target.target_id not in failed and not header_body_missing:
                 continue
             page = page_by_number.get(target.page)
             if page is None:
@@ -904,7 +919,7 @@ class OcrTargetPlanner:
                 continue
             geometry = self.geometry_builder.build(page, page_coverage)
             classification = self.classifier.classify(page, page_coverage, geometry)
-            if not classification["requires_ocr"] and target.target_id not in failed:
+            if not classification["requires_ocr"] and target.target_id not in failed and not header_body_missing:
                 continue
             current_kind = target.region_kind
             if current_kind in configured:
@@ -913,8 +928,15 @@ class OcrTargetPlanner:
                 index = configured.index("table_body") if "table_body" in configured else 0
             else:
                 index = 0
-            next_kinds = configured[index + 1:] or ["full_page"]
-            kind = next_kinds[0]
+            if header_body_missing:
+                # Header OCR can be accepted while the vector-rendered amount
+                # cells remain absent from the native text layer.  In that
+                # case the next evidence-based target is the table body, not
+                # a wider page retry.
+                kind = "table_body"
+            else:
+                next_kinds = configured[index + 1:] or ["full_page"]
+                kind = next_kinds[0]
             strategy = self._fallback_strategy(page, geometry, classification, kind)
             candidate = self._target(
                 page, strategy["bbox"], strategy["region_kind"], "follow_up", 2,
