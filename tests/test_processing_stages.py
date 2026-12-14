@@ -114,7 +114,7 @@ class ProcessingStageTests(unittest.TestCase):
             self.assertEqual("complete", result["status"])
             self.assertEqual("done", source["status"])
             self.assertEqual(100, source["progress"]["percent"])
-            self.assertIn("没有生成可绑定 AmountFact", source["analysis_warning"])
+            self.assertIn("未解析出可进入 FactBook 的金额事实", source["analysis_warning"])
 
 
 if __name__ == "__main__":

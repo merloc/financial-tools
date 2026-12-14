@@ -44,6 +44,8 @@ HIGHER_IS_BETTER = {
     "completed_files", "completion_rate", "bound_rate", "numeric_page_rate",
     "ocr_accept_rate", "cell_source_complete_rate", "note_check_coverage",
     "main_statement_count", "note_fact_count", "linked_main_fact_count",
+    "observed_fact_count", "structure_ready_fact_count",
+    "semantic_ready_fact_count", "rule_ready_fact_count",
 }
 
 

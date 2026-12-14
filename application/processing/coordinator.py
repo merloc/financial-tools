@@ -91,13 +91,13 @@ class ProcessingCoordinator:
                 if not extraction_mode and not envelope.checks:
                     if envelope.facts:
                         source["analysis_warning"] = (
-                            "已生成 AmountFact，但没有足够且唯一的同口径事实执行通用规则；"
-                            "未生成自动结论。"
+                            "已生成 AmountFact，但未形成可执行的 L1/L2/L3 候选；"
+                            "请查看层级结构缺口和无法核对原因。"
                         )
                     else:
                         source["analysis_warning"] = (
-                            "已提取金额单元格，但没有生成可绑定 AmountFact；"
-                            "未生成自动结论。"
+                            "未解析出可进入 FactBook 的金额事实；"
+                            "请检查金额原文、来源定位和冲突状态。"
                         )
                 timings["source_total_seconds"] = round(perf_counter() - source_started, 3)
                 self.persistence.diagnostics(source, envelope, timings)

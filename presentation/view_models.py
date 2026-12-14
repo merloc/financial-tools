@@ -231,6 +231,7 @@ class CoverageView:
     reconciliationSummary: dict[str, Any] = field(default_factory=dict)
     ruleLedger: list[dict[str, Any]] = field(default_factory=list)
     verification: dict[str, Any] = field(default_factory=dict)
+    factReadiness: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_envelope(cls, envelope: Any) -> "CoverageView":
@@ -248,6 +249,7 @@ class CoverageView:
             reconciliationSummary=dict(coverage.get("reconciliation_summary") or {}),
             ruleLedger=list(coverage.get("reconciliation_items") or []),
             verification=dict(coverage.get("verification") or {}),
+            factReadiness=dict(coverage.get("fact_readiness") or {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -264,6 +266,7 @@ class CoverageView:
             "reconciliationSummary": dict(self.reconciliationSummary),
             "ruleLedger": list(self.ruleLedger),
             "verification": dict(self.verification),
+            "factReadiness": dict(self.factReadiness),
         }
 
 

@@ -409,6 +409,8 @@ def _write_csv_files(
                 "page_count", "ocr_pages", "ocr_attempted_pages", "ocr_accepted_pages",
                 "table_count", "amount_cell_count", "bound_cell_count", "bound_rate",
                 "fact_count", "total_fact_count", "bound_fact_count",
+                "observed_fact_count", "structure_ready_fact_count",
+                "semantic_ready_fact_count", "rule_ready_fact_count",
                 "canonical_binding_rate", "contextual_role_fact_count",
                 "contextual_role_rate", "unresolved_fact_count",
                 "concept_unknown_cell_count", "concept_unknown_rate",

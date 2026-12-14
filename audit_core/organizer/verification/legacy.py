@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.facts import FactCollection
+from audit_core.facts import FactCollection, summarize_fact_readiness
 
 from ..coverage import build_coverage
 from ..fact_book import FactBook
@@ -130,12 +130,15 @@ class LegacyExecutionStrategy:
         )
         note_link_gap_count = len(run.note_gaps) if stage != "extraction" else 0
         compact_ledger = compact_rule_ledger(run.ledger)
+        readiness = summarize_fact_readiness(collection.facts)
         return {
             "producer": "data_organizer",
             "version": self.organizer_version,
             "execution_profile": self.name,
             "stage": stage,
             "fact_count": len(collection.facts),
+            **readiness,
+            "fact_readiness": readiness,
             "pending_count": len(collection.pending),
             "check_count": len(checks),
             "numeric_check_count": sum(

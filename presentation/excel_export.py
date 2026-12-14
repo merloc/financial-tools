@@ -120,9 +120,23 @@ def export_workbook(task: dict[str, Any], view: TaskView, details: list[DetailVi
                 "是" if item.get("auto") else "否",
             ))
     sheet("扫描目录", ["文件", "类目", "口径", "期间", "币种", "金额单位", "PDF页码", "自动检查"], catalog_rows)
-    sheet("覆盖边界", ["文件", "已检查关系", "待确认候选", "未覆盖报表", "未生成结论的说明"], [
-        (coverage.source.get("name"), coverage.checkedCount, coverage.pendingCount,
-         ", ".join(coverage.uncovered), coverage.reason)
+    sheet("覆盖边界", [
+        "文件", "已检查关系", "待确认候选", "未覆盖报表", "未生成结论的说明",
+        "观察事实", "结构就绪事实", "语义就绪事实", "规则就绪事实",
+        "L1小计候选缺失", "L1结构不完整", "L3小计候选缺失", "L3结构不完整",
+    ], [
+        (
+            coverage.source.get("name"), coverage.checkedCount, coverage.pendingCount,
+            ", ".join(coverage.uncovered), coverage.reason,
+            coverage.factReadiness.get("observed_fact_count", coverage.factReadiness.get("observed", "")),
+            coverage.factReadiness.get("structure_ready_fact_count", ""),
+            coverage.factReadiness.get("semantic_ready_fact_count", ""),
+            coverage.factReadiness.get("rule_ready_fact_count", ""),
+            dict(coverage.verification.get("levels") or {}).get("L1", {}).get("candidate_not_found", 0),
+            dict(coverage.verification.get("levels") or {}).get("L1", {}).get("structure_incomplete", 0),
+            dict(coverage.verification.get("levels") or {}).get("L3", {}).get("candidate_not_found", 0),
+            dict(coverage.verification.get("levels") or {}).get("L3", {}).get("structure_incomplete", 0),
+        )
         for coverage in view.coverage
     ])
     if mode == "batch":

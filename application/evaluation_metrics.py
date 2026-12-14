@@ -289,6 +289,7 @@ class MetricEvaluator:
         checks = list(envelope.checks) if envelope else []
         envelope_facts = [_dict(item) for item in envelope.facts] if envelope else []
         coverage_payload = _dict(envelope.coverage) if envelope else {}
+        readiness = _dict(coverage_payload.get("fact_readiness"))
         rule_summary = _dict(coverage_payload.get("reconciliation_summary"))
         rule_execution = _dict(rule_summary.get("execution_status_counts"))
         rule_implementation = _dict(rule_summary.get("implementation_status_counts"))
@@ -403,6 +404,22 @@ class MetricEvaluator:
             else:
                 unresolved_facts += 1
         total_fact_count = len(envelope_facts)
+        if not readiness and envelope:
+            readiness = {
+                "observed_fact_count": total_fact_count,
+                "structure_ready_fact_count": sum(
+                    bool(_dict(item.get("readiness")).get("structure_ready"))
+                    for item in envelope_facts
+                ),
+                "semantic_ready_fact_count": sum(
+                    bool(_dict(item.get("readiness")).get("semantic_ready"))
+                    for item in envelope_facts
+                ),
+                "rule_ready_fact_count": sum(
+                    bool(_dict(item.get("readiness")).get("rule_ready"))
+                    for item in envelope_facts
+                ),
+            }
 
         note_heads = _int(note.get("note_head_count"))
         note_tables = _int(note.get("note_table_count"))
@@ -512,6 +529,22 @@ class MetricEvaluator:
             "bound_rate": _rate("bound_rate", bound_cells, amount_cells),
             "pending_rate": _rate("pending_rate", pending_cells, amount_cells),
             "fact_count": _metric("fact_count", fact_count),
+            "observed_fact_count": _metric(
+                "observed_fact_count",
+                _int(readiness.get("observed_fact_count"), total_fact_count),
+            ),
+            "structure_ready_fact_count": _metric(
+                "structure_ready_fact_count",
+                _int(readiness.get("structure_ready_fact_count")),
+            ),
+            "semantic_ready_fact_count": _metric(
+                "semantic_ready_fact_count",
+                _int(readiness.get("semantic_ready_fact_count")),
+            ),
+            "rule_ready_fact_count": _metric(
+                "rule_ready_fact_count",
+                _int(readiness.get("rule_ready_fact_count")),
+            ),
             "total_fact_count": _metric(
                 "total_fact_count", total_fact_count,
                 status="ok" if envelope else "incomplete",
@@ -887,6 +920,10 @@ METRIC_DEFINITIONS: dict[str, dict[str, str]] = {
     "bound_rate": {"formula": "bound_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "pending_rate": {"formula": "pending_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "facts_per_100_pages": {"formula": "fact_count / page_count * 100", "denominator": "page_count", "zero_policy": "N/A"},
+    "observed_fact_count": {"formula": "具备可解析数值和可追溯来源的 AmountFact 数", "denominator": "无", "zero_policy": "0"},
+    "structure_ready_fact_count": {"formula": "具备表、行、列和数值的 AmountFact 数", "denominator": "无", "zero_policy": "0"},
+    "semantic_ready_fact_count": {"formula": "具备 canonical 概念与必要维度的 AmountFact 数", "denominator": "无", "zero_policy": "0"},
+    "rule_ready_fact_count": {"formula": "可进入 legacy REL/MOV 规则执行的 AmountFact 数", "denominator": "无", "zero_policy": "0"},
     "concept_unknown_rate": {"formula": "concept_unknown_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "low_confidence_rate": {"formula": "low_confidence_cell_count / amount_cell_count", "denominator": "amount_cell_count", "zero_policy": "N/A"},
     "note_link_gap_rate": {"formula": "note_link_gap_count / (note_link_gap_count + linked_main_fact_count)", "denominator": "缺口数与关联数之和", "zero_policy": "N/A"},

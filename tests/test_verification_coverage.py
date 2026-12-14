@@ -59,6 +59,22 @@ class VerificationCoverageTests(unittest.TestCase):
                          set(organizer["verification"]["levels"]))
         self.assertIsInstance(organizer["verification"]["gap_reasons"], dict)
         self.assertEqual(0, organizer["relation_gap_count"])
+        self.assertEqual(
+            len(facts()), organizer["observed_fact_count"]
+        )
+
+    def test_fact_readiness_counts_and_candidate_gaps_are_exposed(self):
+        coverage = envelope().coverage
+        readiness = coverage["fact_readiness"]
+        self.assertEqual(7, readiness["observed_fact_count"])
+        self.assertEqual(7, readiness["structure_ready_fact_count"])
+        self.assertEqual(7, readiness["semantic_ready_fact_count"])
+        self.assertEqual(7, readiness["rule_ready_fact_count"])
+        for level in ("L1", "L3"):
+            metrics = coverage["verification"]["levels"][level]
+            self.assertIn("candidate_not_found", metrics)
+            self.assertIn("structure_incomplete", metrics)
+            self.assertIn("not_applicable", metrics)
 
 
 if __name__ == "__main__":

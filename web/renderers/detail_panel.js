@@ -66,6 +66,9 @@ export function renderDetail(elements, task, key, item, detail, onReview) {
       <label>计算值</label><span>${esc(detail.calculated)}</span>
       <label>披露值</label><span>${esc(detail.disclosed)}</span>
       <label>差异</label><span>${esc(detail.difference)}</span>
+      ${detail.metadata?.role_basis ? `<label>候选依据</label><span>${esc(detail.metadata.role_basis)} · 置信度 ${esc(detail.metadata.candidate_confidence)}</span>` : ''}
+      ${detail.metadata?.block_start_row != null ? `<label>连续行块</label><span>${esc(detail.metadata.block_start_row)}–${esc(detail.metadata.block_end_row)} · 合计行 ${esc(detail.metadata.total_row)}</span>` : ''}
+      ${detail.metadata?.dimension_status ? `<label>维度状态</label><span>${esc(detail.metadata.dimension_status)}${detail.metadata.dimension_unknown?.length ? ` · ${esc(detail.metadata.dimension_unknown.join('、'))}` : ''}</span>` : ''}
       ${item.kind === 'note_reconciliation' && detail.metadata?.template_note ? `<label>${item.reviewStatus === '待人工复核' ? '待复核原因' : '核对依据'}</label><span>${esc(detail.metadata.template_note)}</span>` : ''}
     </div>`;
   }

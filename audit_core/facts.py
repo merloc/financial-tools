@@ -265,6 +265,17 @@ def fact_is_rule_ready(fact: AmountFact) -> bool:
     return fact_readiness(fact).rule_ready
 
 
+def summarize_fact_readiness(facts: Iterable[AmountFact]) -> dict[str, int]:
+    facts = list(facts)
+    readiness = [fact_readiness(fact) for fact in facts]
+    return {
+        "observed_fact_count": len(facts),
+        "structure_ready_fact_count": sum(item.structure_ready for item in readiness),
+        "semantic_ready_fact_count": sum(item.semantic_ready for item in readiness),
+        "rule_ready_fact_count": sum(item.rule_ready for item in readiness),
+    }
+
+
 @dataclass
 class FactCollection:
     """The only fact input accepted by the DataOrganizer.

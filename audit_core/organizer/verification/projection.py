@@ -84,6 +84,7 @@ def summarize_level(checks: Iterable[CheckResult], level: str,
         "passed": passed,
         "failed": failed,
         "not_verifiable": int(metrics.get("not_verifiable") or 0),
+        "not_applicable": int(metrics.get("not_applicable") or 0),
     }
     if level == "L2":
         summary["reference_needs"] = int(
@@ -95,6 +96,13 @@ def summarize_level(checks: Iterable[CheckResult], level: str,
         summary["component_sources"] = dict(
             metrics.get("component_sources") or {}
         )
+        for name in (
+            "candidate_not_found",
+            "structure_incomplete",
+            "numeric_closure_candidates",
+            "candidate_ambiguous",
+        ):
+            summary[name] = int(metrics.get(name) or 0)
     if level == "L3":
         summary["single_component_not_applicable"] = int(
             metrics.get("single_component_not_applicable") or 0

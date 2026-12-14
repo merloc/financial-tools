@@ -38,6 +38,7 @@ def diagnostic_log(task: dict[str, Any], *, current_version: str, generated_at: 
                 Counter(check.check_level or "legacy" for check in checks)
             ),
             "verification": dict(envelope.coverage.get("verification") or {}),
+            "fact_readiness": dict(envelope.coverage.get("fact_readiness") or {}),
             "checks_by_kind": dict(Counter(check.kind or "unspecified" for check in checks)),
             "checks_by_category": dict(Counter(check.category or "unspecified" for check in checks)),
             "checks_by_status": dict(Counter(check.effective_conclusion or "unspecified" for check in checks)),

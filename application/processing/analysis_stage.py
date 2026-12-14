@@ -69,6 +69,7 @@ class AnalysisStage:
             or ""
         )
         verification = dict(envelope.coverage.get("verification") or {})
+        readiness = dict(envelope.coverage.get("fact_readiness") or {})
         levels = dict(verification.get("levels") or {})
 
         def level_count(level: str, key: str) -> int:
@@ -157,6 +158,18 @@ class AnalysisStage:
             "main_fact_count": int(collection.diagnostics.get("main_fact_count") or 0),
             "note_fact_count": len(collection.facts) - int(collection.diagnostics.get("main_fact_count") or 0),
             "fact_count": len(envelope.facts), "check_count": len(envelope.checks),
+            "observed_fact_count": int(
+                readiness.get("observed_fact_count") or len(envelope.facts)
+            ),
+            "structure_ready_fact_count": int(
+                readiness.get("structure_ready_fact_count") or 0
+            ),
+            "semantic_ready_fact_count": int(
+                readiness.get("semantic_ready_fact_count") or 0
+            ),
+            "rule_ready_fact_count": int(
+                readiness.get("rule_ready_fact_count") or 0
+            ),
             "execution_profile": profile,
             "numeric_check_count": counters["numeric_check_count"],
             "note_check_count": counters["note_check_count"],
@@ -166,6 +179,9 @@ class AnalysisStage:
             "l1_passed_count": level_count("L1", "passed"),
             "l1_failed_count": level_count("L1", "failed"),
             "l1_not_verifiable_count": level_count("L1", "not_verifiable"),
+            "l1_candidate_not_found_count": level_count("L1", "candidate_not_found"),
+            "l1_structure_incomplete_count": level_count("L1", "structure_incomplete"),
+            "l1_candidate_ambiguous_count": level_count("L1", "candidate_ambiguous"),
             "l2_reference_need_count": level_count("L2", "reference_needs"),
             "l2_matched_count": level_count("L2", "matched"),
             "l2_check_count": level_count("L2", "generated"),
@@ -176,6 +192,9 @@ class AnalysisStage:
             "l3_passed_count": level_count("L3", "passed"),
             "l3_failed_count": level_count("L3", "failed"),
             "l3_not_verifiable_count": level_count("L3", "not_verifiable"),
+            "l3_candidate_not_found_count": level_count("L3", "candidate_not_found"),
+            "l3_structure_incomplete_count": level_count("L3", "structure_incomplete"),
+            "l3_candidate_ambiguous_count": level_count("L3", "candidate_ambiguous"),
             "single_component_not_applicable_count": level_count(
                 "L3", "single_component_not_applicable"
             ),

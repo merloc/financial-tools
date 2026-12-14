@@ -5,7 +5,11 @@ from collections import Counter
 from typing import Any, Iterable
 
 from audit_core.contracts.results import CheckResult, NOTE_RECONCILIATION, NUMERIC_RECONCILIATION
-from audit_core.facts import FactCollection, MAIN_STATEMENTS
+from audit_core.facts import (
+    FactCollection,
+    MAIN_STATEMENTS,
+    summarize_fact_readiness,
+)
 
 
 def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
@@ -38,6 +42,7 @@ def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
     note_tables = int((collection.diagnostics.get("statement_coverage") or {}).get("附注") or 0)
     note_checks = sum(check.kind == NOTE_RECONCILIATION for check in checks)
     unsupported = []
+    readiness = summarize_fact_readiness(collection.facts)
     if note_tables and not note_checks:
         unsupported.append({
             "name": "附注主表核对",
@@ -61,6 +66,8 @@ def build_coverage(collection: FactCollection, catalog: list[dict[str, Any]],
         "uncovered": [name for name in unresolved_catalog if name] + [item["name"] for item in unsupported],
         "reason": reason,
         "fact_count": len(collection.facts),
+        **readiness,
+        "fact_readiness": readiness,
         "pending_fact_count": len(collection.pending),
         "statement_fact_counts": dict(sorted(statement_counts.items())),
         "main_statement_fact_count": sum(
