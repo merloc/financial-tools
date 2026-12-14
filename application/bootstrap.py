@@ -22,6 +22,7 @@ from audit_core.extraction.tesseract_budget import (
 
 from application.processing_service import ProcessingService, runtime_diagnostics
 from application.task_service import TaskService, now
+from application.processing_scheduler import SchedulerConfig, load_scheduler_config
 from application.query_service import QueryService
 from application.review_service import ReviewService
 from application.extraction_service import ExtractionService
@@ -71,6 +72,7 @@ class WebServices:
     rules: list[dict[str, Any]]
     process_budget: TesseractProcessBudget
     backpressure: OcrBackpressureState
+    scheduler_config: SchedulerConfig
 
 
 def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path,
@@ -81,8 +83,14 @@ def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path
                  process_budget: TesseractProcessBudget | None = None,
                  backpressure: OcrBackpressureState | None = None,
                  ) -> WebServices:
-    process_budget = process_budget or TesseractProcessBudget(capacity=2)
-    backpressure = backpressure or OcrBackpressureState()
+    scheduler_config = load_scheduler_config(root)
+    process_budget = process_budget or TesseractProcessBudget(
+        capacity=scheduler_config.max_global_ocr_processes
+    )
+    backpressure = backpressure or OcrBackpressureState(
+        timeout_threshold=scheduler_config.global_timeout_threshold,
+        cooldown_seconds=scheduler_config.global_cooldown_seconds,
+    )
     task, processing = assemble_task_processing(
         root=root, data_dir=data_dir, files_dir=files_dir, tasks_dir=tasks_dir,
         version=version, terminology=terminology, extract_fn=extract_fn,
@@ -99,7 +107,8 @@ def assemble_web(*, root: Path, data_dir: Path, files_dir: Path, tasks_dir: Path
         export=ExportService(root=root, template=template, current_version=version,
                              now=now_fn, rules=rules),
         batch=assemble_batch(root=root, logging=logging), logging=logging, rules=rules,
-        process_budget=process_budget, backpressure=backpressure)
+        process_budget=process_budget, backpressure=backpressure,
+        scheduler_config=scheduler_config)
 
 
 def _digest(path: Path) -> str:
@@ -172,8 +181,14 @@ def assemble_runtime(
         else config_dir / "terminology.overrides.json",
     )
     extract_fn = extract_document if ocr_enabled else _extract_without_ocr
-    process_budget = TesseractProcessBudget(capacity=2)
-    backpressure = OcrBackpressureState()
+    scheduler_config = load_scheduler_config(root_path)
+    process_budget = TesseractProcessBudget(
+        capacity=scheduler_config.max_global_ocr_processes
+    )
+    backpressure = OcrBackpressureState(
+        timeout_threshold=scheduler_config.global_timeout_threshold,
+        cooldown_seconds=scheduler_config.global_cooldown_seconds,
+    )
     task_service, processing_service = assemble_task_processing(
         root=root_path, data_dir=work, files_dir=files_dir, tasks_dir=tasks_dir,
         version=version, terminology=terminology, extract_fn=extract_fn,

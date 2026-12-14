@@ -185,7 +185,11 @@ function renderReconciliation() {
         ? `失败: ${source.error}`
         : source.status === 'unsupported'
           ? '暂未适配'
-          : source.status === 'processing' ? '解析中' : '等待中';
+          : source.status === 'processing'
+            ? '解析中'
+            : source.status === 'queued'
+              ? (progress.label || '等待处理')
+              : '等待中';
     return `<span class="file-pill ${['failed', 'unsupported'].includes(source.status) ? 'failed' : ''}" title="${esc(source.error || progress.label || '')}">
       <span>${esc(source.name)} · ${esc(status)}</span>
       <span class="file-progress" aria-label="解析进度 ${percent}%">
@@ -207,7 +211,7 @@ function renderReconciliation() {
   renderResultTable(elements, task, state.activeSection, queryParams(), openResultDetail, currentSectionMeta());
   renderMetadata();
   if (rerunButton) {
-    rerunButton.hidden = task.status === 'processing';
+    rerunButton.hidden = ['queued', 'processing'].includes(task.status);
     rerunButton.textContent = '重新核对';
   }
   if (reextractButton) reextractButton.hidden = true;
@@ -218,10 +222,10 @@ function renderExtractionView() {
   renderExtractionPage(elements, mergedTask, state.extraction, queryParams(), openExtractionDetail);
   renderMetadata();
   if (rerunButton) {
-    rerunButton.hidden = state.task.status === 'processing';
+    rerunButton.hidden = ['queued', 'processing'].includes(state.task.status);
     rerunButton.textContent = '运行附注核对';
   }
-  if (reextractButton) reextractButton.hidden = state.task.status === 'processing';
+  if (reextractButton) reextractButton.hidden = ['queued', 'processing'].includes(state.task.status);
 }
 
 function renderCurrent() {
@@ -307,7 +311,7 @@ async function openTask(id) {
   elements.work.hidden = false;
   renderCurrent();
   await refreshTaskList();
-  if (view.status === 'processing') {
+  if (['queued', 'processing'].includes(view.status)) {
     state.timer = setTimeout(() => openTask(id).catch(error => alert(error.message)), 2000);
   }
 }

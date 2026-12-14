@@ -1,0 +1,22 @@
+{
+  "enabled": true,
+  "max_active_tasks": 1,
+  "max_global_ocr_processes": 2,
+  "max_waiting_tasks": 100,
+  "queue_policy": "fifo",
+  "sample_interval_seconds": 2,
+  "resource_gate": {
+    "enabled": true,
+    "hard_min_available_memory_bytes": 268435456,
+    "additional_task_memory_reserve_ratio": 0.12,
+    "max_load_per_cpu": 0.85,
+    "unknown_resource_policy": "conservative"
+  },
+  "ocr_backoff": {
+    "timeout_retry_attempts": 1,
+    "timeout_backoff_seconds": [15, 60],
+    "small_batch_max_targets": 2,
+    "global_timeout_threshold": 2,
+    "global_cooldown_seconds": 30
+  }
+}

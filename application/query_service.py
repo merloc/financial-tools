@@ -261,6 +261,7 @@ class QueryService:
             summary=summary,
             executionProfile=execution_profile,
             availableSections=available_sections,
+            queue=dict(task.get("queue") or {}),
         )
 
     def result_list(self, task: dict[str, Any], query: dict[str, Any] | None = None) -> ResultListView:

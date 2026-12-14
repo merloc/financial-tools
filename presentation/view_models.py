@@ -320,6 +320,7 @@ class TaskView:
     summary: dict[str, Any]
     executionProfile: str = ""
     availableSections: list[dict[str, Any]] = field(default_factory=list)
+    queue: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -347,4 +348,5 @@ class TaskView:
             "summary": dict(self.summary),
             "executionProfile": self.executionProfile,
             "availableSections": list(self.availableSections),
+            "queue": dict(self.queue),
         }

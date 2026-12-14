@@ -37,6 +37,10 @@ from application.task_service import (
     task_metadata as _task_metadata,
 )
 from application.task_runner import run_task
+from application.processing_scheduler import (
+    ProcessingScheduler,
+    SchedulerQueueFull,
+)
 from application.task_actions import (
     decorate_export_regions, save_extraction_confirmation, save_review, source_file,
 )
@@ -57,6 +61,7 @@ TASKS = DATA / "tasks"
 TEMPLATE = ROOT / "样板" / "新华保险_2025年度_勾稽底稿.xlsx"
 LOCK = threading.RLock()
 ACTIVE_TASKS = set()
+SCHEDULER = None
 MAX_UPLOAD = 100 * 1024 * 1024
 DEFAULT_TASK_STAGE = "reconciliation"
 ACQUISITION_MODES = {"extraction", "data", "data-only"}
@@ -143,8 +148,11 @@ def task_metadata(task):
 
 
 def delete_tasks(task_ids):
-    with LOCK:
-        active = set(ACTIVE_TASKS)
+    if SCHEDULER is not None:
+        active = SCHEDULER.active_ids()
+    else:
+        with LOCK:
+            active = set(ACTIVE_TASKS)
     return _task_service().delete(task_ids, active_task_ids=active)
 
 
@@ -157,16 +165,68 @@ def _processing_service(terminology=None, log=None):
 
 
 def _launch_processing(task_id, terminology):
-    with LOCK:
-        ACTIVE_TASKS.add(task_id)
-    threading.Thread(target=_run_processing, args=(task_id, terminology), daemon=True).start()
+    config = _web_services().scheduler_config
+    if not config.enabled:
+        with LOCK:
+            ACTIVE_TASKS.add(task_id)
+        def run_direct():
+            try:
+                _run_processing(task_id, terminology)
+            finally:
+                with LOCK:
+                    ACTIVE_TASKS.discard(task_id)
+        threading.Thread(target=run_direct, daemon=True).start()
+        return
+    _scheduler().submit(task_id, terminology)
 
 
 def _run_processing(task_id, terminology):
-    run_task(task_id=task_id, terminology=terminology, tasks_dir=TASKS,
-             version=APP_VERSION, logging_factory=_web_services().logging,
-             processing_service=_processing_service, get_task=get_task,
-             save_task=save_task, now=now, active_tasks=ACTIVE_TASKS, lock=LOCK)
+    try:
+        run_task(task_id=task_id, terminology=terminology, tasks_dir=TASKS,
+                 version=APP_VERSION, logging_factory=_web_services().logging,
+                 processing_service=_processing_service, get_task=get_task,
+                 save_task=save_task, now=now)
+    finally:
+        with LOCK:
+            ACTIVE_TASKS.discard(task_id)
+
+
+def _load_terminology():
+    return TerminologyStore.load(
+        ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
+    )
+
+
+def _scheduler():
+    global SCHEDULER
+    if SCHEDULER is None:
+        services = _web_services()
+        SCHEDULER = ProcessingScheduler(
+            task_service=services.task,
+            tasks_dir=TASKS,
+            run_item=_run_processing,
+            terminology_loader=_load_terminology,
+            config=services.scheduler_config,
+            process_budget=services.process_budget,
+            backpressure=services.backpressure,
+            now_fn=now,
+        )
+        SCHEDULER.start()
+    return SCHEDULER
+
+
+def _queue_created_task(task, terminology, *, cleanup_uploads=False):
+    try:
+        _launch_processing(task["id"], terminology)
+    except SchedulerQueueFull:
+        _task_service().delete([task["id"]], active_task_ids=set())
+        if cleanup_uploads:
+            for source in task.get("files") or []:
+                try:
+                    (FILES / str(source.get("stored") or "")).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -206,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, RULES)
             if parts == ["api", "health"]:
                 return self.respond(200, {"application": "annual-check-workbench", "status": "ready", "version": APP_VERSION, "packaged": bool(getattr(sys, "frozen", False))})
+            if parts == ["api", "scheduler"]:
+                return self.respond(200, _scheduler().snapshot().to_dict())
             if parts == ["api", "terminology"]:
                 return self.respond(200, {
                     "path": TERMINOLOGY.path,
@@ -303,27 +365,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {"id": task["id"], "closed": task["closed"]})
             if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "rerun":
                 original = get_task(parts[2])
-                if original["status"] == "processing":
+                if original["status"] in ("queued", "processing"):
                     raise ValueError("请等原任务处理完成后再运行附注核对")
-                task = _task_service().create_rerun(original, stage="reconciliation")
+                task = _task_service().create_rerun(
+                    original, stage="reconciliation", initial_status="queued",
+                )
                 terminology = TerminologyStore.load(
                     ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
                 )
-                _launch_processing(task["id"], terminology)
+                _queue_created_task(task, terminology)
                 return self.respond(201, {"id": task["id"]})
             if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "reextract":
                 original = get_task(parts[2])
-                if original["status"] == "processing":
+                if original["status"] in ("queued", "processing"):
                     raise ValueError("请等原任务处理完成后再重新提取")
                 task = _task_service().create_rerun(
                     original,
                     stage="extraction",
                     pipeline_version=GenericExtractionPipeline.version,
+                    initial_status="queued",
                 )
                 terminology = TerminologyStore.load(
                     ROOT / "config" / "terminology.default.json", TERMINOLOGY_OVERLAY
                 )
-                _launch_processing(task["id"], terminology)
+                _queue_created_task(task, terminology)
                 return self.respond(201, {"id": task["id"]})
             if parts == ["api", "tasks"]:
                 message = BytesParser(policy=default).parsebytes(b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
@@ -349,8 +414,9 @@ class Handler(BaseHTTPRequestHandler):
                     stage=upload_task_stage(query),
                     terminology=terminology,
                     pipeline_version=GenericExtractionPipeline.version,
+                    initial_status="queued",
                 )
-                _launch_processing(task["id"], terminology)
+                _queue_created_task(task, terminology, cleanup_uploads=True)
                 return self.respond(201, {"id": task["id"]})
             if len(parts) == 6 and parts[:2] == ["api", "tasks"] and parts[3] == "extractions" and parts[5] == "confirm":
                 task = get_task(parts[2])
@@ -372,6 +438,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, {"error": "接口不存在"})
         except (ValueError, FileNotFoundError, KeyError, json.JSONDecodeError) as exc:
             self.respond(400, {"error": str(exc)})
+        except SchedulerQueueFull as exc:
+            self.respond(429, {"error": str(exc)})
         except Exception as exc:
             self.respond(500, {"error": str(exc)})
 
@@ -393,6 +461,8 @@ if __name__ == "__main__":
     if server is None:
         print(f"Workbench is already running: http://127.0.0.1:{actual_port}", flush=True)
     else:
+        scheduler = _scheduler()
+        scheduler.recover()
         save_port(APP_VERSION, actual_port)
         if state == "fallback":
             print(f"Port {args.port} is unavailable; using {actual_port} instead.", flush=True)
@@ -403,3 +473,4 @@ if __name__ == "__main__":
             pass
         finally:
             server.server_close()
+            scheduler.stop(wait=False)

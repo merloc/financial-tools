@@ -17,6 +17,7 @@ _TASK_META_FIELDS = (
     "terminology_digest", "terminology_path", "warnings", "note_rules",
     "presentation_rules", "parent_task_id", "previous_task_id", "closed",
     "pipeline_version", "extraction_stats", "diagnostic_runtime",
+    "queue",
 )
 
 _SOURCE_VIEW_FIELDS = (
@@ -53,6 +54,7 @@ def task_summary(task: dict[str, Any]) -> dict[str, Any]:
                   for source in files],
         "generated_version": task.get("generated_version") or "未知",
         "parent_task_id": task.get("parent_task_id"),
+        "queue": dict(task.get("queue") or {}),
     }
 
 

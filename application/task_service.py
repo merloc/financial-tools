@@ -163,7 +163,7 @@ class TaskService:
 
     def set_closed(self, task_id: str, closed: bool) -> dict[str, Any]:
         task = self.get(task_id)
-        if closed and task.get("status") == "processing":
+        if closed and task.get("status") in ("queued", "processing"):
             raise ValueError("分析仍在处理中，完成后再关闭")
         task["closed"] = bool(closed)
         task["updated"] = self._now()
@@ -214,6 +214,98 @@ class TaskService:
     def all_ids(self) -> list[str]:
         return [path.stem for path in self.tasks_dir.glob("*.json")]
 
+    def update_queue_metadata(self, task_id: str, *, state: str, position: int = 0,
+                              reason: str = "", admitted_at: str = "") -> dict[str, Any]:
+        with self.lock:
+            task = self.get(task_id)
+            queue = dict(task.get("queue") or {})
+            queue.update({
+                "state": str(state),
+                "position": max(0, int(position)),
+                "reason": str(reason),
+            })
+            if admitted_at:
+                queue["admitted_at"] = admitted_at
+            task["queue"] = queue
+            self.save(task)
+            return task
+
+    def mark_processing(self, task_id: str) -> dict[str, Any]:
+        with self.lock:
+            task = self.get(task_id)
+            if task.get("status") not in ("queued", "processing"):
+                return task
+            task["status"] = "processing"
+            task["updated"] = self._now()
+            queue = dict(task.get("queue") or {})
+            queue.update({
+                "state": "active",
+                "position": 0,
+                "reason": "",
+                "admitted_at": task["updated"],
+            })
+            task["queue"] = queue
+            self.save(task)
+            return task
+
+    def mark_queued_for_recovery(self, task_id: str) -> dict[str, Any]:
+        with self.lock:
+            task = self.get(task_id)
+            timestamp = self._now()
+            task["status"] = "queued"
+            task["updated"] = timestamp
+            task["queue"] = {
+                "state": "waiting",
+                "position": 0,
+                "submitted_at": task.get("created") or timestamp,
+                "admitted_at": "",
+                "reason": "服务重启后等待恢复",
+            }
+            for source in task.get("files") or []:
+                if source.get("status") in ("queued", "processing"):
+                    source["status"] = "queued"
+                    source["progress"] = default_progress(
+                        percent=0, stage="queued", label="等待恢复处理",
+                        updated=timestamp,
+                    )
+            self.save(task)
+            return task
+
+    def mark_scheduler_failed(self, task_id: str, message: str) -> dict[str, Any]:
+        with self.lock:
+            task = self.get(task_id)
+            timestamp = self._now()
+            for source in task.get("files") or []:
+                if source.get("status") in ("queued", "processing"):
+                    source["status"] = "failed"
+                    source["error"] = str(message)[:500]
+                    source["progress"] = default_progress(
+                        percent=100, stage="failed", label="启动处理失败",
+                        updated=timestamp,
+                    )
+            task["status"] = "partial"
+            task["updated"] = timestamp
+            queue = dict(task.get("queue") or {})
+            queue["state"] = "finished"
+            task["queue"] = queue
+            self.save(task)
+            return task
+
+    def recoverable_tasks(self) -> list[dict[str, Any]]:
+        tasks = []
+        with self.lock:
+            for path in self.tasks_dir.glob("*.json"):
+                try:
+                    task = read_json(path)
+                except (OSError, ValueError, json.JSONDecodeError):
+                    continue
+                if task.get("status") in ("queued", "processing"):
+                    tasks.append(task)
+        return sorted(
+            tasks,
+            key=lambda task: (str(task.get("created") or ""), str(task.get("id") or "")),
+        )
+
     def create(
         self,
         files: list[dict[str, Any]],
@@ -223,6 +315,7 @@ class TaskService:
         parent_task_id: str | None = None,
         previous_task_id: str | None = None,
         pipeline_version: str = "",
+        initial_status: str = "processing",
     ) -> dict[str, Any]:
         timestamp = self._now()
         for source in files:
@@ -231,7 +324,7 @@ class TaskService:
             "id": uuid.uuid4().hex,
             "created": timestamp,
             "updated": timestamp,
-            "status": "processing",
+            "status": initial_status,
             "stage": stage,
             "files": list(files),
             "generated_version": self.current_version,
@@ -242,6 +335,13 @@ class TaskService:
             "terminology_path": getattr(terminology, "path", ""),
             "warnings": [terminology.warning] if getattr(terminology, "warning", "") else [],
         }
+        task["queue"] = {
+            "state": "waiting" if initial_status == "queued" else "active",
+            "position": 0,
+            "submitted_at": timestamp,
+            "admitted_at": "" if initial_status == "queued" else timestamp,
+            "reason": "",
+        }
         if parent_task_id:
             task["parent_task_id"] = parent_task_id
         if previous_task_id:
@@ -251,7 +351,9 @@ class TaskService:
         self.save(task)
         return task
 
-    def create_rerun(self, original: dict[str, Any], *, stage: str, pipeline_version: str = "") -> dict[str, Any]:
+    def create_rerun(self, original: dict[str, Any], *, stage: str,
+                     pipeline_version: str = "",
+                     initial_status: str = "processing") -> dict[str, Any]:
         """Create a clean rerun while preserving only independent review decisions."""
         files = []
         for source in original.get("files", []):
@@ -274,6 +376,7 @@ class TaskService:
             parent_task_id=original["id"],
             previous_task_id=original["id"] if stage == "extraction" else None,
             pipeline_version=pipeline_version,
+            initial_status=initial_status,
         )
 
     def _load_terminology(self) -> Any:

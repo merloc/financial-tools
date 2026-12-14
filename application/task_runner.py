@@ -13,7 +13,8 @@ from observability.resource import sample_resources
 def run_task(*, task_id: str, terminology: Any, tasks_dir: Path, version: str,
              logging_factory: Any, processing_service: Callable,
              get_task: Callable, save_task: Callable,
-             now: Callable[[], str], active_tasks: set[str], lock: threading.RLock) -> None:
+             now: Callable[[], str], active_tasks: set[str] | None = None,
+             lock: threading.RLock | None = None) -> None:
     logging = create_task_logging(tasks_dir, task_id, version, logging_factory)
     log = logging.session
     log.emit("run.started")
@@ -55,5 +56,6 @@ def run_task(*, task_id: str, terminology: Any, tasks_dir: Path, version: str,
         stop_sampling.set()
         sampler.join(timeout=1)
         log.close()
-        with lock:
-            active_tasks.discard(task_id)
+        if active_tasks is not None and lock is not None:
+            with lock:
+                active_tasks.discard(task_id)

@@ -35,7 +35,8 @@ class LogContext:
 
 _DATA_KEYS = frozenset({
     "status", "count", "file_count", "duplicate_count", "fact_count", "check_count",
-    "pending_count", "error_code", "rss_bytes", "available_memory_bytes",
+    "pending_count", "error_code", "rss_bytes", "total_memory_bytes",
+    "available_memory_bytes", "cpu_count", "cpu_load_1m_milli",
     "disk_free_bytes", "tesseract_processes", "queue_depth", "dropped_count",
     "write_failures", "acceptance", "reused", "mode", "duration_seconds",
     "page_count", "readable_pages", "ocr_pages", "unreadable_pages",
