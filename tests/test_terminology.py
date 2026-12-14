@@ -181,6 +181,37 @@ class TerminologyTests(unittest.TestCase):
             financial_terms,
         )
 
+    def test_a4_cash_flow_first_batch_concepts(self):
+        store = TerminologyStore.load(DEFAULT, Path("/nonexistent/terminology.overrides.json"))
+        cases = {
+            "物业及设备折旧": "cf-depreciation-property-equipment",
+            "无形资产摊销": "cf-amortization-intangible-assets",
+            "使用权资产折旧": "cf-depreciation-right-of-use-assets",
+            "投资性房地产重估亏损": "cf-investment-property-revaluation-loss",
+            "股利收入": "cf-dividend-income",
+            "营运资本变动前经营亏损": "cf-operating-loss-before-working-capital",
+            "保险合同资产负债净变动": "cf-change-insurance-contract-assets-liabilities",
+            "其他资产净变动": "cf-change-other-assets",
+            "金融租赁应收款净变动": "cf-change-finance-lease-receivables",
+            "再保险合同资产负债净变动": "cf-change-reinsurance-contract-assets-liabilities",
+            "投资合同负债净变动": "cf-change-investment-contract-liabilities",
+            "其他应付款及预提费用净变动": "cf-change-other-payables-accruals",
+            "经营业务所得现金": "cf-cash-generated-from-operations",
+            "支付的所得税": "cf-income-tax-paid",
+        }
+        for label, concept_id in cases.items():
+            with self.subTest(label=label):
+                matched_id, _name, _basis, reasons = _match_concept(
+                    store, label, "现金流量表", "保险",
+                )
+                self.assertEqual(concept_id, matched_id)
+                self.assertEqual([], reasons)
+        delayed = {
+            "cf-gain-disposal-associates", "cf-impairment-property-equipment",
+            "cf-dividend-paid",
+        }
+        self.assertFalse(delayed & {item["id"] for item in store.entries})
+
     def test_export_records_task_vocabulary_and_coverage_explanation(self):
         task = {
             "id": "task-id",

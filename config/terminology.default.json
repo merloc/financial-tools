@@ -593,7 +593,6 @@
         "经营活动所用现金净额",
         "經營活動提供的現金淨額",
         "经营活动现金净额",
-        "经营业务所得现金",
         "经营业务所产生之现金净额"
       ],
       "industries": [],
@@ -2393,6 +2392,222 @@
         "保险",
         "银行"
       ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-depreciation-property-equipment",
+      "standard_name": "物业及设备折旧",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "物业及设备折旧",
+        "物业厂房设备折旧"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-amortization-intangible-assets",
+      "standard_name": "无形资产摊销",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "无形资产摊销"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-depreciation-right-of-use-assets",
+      "standard_name": "使用权资产折旧",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "使用权资产折旧"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-investment-property-revaluation-loss",
+      "standard_name": "投资物业重估亏损",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "投资物业重估亏损",
+        "投资性房地产重估亏损"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-dividend-income",
+      "standard_name": "股息收入",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "股息收入",
+        "股利收入"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-operating-loss-before-working-capital",
+      "standard_name": "营运资金变动前经营亏损",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "营运资金变动前经营亏损",
+        "营运资本变动前经营亏损"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-insurance-contract-assets-liabilities",
+      "standard_name": "保险合同资产或负债变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "保险合同资产或负债变动",
+        "保险合同资产负债净变动"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-other-assets",
+      "standard_name": "其他资产变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "其他资产变动",
+        "其他资产净变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-finance-lease-receivables",
+      "standard_name": "应收金融租赁款变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "应收金融租赁款变动",
+        "金融租赁应收款净变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-reinsurance-contract-assets-liabilities",
+      "standard_name": "再保险合同资产或负债变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "再保险合同资产或负债变动",
+        "再保险合同资产负债净变动"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-investment-contract-liabilities",
+      "standard_name": "投资合约负债变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "投资合约负债变动",
+        "投资合同负债净变动"
+      ],
+      "industries": [
+        "保险"
+      ],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-change-other-payables-accruals",
+      "standard_name": "其他应付及应计款项变动",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "其他应付及应计款项变动",
+        "其他应付款及预提费用净变动"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-cash-generated-from-operations",
+      "standard_name": "经营活动产生的现金",
+      "category": "subtotal",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "经营活动产生的现金",
+        "经营业务所得现金"
+      ],
+      "industries": [],
+      "value_type": "amount",
+      "enabled": true
+    },
+    {
+      "id": "cf-income-tax-paid",
+      "standard_name": "已付税项",
+      "category": "adjustment",
+      "statements": [
+        "现金流量表"
+      ],
+      "aliases": [
+        "已付税项",
+        "支付的所得税"
+      ],
+      "industries": [],
       "value_type": "amount",
       "enabled": true
     }
