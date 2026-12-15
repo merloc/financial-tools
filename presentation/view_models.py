@@ -11,6 +11,53 @@ from typing import Any
 from audit_core.contracts.results import CheckResult, ReviewDecision
 
 
+_DISPLAY_STATUS_LABELS = {
+    "component_missing": "组成项缺失",
+    "component_fact_missing": "组成事实缺失",
+    "component_block_unconfirmed": "组成项关系未确认",
+    "formula_not_declared": "公式未声明",
+    "candidate_ambiguous": "候选歧义",
+    "dimension_unknown": "口径未知",
+    "dimension_conflict": "口径冲突",
+    "MULTIPLE_TARGETS": "多个候选目标",
+    "TARGET_NOT_FOUND": "未找到附注目标",
+    "TITLE_MISMATCH": "标题或概念不一致",
+    "NOTE_PERIOD_NOT_PROVIDED": "附注未提供该期间",
+    "NOTE_PERIOD_NOT_DISCLOSED": "附注未披露该期间",
+    "NOT_VERIFIABLE_AMOUNT_ONLY": "仅有金额候选",
+    "NOTE_TABLE_NOT_FOUND": "未找到附注表",
+    "NOTE_HEADING_MISSING": "未找到附注标题",
+    "NOTE_CELL_BINDING_INCOMPLETE": "附注单元格绑定不完整",
+    "NOT_RUN": "未计算",
+}
+
+
+def _display_status(check: CheckResult) -> str:
+    if check.calculated is not None:
+        return ""
+    metadata = dict(check.metadata or {})
+    columns = list(metadata.get("column_details") or [])
+    if columns:
+        computed = sum(
+            str(item.get("status") or "") in {"passed", "failed"}
+            for item in columns
+            if isinstance(item, dict)
+        )
+        if 0 < computed < len(columns):
+            return f"部分可算 {computed}/{len(columns)}"
+    code = str(
+        check.resolution_status
+        or metadata.get("reason_code")
+        or metadata.get("gap_code")
+        or ""
+    ).strip()
+    if not code:
+        missing = metadata.get("missing_reasons") or []
+        if isinstance(missing, (list, tuple)) and missing:
+            code = str(missing[0] or "")
+    return _DISPLAY_STATUS_LABELS.get(code, code or "不可复算")
+
+
 def _source_view(source: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(source.get("id") or ""),
@@ -78,6 +125,7 @@ class ResultItemView:
     domain: str = ""
     coverage: dict[str, Any] = field(default_factory=dict)
     review: ReviewView | None = None
+    displayStatus: str = ""
 
     @classmethod
     def from_check(cls, check: CheckResult, number: int) -> "ResultItemView":
@@ -107,6 +155,7 @@ class ResultItemView:
             domain=check.check_domain,
             coverage=dict(check.coverage),
             review=ReviewView.from_decision(check.review) if check.review else None,
+            displayStatus=_display_status(check),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -135,6 +184,7 @@ class ResultItemView:
             "domain": self.domain,
             "coverage": dict(self.coverage),
             "review": self.review.to_dict() if self.review else None,
+            "displayStatus": self.displayStatus,
         }
 
     @property

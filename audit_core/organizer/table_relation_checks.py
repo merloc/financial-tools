@@ -278,6 +278,8 @@ def component_fact_ids(
         calculated = sum((fact.value for fact in facts), Decimal(0))
         if abs(calculated - total.value) <= DEFAULT_TOLERANCE:
             return list(ids), ""
+    if len(all_candidates) < 2 and not allow_single:
+        return [], "component_missing"
     return [], "component_block_unconfirmed"
 
 def build_sum_check_rows(

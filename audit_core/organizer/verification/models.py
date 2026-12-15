@@ -44,6 +44,7 @@ class StructuralTotalCheck:
     column_indices: tuple[int, ...] = ()
     column_totals: tuple[AmountFact, ...] = ()
     column_details: tuple[dict[str, Any], ...] = ()
+    component_coefficients: tuple[Decimal, ...] = ()
 
 
 @dataclass(frozen=True)

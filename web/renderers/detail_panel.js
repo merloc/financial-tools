@@ -42,6 +42,14 @@ function noteEvidence(detail, sourceUrl) {
   </div>`;
 }
 
+function columnDetailsHtml(metadata) {
+  const columns = metadata?.column_details || [];
+  if (columns.length <= 1) return '';
+  return `<div class="detail-section"><h3>分列状态</h3>
+    ${columns.map(column => `<p><small>列 ${esc(column.column_index)} · ${esc(column.status)} · 计算值 ${esc(column.calculated || '—')} · 披露值 ${esc(column.disclosed || '—')}</small></p>`).join('')}
+  </div>`;
+}
+
 export function renderDetail(elements, task, key, item, detail, onReview) {
   const sourceUrl = `/api/tasks/${task.taskId}/source/${encodeURIComponent(item.source.id)}`;
   const isReasonableness = item.section === 'reasonableness';
@@ -79,6 +87,7 @@ export function renderDetail(elements, task, key, item, detail, onReview) {
   elements.category.textContent = `${item.category} · ${item.scopePeriod} · 编号 ${item.number}`;
   elements.title.textContent = `${item.id} · ${isReasonableness && detail.evidence?.[0]?.label ? detail.evidence[0].label : item.title}`;
   elements.body.innerHTML = `<div class="detail-section">${resultHtml}${componentDetails}</div>
+    ${columnDetailsHtml(detail.metadata)}
     <div class="detail-section"><h3>原文数字定位</h3><p class="muted">${isReasonableness ? '点击原文件核对两期金额及报表口径。' : '数字命中仅用于定位，需核对科目、期间和报表口径。'}</p>${evidenceHtml(detail, sourceUrl)}</div>
     ${noteEvidence(detail, sourceUrl)}
     ${reviewFormHtml(detail)}`;

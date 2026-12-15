@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any, Iterable
 
 from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_readiness
-from audit_core.note_refs import parse_reference
+from audit_core.note_refs import identity_label, parse_reference
 
 from ..fact_book import FactBook
 from ..gap_taxonomy import DEFAULT_GAP_TAXONOMY_POLICY, GapTaxonomyPolicy
@@ -28,10 +28,12 @@ from ..table_family_index import build_families as _build_families
 from ..table_relation_checks import (
     build_parent_children,
     component_fact_ids,
+    fact_column_key,
     fact_dimension_state,
     fact_physical_column_key,
 )
 from ..table_relation_common import (
+    compact as _compact,
     decimal_text as _decimal_text,
     fact_column_index as _column_index,
     fact_evidence as _evidence,
@@ -92,6 +94,234 @@ def _structure_gap(
         table_id=table_id,
         column_index=column_index,
     )
+
+
+_NON_SUM_NOTE_TITLE_MARKERS = (
+    "调节表",
+    "变动表",
+    "长期股权投资",
+    "公允价值层级",
+    "市场风险",
+    "敏感性分析",
+    "所有权归属分类",
+)
+
+
+def _plain_fact_label(fact: AmountFact) -> str:
+    evidence = _evidence(fact)
+    return _compact(identity_label(
+        evidence.get("raw_label") or fact.concept_id or ""
+    )).casefold()
+
+
+def _note_family_supports_sum(facts: list[AmountFact]) -> bool:
+    has_reference = False
+    titles = []
+    for fact in facts:
+        evidence = _evidence(fact)
+        identity = dict(evidence.get("note_identity") or {})
+        has_reference = has_reference or bool(
+            str(evidence.get("note_reference") or "").strip()
+            or str(evidence.get("note_sequence_reference") or "").strip()
+            or str(identity.get("sequence_reference") or "").strip()
+        )
+        titles.append(_compact(
+            evidence.get("table_title") or identity.get("title") or ""
+        ).casefold())
+    if not has_reference:
+        return False
+    joined = " ".join(titles)
+    return not any(
+        marker.casefold() in joined
+        for marker in _NON_SUM_NOTE_TITLE_MARKERS
+    )
+
+
+def _same_formula_column(
+    total: AmountFact,
+    facts: list[AmountFact],
+) -> list[AmountFact]:
+    physical = fact_physical_column_key(total)
+    key = fact_column_key(total)
+    return [
+        fact for fact in facts
+        if fact.id != total.id
+        and fact_readiness(fact).structure_ready
+        and fact_physical_column_key(fact) == physical
+        and fact_column_key(fact) == key
+    ]
+
+
+def _find_exact_fact(
+    facts: list[AmountFact],
+    labels: set[str],
+) -> AmountFact | None:
+    wanted = {_compact(identity_label(label)).casefold() for label in labels}
+    matches = [fact for fact in facts if _plain_fact_label(fact) in wanted]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _find_contains_fact(
+    facts: list[AmountFact],
+    fragment: str,
+) -> AmountFact | None:
+    needle = _compact(identity_label(fragment)).casefold()
+    matches = [
+        fact for fact in facts
+        if needle and needle in _plain_fact_label(fact)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _formula_for_total(
+    total: AmountFact,
+    facts: list[AmountFact],
+) -> tuple[tuple[AmountFact, ...], tuple[Decimal, ...], str] | None:
+    label = _plain_fact_label(total)
+    statement = _statement(total)
+    candidates = _same_formula_column(total, facts)
+    if not candidates:
+        return None
+
+    def parts(
+        values: list[tuple[AmountFact | None, Decimal]],
+        reason: str,
+    ) -> tuple[tuple[AmountFact, ...], tuple[Decimal, ...], str] | None:
+        if any(fact is None for fact, _ in values):
+            return None
+        return (
+            tuple(fact for fact, _ in values if fact is not None),
+            tuple(coefficient for _, coefficient in values),
+            reason,
+        )
+
+    if statement in {"利润表", "全面收入表", "收入表"}:
+        if label == _compact("归属于母公司股东的净利润").casefold():
+            net = _find_exact_fact(candidates, {"净利润"})
+            minority = _find_exact_fact(
+                candidates,
+                {"少数股东损益", "归属于少数股东的净利润"},
+            )
+            return parts(
+                [(net, Decimal("1")), (minority, Decimal("-1"))],
+                "net_profit_attribution",
+            )
+        if label == _compact("综合收益总额").casefold():
+            net = _find_exact_fact(candidates, {"净利润"})
+            other = _find_exact_fact(
+                candidates,
+                {"其他综合收益的税后净额", "其他综合收益"},
+            )
+            return parts(
+                [(net, Decimal("1")), (other, Decimal("1"))],
+                "comprehensive_income",
+            )
+        if label == _compact("归属于母公司股东的综合收益总额").casefold():
+            net = _find_exact_fact(
+                candidates,
+                {"归属于母公司股东的净利润"},
+            )
+            other = _find_exact_fact(
+                candidates,
+                {
+                    "归属于母公司股东的其他综合收益的税后净额",
+                    "归属于母公司股东的其他综合收益",
+                },
+            )
+            return parts(
+                [(net, Decimal("1")), (other, Decimal("1"))],
+                "parent_comprehensive_income",
+            )
+        if label == _compact("归属于少数股东的综合收益总额").casefold():
+            net = _find_exact_fact(
+                candidates,
+                {"少数股东损益", "归属于少数股东的净利润"},
+            )
+            other = _find_exact_fact(
+                candidates,
+                {
+                    "归属于少数股东的其他综合收益的税后净额",
+                    "归属于少数股东的其他综合收益",
+                },
+            )
+            return parts(
+                [(net, Decimal("1")), (other, Decimal("1"))],
+                "minority_comprehensive_income",
+            )
+
+    if statement == "现金流量表":
+        section_labels = {
+            "经营活动产生的现金流量净额": (
+                "经营活动现金流入小计",
+                "经营活动现金流出小计",
+            ),
+            "投资活动产生的现金流量净额": (
+                "投资活动现金流入小计",
+                "投资活动现金流出小计",
+            ),
+            "筹资活动产生的现金流量净额": (
+                "筹资活动现金流入小计",
+                "筹资活动现金流出小计",
+            ),
+        }
+        if label in section_labels:
+            inflow_label, outflow_label = section_labels[label]
+            inflow = _find_exact_fact(candidates, {inflow_label})
+            outflow = _find_exact_fact(candidates, {outflow_label})
+            if inflow is not None and outflow is not None:
+                outflow_coefficient = (
+                    Decimal("1")
+                    if outflow.value is not None and outflow.value < 0
+                    else Decimal("-1")
+                )
+                return parts(
+                    [
+                        (inflow, Decimal("1")),
+                        (outflow, outflow_coefficient),
+                    ],
+                    f"{label}_formula",
+                )
+        if "现金及现金等价物净增加" in label:
+            operating = _find_exact_fact(
+                candidates,
+                {"经营活动产生的现金流量净额"},
+            )
+            investing = _find_exact_fact(
+                candidates,
+                {"投资活动产生的现金流量净额"},
+            )
+            financing = _find_exact_fact(
+                candidates,
+                {"筹资活动产生的现金流量净额"},
+            )
+            effect = _find_exact_fact(
+                candidates,
+                {"汇率变动对现金及现金等价物的影响"},
+            )
+            if operating and investing and financing:
+                return parts(
+                    [
+                        (operating, Decimal("1")),
+                        (investing, Decimal("1")),
+                        (financing, Decimal("1")),
+                        (effect, Decimal("1")),
+                    ],
+                    "net_increase_in_cash",
+                )
+        if label in {
+            _compact("期末现金及现金等价物余额").casefold(),
+            _compact("现金及现金等价物期末余额").casefold(),
+        }:
+            increase = _find_contains_fact(candidates, "现金及现金等价物净增加")
+            opening = _find_exact_fact(
+                candidates,
+                {"期初现金及现金等价物余额", "年初现金及现金等价物余额"},
+            )
+            return parts(
+                [(increase, Decimal("1")), (opening, Decimal("1"))],
+                "ending_cash_balance",
+            )
+    return None
 
 
 def _contiguous_runs(facts: list[AmountFact]) -> list[list[AmountFact]]:
@@ -481,6 +711,10 @@ def _compact_structural_checks(
             "status": item.status,
             "total_fact_id": item.total.id,
             "component_fact_ids": [fact.id for fact in item.components],
+            "component_coefficients": [
+                _decimal_text(coefficient)
+                for coefficient in item.component_coefficients
+            ],
             "calculated": (
                 _decimal_text(item.calculated)
                 if item.calculated is not None else ""
@@ -499,6 +733,7 @@ def _compact_structural_checks(
             column_totals=tuple(item.total for item in ordered),
             column_details=column_details,
             components=tuple(components.values()),
+            component_coefficients=(),
             calculated=None if len(ordered) > 1 else representative.calculated,
             difference=None if len(ordered) > 1 else representative.difference,
             status=status,
@@ -552,6 +787,13 @@ def _build_structural_total_analysis(
                 or (not main_only and not note_only)
             )
         ]
+        if main_only and any(
+            _statement(fact) == "股东权益变动表"
+            for fact in scoped_facts
+        ):
+            continue
+        if note_only and not _note_family_supports_sum(scoped_facts):
+            continue
         incomplete = [
             fact for fact in scoped_facts
             if not fact_readiness(fact).structure_ready
@@ -584,9 +826,20 @@ def _build_structural_total_analysis(
             explicit_candidate_count += 1
             explicit_by_column[fact_physical_column_key(total)].append(total)
             declared = _declared_component_ids(total)
+            formula = (
+                _formula_for_total(total, structure_facts)
+                if not declared and main_only
+                else None
+            )
+            components: tuple[AmountFact, ...] = ()
+            component_coefficients: tuple[Decimal, ...] = ()
             if declared:
                 component_ids, reason = declared, ""
                 component_source = "declared"
+            elif formula is not None:
+                components, component_coefficients, reason = formula
+                component_ids = [fact.id for fact in components]
+                component_source = "formula"
             elif allow_inference:
                 component_ids, reason = component_fact_ids(
                     total,
@@ -605,25 +858,31 @@ def _build_structural_total_analysis(
                 continue
             if (
                 not declared
+                and formula is None
                 and allow_inference
                 and len(component_ids) < policy.min_components
             ):
                 component_ids = []
-                reason = "component_missing"
+                reason = reason or "component_missing"
             if not component_ids:
                 component_source = "none"
-            components = tuple(
-                fact_by_id[fact_id]
-                for fact_id in component_ids
-                if fact_id in fact_by_id
-                and fact_readiness(fact_by_id[fact_id]).structure_ready
-            )
+            if component_source != "formula":
+                components = tuple(
+                    fact_by_id[fact_id]
+                    for fact_id in component_ids
+                    if fact_id in fact_by_id
+                    and fact_readiness(fact_by_id[fact_id]).structure_ready
+                )
+                component_coefficients = tuple(
+                    Decimal("1") for _fact in components
+                )
             dimension_status, dimension_unknown = fact_dimension_state(
                 [total, *components]
             )
             if dimension_status == "conflict":
                 component_ids = []
                 components = ()
+                component_coefficients = ()
                 reason = "dimension_conflict"
                 component_source = "none"
             calculated = None
@@ -637,7 +896,13 @@ def _build_structural_total_analysis(
                 missing_reasons = ("component_fact_missing",)
             else:
                 calculated = sum(
-                    (fact.value for fact in components), Decimal(0)
+                    (
+                        fact.value * coefficient
+                        for fact, coefficient in zip(
+                            components, component_coefficients,
+                        )
+                    ),
+                    Decimal(0),
                 )
                 difference = calculated - total.value
                 status = (
@@ -687,6 +952,7 @@ def _build_structural_total_analysis(
                 total_row=_row_index(total),
                 dimension_status=dimension_status,
                 dimension_unknown=dimension_unknown,
+                component_coefficients=component_coefficients,
             ))
         if policy.allow_numeric_closure:
             grouped_facts: dict[tuple[str, int], list[AmountFact]] = defaultdict(list)

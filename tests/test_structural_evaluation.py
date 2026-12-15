@@ -39,6 +39,89 @@ def fact(
 
 
 class StructuralEvaluationTests(unittest.TestCase):
+    def test_comprehensive_income_formula_uses_declared_accounting_relation(self):
+        facts = [
+            fact("net", "净利润", 60, statement="利润表", row=1),
+            fact(
+                "oci", "其他综合收益的税后净额", 40,
+                statement="利润表", row=2,
+            ),
+            fact(
+                "total", "综合收益总额", 100,
+                statement="利润表", row=3, role="total",
+            ),
+        ]
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection(facts)),
+        )
+        check = evaluation.main_total_checks[0]
+
+        self.assertEqual("formula", check.component_source)
+        self.assertEqual("comprehensive_income", check.inference_reason)
+        self.assertEqual("passed", check.status)
+        self.assertEqual(Decimal("100"), check.calculated)
+
+    def test_cash_flow_net_formula_handles_signed_outflow(self):
+        facts = [
+            fact(
+                "inflow", "经营活动现金流入小计", 100,
+                statement="现金流量表", row=1,
+            ),
+            fact(
+                "outflow", "经营活动现金流出小计", -60,
+                statement="现金流量表", row=2,
+            ),
+            fact(
+                "net", "经营活动产生的现金流量净额", 40,
+                statement="现金流量表", row=3, role="total",
+            ),
+        ]
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection(facts)),
+        )
+        check = evaluation.main_total_checks[0]
+
+        self.assertEqual("formula", check.component_source)
+        self.assertEqual("passed", check.status)
+        self.assertEqual(Decimal("40"), check.calculated)
+
+    def test_equity_statement_is_not_forced_into_vertical_sum_checks(self):
+        facts = [
+            fact(
+                "equity", "综合收益总额", 100,
+                statement="股东权益变动表", row=1, role="total",
+            ),
+        ]
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection(facts)),
+        )
+
+        self.assertEqual([], evaluation.main_total_checks)
+
+    def test_l3_skips_matrix_and_unnumbered_note_tables(self):
+        facts = [
+            fact(
+                "matrix", "资产合计", 100, statement="附注", row=1,
+                role="total", note_reference="10(9)",
+                measure_role="note_total",
+                table_title="长期股权投资",
+            ),
+            fact(
+                "unnumbered", "合计", 100, statement="附注", row=1,
+                role="total", measure_role="note_total",
+                table_title="未编号表",
+            ),
+        ]
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection(facts)),
+        )
+
+        self.assertEqual([], evaluation.note_total_checks)
+
     def test_declared_main_total_is_typed_and_passes(self):
         facts = [
             fact("a", "甲", 60, row=1),

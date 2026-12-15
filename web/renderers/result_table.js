@@ -103,7 +103,7 @@ export function renderResultTable(elements, task, section, query, onOpenDetail, 
   elements.resultCount.textContent = `${rows.length} 条结果`;
   elements.rows.innerHTML = rows.map(item => {
     const calculated = item.values?.calculated === null
-      ? '<span class="muted">不可复算</span>'
+      ? `<span class="muted">${esc(item.displayStatus || '不可复算')}</span>`
       : esc(item.values?.calculated);
     const disclosedLabel = sectionMeta.disclosed || '模板值';
     const evidence = item.evidenceCount

@@ -105,7 +105,11 @@ def structural_total_to_check(
         "table_id": row.table_id,
         "total_fact_id": total.id,
         "component_fact_ids": [fact.id for fact in row.components],
+        "component_coefficients": [
+            _decimal_text(value) for value in row.component_coefficients
+        ],
         "component_source": row.component_source,
+        "formula_basis": row.inference_reason,
         "missing_reasons": list(row.missing_reasons),
         "tolerance": _decimal_text(row.tolerance),
         "check_domain": CHECK_DOMAIN_DATA_VERIFICATION,
@@ -129,6 +133,11 @@ def structural_total_to_check(
     display_id = f"{level}-{total.id}"
     if row.role_basis != "explicit_role":
         display_id += f"-{row.role_basis}-c{row.column_index}"
+    formula = (
+        row.inference_reason
+        if row.component_source == "formula" and row.inference_reason
+        else "sum(components)"
+    )
     return CheckResult(
         key=_check_key(
             source_id,
@@ -145,7 +154,7 @@ def structural_total_to_check(
         description=(
             f"核对「{row.total_label}」是否等于本段明细项目之和"
         ),
-        formula="sum(components)",
+        formula=formula,
         calculated=_decimal_text(row.calculated) if row.calculated is not None else None,
         disclosed=_decimal_text(total.value),
         difference=(

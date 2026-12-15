@@ -2,6 +2,7 @@ import unittest
 
 from application.query_service import QueryService
 from audit_core.contracts.results import CheckResult, UnifiedResultEnvelope
+from presentation.view_models import ResultItemView
 
 
 def check(key, level, number_title):
@@ -33,6 +34,39 @@ def signal_task():
 
 
 class VerificationViewTests(unittest.TestCase):
+    def test_unverifiable_display_status_names_partial_columns_and_reason(self):
+        partial = CheckResult(
+            key="partial",
+            kind="numeric_reconciliation",
+            source_id="s",
+            source_name="sample.pdf",
+            conclusion="无法核对",
+            calculated=None,
+            resolution_status="component_missing",
+            metadata={"column_details": [
+                {"column_index": 0, "status": "passed"},
+                {"column_index": 1, "status": "not_verifiable"},
+            ]},
+        )
+        multiple = CheckResult(
+            key="multiple",
+            kind="note_reconciliation",
+            source_id="s",
+            source_name="sample.pdf",
+            conclusion="无法核对",
+            calculated=None,
+            resolution_status="MULTIPLE_TARGETS",
+        )
+
+        self.assertEqual(
+            "部分可算 1/2",
+            ResultItemView.from_check(partial, 1).displayStatus,
+        )
+        self.assertEqual(
+            "多个候选目标",
+            ResultItemView.from_check(multiple, 2).displayStatus,
+        )
+
     def test_levels_number_from_one_independently(self):
         service = QueryService()
         view = service.task_view(signal_task())
