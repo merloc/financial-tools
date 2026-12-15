@@ -1370,7 +1370,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             column_total_role = _note_column_total_role(
                 table, cell.column, cell.raw_amount,
             )
-            if role == "note_detail" and column_total_role:
+            if (
+                role == "note_detail"
+                and column_total_role
+                and len(numeric_rows) == 1
+            ):
                 role = column_total_role
                 role_basis = "column_header"
             if role == "note_detail" and len(numeric_rows) == 1:

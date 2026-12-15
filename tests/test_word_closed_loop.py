@@ -223,6 +223,112 @@ class WordClosedLoopFeatureTests(unittest.TestCase):
         self.assertEqual("note_total", total.measure_role)
         self.assertEqual("column_header", total.evidence["role_basis"])
 
+    def test_total_column_does_not_promote_every_multi_row_detail_to_total(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            title="债权投资",
+            statement_type="附注",
+            scope="合并",
+            currency="人民币",
+            unit="百万元",
+            columns=[
+                TableGridColumn(
+                    index=0,
+                    header_texts=["2025年12月31日"],
+                    period={"year": "2025", "kind": "as_of"},
+                    scope="合并",
+                    currency="人民币",
+                    unit="百万元",
+                    status="header_bound",
+                ),
+                TableGridColumn(
+                    index=1,
+                    header_texts=["合计"],
+                    period={"year": "2025", "kind": "as_of"},
+                    scope="合并",
+                    currency="人民币",
+                    unit="百万元",
+                    status="header_bound",
+                ),
+            ],
+            rows=[
+                TableGridRow(
+                    index=0,
+                    label="债权投资计划",
+                    cells=[
+                        TableGridCell(
+                            row=0, column=0, raw_text="74,420",
+                            normalized_value=Decimal("74420"),
+                            amount_kind="explicit",
+                            status="structure_recovered",
+                            method="pdf-text", confidence=0.95,
+                        ),
+                        TableGridCell(
+                            row=0, column=1, raw_text="74,420",
+                            normalized_value=Decimal("74420"),
+                            amount_kind="explicit",
+                            status="structure_recovered",
+                            method="pdf-text", confidence=0.95,
+                        ),
+                    ],
+                ),
+                TableGridRow(
+                    index=1,
+                    label="合计",
+                    cells=[
+                        TableGridCell(
+                            row=1, column=0, raw_text="74,420",
+                            normalized_value=Decimal("74420"),
+                            amount_kind="explicit",
+                            status="structure_recovered",
+                            method="pdf-text", confidence=0.95,
+                        ),
+                        TableGridCell(
+                            row=1, column=1, raw_text="74,420",
+                            normalized_value=Decimal("74420"),
+                            amount_kind="explicit",
+                            status="structure_recovered",
+                            method="pdf-text", confidence=0.95,
+                        ),
+                    ],
+                ),
+            ],
+            evidence=[{
+                "note_reference": "10",
+                "note_child_reference": "5",
+                "note_identity": {
+                    "sequence_reference": "10(5)",
+                    "title": "债权投资",
+                },
+            }],
+        )
+        main = fixture_fact(
+            "main", "债权投资", 74420, note_reference="10(5)",
+        )
+
+        notes, _, _ = facts_from_note_tables(
+            [table],
+            [main],
+            None,
+            entity="test",
+            document_sha256="hash",
+            default_year="2025",
+        )
+
+        detail_total = next(
+            fact for fact in notes
+            if fact.evidence["raw_label"] == "债权投资计划"
+            and fact.evidence["column_index"] == 1
+        )
+        row_total = next(
+            fact for fact in notes
+            if fact.evidence["raw_label"] == "合计"
+            and fact.evidence["column_index"] == 1
+        )
+        self.assertEqual("note_detail", detail_total.measure_role)
+        self.assertEqual("note_total", row_total.measure_role)
+
     def test_compound_references_create_one_l2_need_per_reference(self):
         main = fixture_fact("main", "货币资金", 50, note_reference="8")
         main = replace(

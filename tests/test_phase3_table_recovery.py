@@ -1,8 +1,11 @@
 import unittest
 
-from audit_core.contracts.document import DocumentPage
+from audit_core.contracts.document import (
+    DocumentPage,
+    TableGridRow,
+)
 from audit_core.extractor import GenericExtractionPipeline
-from audit_core.extractor.grid import build_table_grids
+from audit_core.extractor.grid import _infer_row_hierarchy, build_table_grids
 
 
 def _word(text, x0, y0, width=90, height=14, confidence=0.95):
@@ -42,6 +45,23 @@ def _statement_words(title, top, rows, years=("2024年", "2023年"), scope="合�
 
 
 class Phase3TableRecoveryTests(unittest.TestCase):
+    def test_row_hierarchy_preserves_explicit_child_group_without_guessing_wrapped_rows(self):
+        rows = [
+            TableGridRow(index=0, label="职工薪酬", label_x=62.0),
+            TableGridRow(index=1, label="其中：工资及奖金", label_x=71.7),
+            TableGridRow(index=2, label="社保及其他福利", label_x=99.2),
+            TableGridRow(index=3, label="物业及设备支出", label_x=62.0),
+            TableGridRow(index=4, label="的金融资产", label_x=90.0),
+        ]
+
+        _infer_row_hierarchy(rows)
+
+        self.assertIsNone(rows[0].parent_row)
+        self.assertEqual(0, rows[1].parent_row)
+        self.assertEqual(0, rows[2].parent_row)
+        self.assertIsNone(rows[3].parent_row)
+        self.assertIsNone(rows[4].parent_row)
+
     def test_single_page_recovers_two_distinct_statement_tables(self):
         first = _statement_words(
             "合并资产负债表", 30,

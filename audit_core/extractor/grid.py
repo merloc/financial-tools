@@ -605,26 +605,58 @@ def _label_x(line):
 
 
 def _infer_row_hierarchy(rows):
-    """Infer explicit indentation levels without attaching accounting meaning."""
+    """Infer only explicit child groups; never attach siblings by raw x alone."""
     xs = [row.label_x for row in rows if row.label_x is not None]
     if not xs:
         return
-    base = min(xs)
-    indent_step = 18.0
-    for row in rows:
+    baseline = min(xs)
+    current_parent: int | None = None
+    child_block = False
+    child_x: float | None = None
+    for position, row in enumerate(rows):
         compact = normalize_text(row.label)
         if row.role in {"total", "subtotal"}:
             row.level = 0
-        elif compact.startswith(("其中", "減:", "减:", "加:", "加：")):
-            row.level = 1
-        elif row.label_x is not None:
-            offset = max(0.0, row.label_x - base)
-            row.level = min(2, int(offset // indent_step)) if offset >= indent_step else 0
-        if row.level:
-            row.parent_row = next(
-                (prior.index for prior in reversed(rows[:row.index]) if prior.level < row.level),
-                row.index - 1 if row.index else None,
+            row.parent_row = None
+            current_parent = None
+            child_block = False
+            child_x = None
+            continue
+        is_subset = bool(re.match(
+            r"^(?:其中|包括|ofwhich|including)",
+            compact,
+            re.IGNORECASE,
+        ))
+        if is_subset:
+            parent = next(
+                (
+                    prior.index for prior in reversed(rows[:position])
+                    if prior.level == 0
+                    and prior.role not in {"total", "subtotal"}
+                ),
+                rows[position - 1].index if position else None,
             )
+            row.level = 1
+            row.parent_row = parent
+            current_parent = parent
+            child_block = True
+            child_x = row.label_x
+            continue
+        if (
+            child_block
+            and current_parent is not None
+            and row.label_x is not None
+            and row.label_x > baseline + 8
+            and (child_x is None or row.label_x <= child_x + 45)
+        ):
+            row.level = 1
+            row.parent_row = current_parent
+            continue
+        row.level = 0
+        row.parent_row = None
+        current_parent = None
+        child_block = False
+        child_x = None
 
 
 def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
@@ -763,7 +795,30 @@ def _nearest(columns, x, tolerance):
 def _row_role(label, grammar):
     compact = normalize_text(label)
     for role in ("total", "subtotal", "note", "negative", "continuation"):
-        if any(normalize_text(marker) in compact for marker in grammar["row_markers"].get(role, [])):
+        for raw_marker in grammar["row_markers"].get(role, []):
+            marker = normalize_text(raw_marker)
+            if not marker:
+                continue
+            if role == "total" and marker in {
+                "合计", "总计", "总额", "total",
+            }:
+                if compact == marker or compact.endswith(marker):
+                    return role
+                continue
+            if role == "subtotal" and marker.casefold() in {
+                "小计", "subtotal", "sub-total",
+            }:
+                if compact == marker or compact.endswith(marker):
+                    return role
+                continue
+            if marker not in compact:
+                continue
+            if (
+                role == "total"
+                and marker in {"净增加额", "净增加額"}
+                and compact.startswith("保单质押贷款")
+            ):
+                continue
             return role
     return "item"
 
