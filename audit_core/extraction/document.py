@@ -10,14 +10,12 @@ from functools import lru_cache
 from pathlib import Path
 
 import pymupdf as fitz
-from docx import Document
-from docx.table import Table
-
 from .amounts import amount_tokens
 from .methods import DOCX, OCR_FAILED, OCR_UNAVAILABLE, PDF_OCR, PDF_TEXT, PDF_TEXT_REGION_OCR, REGION_OCR
 from .tesseract_budget import OcrBackpressureState, TesseractProcessBudget
 from .tesseract_runner import run_tesseract
 from .tesseract_setup import probe_runtime
+from .docx_native import extract_docx_nodes
 
 
 def _data_amounts(text):
@@ -276,37 +274,7 @@ def extract_pdf(path: Path, progress_callback=None, ocr_page=None, defer_ocr=Fal
 
 
 def extract_docx(path: Path):
-    document = Document(path)
-    nodes = []
-    paragraph_index = table_index = 0
-    for block in document.iter_inner_content():
-        if not isinstance(block, Table):
-            paragraph = block
-            if not paragraph.text.strip():
-                paragraph_index += 1
-                continue
-            nodes.append({
-                "page": None, "location": f"paragraph:{paragraph_index}",
-                "text": paragraph.text, "raw": paragraph.text,
-                "confidence": 0.8, "method": DOCX,
-                "blocks": [], "words": [], "node_type": "paragraph", "source_version": "python-docx",
-            })
-            paragraph_index += 1
-            continue
-        for row_index, row in enumerate(block.rows):
-            values = [cell.text.strip() for cell in row.cells]
-            if not any(values):
-                continue
-            text = " | ".join(values)
-            nodes.append({
-                "page": None, "location": f"table:{table_index}/row:{row_index}",
-                "text": text, "raw": text, "confidence": 0.8, "method": DOCX,
-                "blocks": [], "words": [], "cells": values,
-                "table_index": table_index, "row_index": row_index,
-                "node_type": "table_row", "source_version": "python-docx",
-            })
-        table_index += 1
-    return nodes
+    return extract_docx_nodes(path)
 
 
 def extract_document(path: Path, progress_callback=None, ocr_page=None, defer_ocr=False):

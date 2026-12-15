@@ -13,6 +13,8 @@ YEAR_RE = re.compile(r"(20\d{2})(?:\s*年)?(?:\s*(?:12月31日|年度|年末|年
 SCOPE_MAP = {
     "合并": "合并", "合併": "合并", "本集团": "合并", "本集團": "合并",
     "母公司": "母公司", "本公司": "母公司", "公司": "母公司",
+    "consolidated": "合并", "group": "合并",
+    "company": "母公司", "parentcompany": "母公司",
 }
 
 
@@ -24,13 +26,14 @@ def classify_statement(text, grammar=None):
     """Classify by shared accounting semantics, never by issuer name."""
     grammar = grammar or load_grammar()[0]
     compact = normalize_text(text)
+    folded = compact.casefold()
     if not compact:
         return "未知表格"
     matches = []
     for statement, terms in grammar["title_terms"].items():
         for term in terms:
             normalized = normalize_text(term)
-            if normalized and normalized in compact:
+            if normalized and normalized.casefold() in folded:
                 matches.append((len(normalized), statement))
     if not matches:
         return "未知表格"
@@ -52,18 +55,31 @@ def infer_period_kind(statement_type, header_text=""):
     if statement_type in {"利润表", "全面收入表", "现金流量表", "股东权益变动表"}:
         return "flow"
     compact = normalize_text(header_text)
-    if any(token in compact for token in ("年末", "期末", "12月31日")):
+    folded = compact.casefold()
+    if any(token in folded for token in (
+        "yearended", "fortheyear", "periodended", "yearly",
+    )):
+        return "flow"
+    if any(token in folded for token in (
+        "asat", "asof", "at31december", "at31december",
+    )):
         return "as_of"
     if any(token in compact for token in ("年度", "本期", "上期", "截至")):
         return "flow"
+    if any(token in compact for token in ("年末", "期末", "12月31日")):
+        return "as_of"
     return "unknown"
 
 
 def scope_from_text(value):
     compact = normalize_text(value)
+    folded = compact.casefold()
     if any(token in compact for token in ("合并及公司", "合併及公司")):
         return ["合并", "母公司"]
-    found = [scope for token, scope in SCOPE_MAP.items() if token in compact]
+    found = [
+        scope for token, scope in SCOPE_MAP.items()
+        if token in compact or token.casefold() in folded
+    ]
     if "母公司" in found:
         return ["母公司"]
     if "合并" in found:
@@ -274,8 +290,13 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             if len(compact) <= 32:
                 fragments.append(compact)
         note_header = any(
-            normalize_text(text) in {"附注", "附註", "注", "註", "附注号", "附註號"}
-            or "附注" in normalize_text(text) or "附註" in normalize_text(text)
+            normalize_text(text).casefold() in {
+                "附注", "附註", "注", "註", "附注号", "附註號",
+                "notes", "note", "notes no.", "note no.",
+            }
+            or "附注" in normalize_text(text)
+            or "附註" in normalize_text(text)
+            or "notes" in normalize_text(text).casefold()
             for text in column.header_texts
         )
         if note_header and not column.period.get("year"):

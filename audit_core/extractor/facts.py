@@ -30,6 +30,7 @@ from audit_core.note_refs import (
     looks_like_inline_note_text,
     looks_like_non_reference_amount_text,
     parse_reference,
+    parse_references,
 )
 
 LOW_CONFIDENCE_THRESHOLD = 0.75
@@ -56,48 +57,66 @@ def _table_note_reference(table: TableGrid) -> str:
 
 
 def _row_reference_text(value: object, *, label_suffix: bool = False) -> str:
+    references = _row_reference_list(value, label_suffix=label_suffix)
+    return references[0] if references else ""
+
+
+def _row_reference_list(value: object, *, label_suffix: bool = False) -> list[str]:
     text = str(value or "").strip()
     if not text:
-        return ""
+        return []
     if re.fullmatch(r"\d{1,2}", text):
-        return text
+        return [text]
     if (
         not has_explicit_reference_marker(text)
         and looks_like_non_reference_amount_text(text)
     ):
-        return ""
+        return []
+    if label_suffix and looks_like_inline_note_text(text):
+        return []
     if label_suffix:
-        if looks_like_inline_note_text(text):
-            return ""
-        match = re.search(
-            r"(?:附注|附註|注|註)\s*([一二三四五六七八九十\d]{1,3})"
-            r"\s*[、.．]\s*([一二三四五六七八九十\d]{1,3})",
+        label_match = re.search(
+            r"(?:附注|附註|注|註|Notes?)\s*([一二三四五六七八九十\d]{1,3})"
+            r"\s*[、.．]\s*([一二三四五六七八九十\dA-Za-z]{1,4})",
+            text,
+            re.IGNORECASE,
+        )
+        if label_match:
+            combined = combine_reference(
+                label_match.group(1), label_match.group(2),
+            )
+            if combined:
+                return [combined]
+    references = []
+    for parent, child in parse_references(text):
+        combined = combine_reference(parent, child)
+        if combined:
+            references.append(combined)
+    if not references and not has_explicit_reference_marker(text):
+        separator = re.search(
+            r"([一二三四五六七八九十\d]{1,3})"
+            r"\s*[、.．]\s*([一二三四五六七八九十\dA-Za-z]{1,4})",
             text,
         )
-        if match:
-            return combine_reference(match.group(1), match.group(2))
-    parent, child = parse_reference(text)
-    if parent:
-        return combine_reference(parent, child)
-    separator_pattern = (
-        r"([一二三四五六七八九十\d]{1,3})"
-        r"\s*[、.．]\s*([一二三四五六七八九十\d]{1,3})"
-    )
-    match = re.search(separator_pattern, text)
-    if not match:
-        return ""
-    return combine_reference(match.group(1), match.group(2))
+        if separator:
+            references.append(combine_reference(separator.group(1), separator.group(2)))
+    return list(dict.fromkeys(item for item in references if item))
 
 
 def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidence:
     """Return table/row note-reference provenance for one physical row."""
     table_reference = str(table.note_reference or "") or _table_note_reference(table)
     table_parent, table_child = parse_reference(table_reference)
-    table_reference = combine_reference(table_parent, table_child) if table_parent else table_reference
+    table_reference = (
+        combine_reference(table_parent, table_child)
+        if table_parent else table_reference
+    )
     note_columns = {column.index for column in table.columns if column.role == "note_reference"}
-    row_reference = ""
+    row_references: list[str] = []
     row_source = ""
     row_confidence = "none"
+    source_text = ""
+    parse_basis = ""
     for row in table.rows:
         if row.index != row_index:
             continue
@@ -107,28 +126,44 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
             text = str(cell.raw_text or "").strip()
             if not text:
                 continue
-            row_reference = _row_reference_text(text)
-            if row_reference:
+            parsed = _row_reference_list(text)
+            if parsed:
+                row_references = parsed
                 row_source = "row_cell"
                 row_confidence = "explicit"
+                source_text = text
+                parse_basis = "composite_cell" if "/" in text or "," in text or "，" in text else "cell"
                 break
-        if not row_reference:
+        if not row_references:
             row_reference = _row_reference_text(row.label, label_suffix=True)
             if row_reference:
+                row_references = [row_reference]
                 row_source = "row_suffix"
                 row_confidence = "explicit"
+                source_text = str(row.label or "")
+                parse_basis = "label_suffix"
         break
-    if row_reference:
-        resolved_reference = (
-            combine_reference(table_reference, row_reference)
-            if table_reference else row_reference
-        )
+    if row_references:
+        resolved = []
+        for row_reference in row_references:
+            resolved_reference = row_reference
+            if table_reference and not table_child:
+                resolved_reference = combine_reference(
+                    table_parent or table_reference,
+                    row_reference,
+                )
+            if resolved_reference:
+                resolved.append(resolved_reference)
+        resolved = list(dict.fromkeys(resolved))
         return NoteReferenceEvidence(
             table_reference=table_reference,
-            row_reference=row_reference,
-            resolved_reference=resolved_reference,
+            row_reference=row_references[0] if len(row_references) == 1 else "|".join(row_references),
+            resolved_reference=resolved[0] if resolved else "",
             source=row_source or "row_cell",
             confidence=row_confidence,
+            references=tuple(resolved),
+            source_text=source_text,
+            parse_basis=parse_basis,
         )
     if table_reference:
         if (
@@ -140,11 +175,16 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
                 resolved_reference=table_reference,
                 source="note_context",
                 confidence="contextual",
+                references=(table_reference,) if table_reference else (),
+                source_text=table_reference,
+                parse_basis="table_context",
             )
         return NoteReferenceEvidence(
             table_reference=table_reference,
             source="table_header",
             confidence="context_only",
+            source_text="",
+            parse_basis="",
         )
     return NoteReferenceEvidence()
 
@@ -374,7 +414,20 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
     }
     for row in table.rows:
         if default_context_engine().is_non_concept_label(row.label):
-            continue
+            # A date-looking row is normally noise, but in matrix-style notes
+            # it often labels a real balance row (for example
+            # "2025年12月31日 | 1,234 | 1,100").  Keep it only when it carries
+            # an actual numeric amount rather than an embedded YYYYMMDD date.
+            measurable = [
+                cell for cell in row.cells
+                if cell.amount_kind != "note_reference"
+                and cell.normalized_value is not None
+                and not re.fullmatch(
+                    r"20\d{6}", re.sub(r"[\s,，]", "", str(cell.raw_text or ""))
+                )
+            ]
+            if not measurable:
+                continue
         parent = row_by_index.get(row.parent_row)
         parent_label = parent.label if parent is not None else ""
         for grid_cell in row.cells:
@@ -487,6 +540,17 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                 context_confidence=table.context_confidence,
                 context_basis=context_basis,
                 binding=binding,
+                source_row=(
+                    getattr(grid_cell, "source_row", None)
+                    if getattr(grid_cell, "source_row", None) is not None
+                    else row.index
+                ),
+                source_column=(
+                    getattr(grid_cell, "source_column", None)
+                    if getattr(grid_cell, "source_column", None) is not None
+                    else grid_cell.column
+                ),
+                source_span=max(1, int(getattr(grid_cell, "source_span", 1) or 1)),
             )
             cells.append(cell)
             if status != "bound" and not _fact_eligible(cell):
@@ -507,6 +571,12 @@ def amount_cells_from_table(table, terminology=None, industry="", profile_hints=
                         "row_level": row.level,
                         "parent_row": row.parent_row,
                         "parent_label": parent_label,
+                        "row_index": row.index,
+                        "source_row": cell.source_row,
+                        "source_column": cell.source_column,
+                        "source_span": max(
+                            1, int(getattr(cell, "source_span", 1) or 1)
+                        ),
                         "label_source": grid_cell.label_source,
                         "amount_source": grid_cell.amount_source,
                         "region_id": grid_cell.region_id,
@@ -715,6 +785,13 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "table_id": cell.table_id,
                 "table_title": table.title if table else "",
                 "row_index": cell.row,
+                "source_row": cell.source_row,
+                "source_column": cell.source_column,
+                "source_span": cell.source_span,
+                "grid_columns": (
+                    int(table.evidence[0].get("grid_columns") or 0)
+                    if table and table.evidence else 0
+                ),
                 "column_index": cell.column,
                 "column_headers": list(table.columns[cell.column].header_texts)
                 if table and 0 <= cell.column < len(table.columns) else [],
@@ -722,10 +799,15 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 if table and 0 <= cell.column < len(table.columns) else "",
                 "restatement": str((cell.period or {}).get("restatement") or "unknown"),
                 "note_reference": note_reference,
+                "note_references": list(reference.references or (
+                    (note_reference,) if note_reference else ()
+                )),
                 "table_note_reference": reference.table_reference,
                 "row_note_reference": reference.row_reference,
                 "note_reference_source": reference.source,
                 "note_reference_confidence": reference.confidence,
+                "note_reference_source_text": reference.source_text,
+                "note_reference_parse_basis": reference.parse_basis,
                 "note_reference_parent": reference_parent,
                 "note_reference_child": reference_child,
                 "note_child_reference": reference_child,
@@ -778,6 +860,16 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
             str(fact.evidence.get("table_id") or "") for fact in group
         }
         if len(table_ids) <= 1:
+            unique.extend(group)
+            continue
+        # Native DOCX tables have distinct positional identities even when
+        # they repeat a label and amount.  PDF tables can overlap because of
+        # region recovery, so retain the existing overlap de-duplication for
+        # those inputs only.
+        if any(
+            str(getattr(table_by_id.get(table_id), "source_format", "") or "") == "docx"
+            for table_id in table_ids
+        ):
             unique.extend(group)
             continue
         titled_table_ids = {

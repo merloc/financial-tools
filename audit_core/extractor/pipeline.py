@@ -5,12 +5,12 @@ from collections import Counter
 from time import perf_counter
 from audit_core.contracts.document import GenericExtractionResult
 
+from .document_factory import DocumentAdapterFactory
 from .facts import extract_table_facts
 from .grammar import load_grammar
-from .grid import build_table_grids
 from .reader import coerce_pages
 from .sections import build_sections
-from .structure_tree import build_document_structure, structure_summary
+from .structure_tree import structure_summary
 from .table_catalog import build_table_catalog
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from observability.contracts import LogEmitter, emit_safely
@@ -73,16 +73,15 @@ class GenericExtractionPipeline:
             or ""
         )
         stage_started = perf_counter()
-        structure = build_document_structure(
-            pages,
-            navigation=navigation,
-            document_sha256=document_sha256,
-            grammar=self.grammar,
+        adapter = DocumentAdapterFactory.for_pages(pages, navigation=navigation)
+        structure = adapter.build_structure(
+            self.grammar,
+            document_sha256,
         )
         structure_seconds = round(perf_counter() - stage_started, 3)
         stage_started = perf_counter()
-        tables, grid_diagnostics = build_table_grids(
-            pages, self.grammar, structure=structure,
+        tables, grid_diagnostics = adapter.build_tables(
+            pages, self.grammar, structure,
         )
         grid_seconds = round(perf_counter() - stage_started, 3)
         stage_started = perf_counter()

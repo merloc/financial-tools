@@ -115,6 +115,10 @@ class TableGridCell:
     label_source: str = ""
     amount_source: str = ""
     region_id: str = ""
+    source_row: int | None = None
+    source_column: int | None = None
+    source_span: int = 1
+    source_v_merge: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -136,6 +140,10 @@ class TableGridCell:
             label_source=str(data.get("label_source") or ""),
             amount_source=str(data.get("amount_source") or ""),
             region_id=str(data.get("region_id") or ""),
+            source_row=data.get("source_row"),
+            source_column=data.get("source_column"),
+            source_span=max(1, int(data.get("source_span") or 1)),
+            source_v_merge=str(data.get("source_v_merge") or ""),
         )
 
 
@@ -152,6 +160,8 @@ class TableGridRow:
     label_x: float | None = None
     status: str = "structure_recovered"
     reasons: list[str] = field(default_factory=list)
+    source_row: int | None = None
+    raw_cells: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -171,6 +181,8 @@ class TableGridRow:
             label_x=float(data["label_x"]) if data.get("label_x") is not None else None,
             status=str(data.get("status") or "structure_recovered"),
             reasons=list(data.get("reasons") or []),
+            source_row=data.get("source_row"),
+            raw_cells=[dict(item) for item in data.get("raw_cells") or []],
         )
 
 
@@ -217,9 +229,14 @@ class NoteReferenceEvidence:
     resolved_reference: str = ""
     source: str = "absent"
     confidence: str = "none"
+    references: tuple[str, ...] = ()
+    source_text: str = ""
+    parse_basis: str = ""
 
-    def to_dict(self) -> dict[str, str]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        result["references"] = list(self.references)
+        return result
 
 
 @dataclass
@@ -275,6 +292,14 @@ class TableGrid:
     context_confidence: float = 0.0
     context_candidates: list[dict[str, Any]] = field(default_factory=list)
     evidence: list[dict[str, Any]] = field(default_factory=list)
+    source_format: str = ""
+    table_index: int | None = None
+    section_index: int | None = None
+    block_index: int | None = None
+    caption: str = ""
+    section_header_texts: list[str] = field(default_factory=list)
+    source_columns: list[dict[str, Any]] = field(default_factory=list)
+    source_grid: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -310,6 +335,20 @@ class TableGrid:
             context_confidence=float(data.get("context_confidence") or 0),
             context_candidates=list(data.get("context_candidates") or []),
             evidence=list(data.get("evidence") or []),
+            source_format=str(data.get("source_format") or ""),
+            table_index=data.get("table_index"),
+            section_index=data.get("section_index"),
+            block_index=data.get("block_index"),
+            caption=str(data.get("caption") or ""),
+            section_header_texts=[
+                str(value) for value in data.get("section_header_texts") or []
+            ],
+            source_columns=[
+                dict(item) for item in data.get("source_columns") or []
+            ],
+            source_grid=[
+                dict(item) for item in data.get("source_grid") or []
+            ],
         )
 
 
@@ -391,6 +430,9 @@ class AmountCell:
     context_confidence: float = 0.0
     context_basis: str = ""
     binding: dict[str, Any] = field(default_factory=dict)
+    source_row: int | None = None
+    source_column: int | None = None
+    source_span: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -430,6 +472,9 @@ class AmountCell:
             context_confidence=float(data.get("context_confidence") or 0),
             context_basis=str(data.get("context_basis") or ""),
             binding=dict(data.get("binding") or {}),
+            source_row=data.get("source_row"),
+            source_column=data.get("source_column"),
+            source_span=max(1, int(data.get("source_span") or 1)),
         )
 
 

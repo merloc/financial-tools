@@ -15,12 +15,36 @@
     "label_merge_line_ratio": 1.8
   },
   "title_terms": {
-    "资产负债表": ["资产负债表", "财务状况表", "資產負債表", "財務狀況表"],
-    "利润表": ["利润表", "损益表", "損益表", "利润及利润分配表"],
-    "全面收入表": ["全面收入表", "综合收益表", "綜合收益表", "合并全面收入表", "合併全面收入表"],
-    "现金流量表": ["现金流量表", "現金流量表", "现金流动表", "現金流動表"],
-    "股东权益变动表": ["股东权益变动表", "股東權益變動表", "权益变动表", "權益變動表"],
-    "附注": ["财务报表附注", "財務報表附註", "财务报表附注及重大会计政策"]
+    "资产负债表": [
+      "资产负债表", "财务状况表", "資產負債表", "財務狀況表",
+      "CONSOLIDATED BALANCE SHEET", "BALANCE SHEET",
+      "STATEMENT OF FINANCIAL POSITION"
+    ],
+    "利润表": [
+      "利润表", "损益表", "損益表", "利润及利润分配表",
+      "CONSOLIDATED STATEMENT OF PROFIT OR LOSS",
+      "STATEMENT OF PROFIT OR LOSS", "INCOME STATEMENT"
+    ],
+    "全面收入表": [
+      "全面收入表", "综合收益表", "綜合收益表", "合并全面收入表", "合併全面收入表",
+      "CONSOLIDATED STATEMENT OF COMPREHENSIVE INCOME",
+      "STATEMENT OF COMPREHENSIVE INCOME"
+    ],
+    "现金流量表": [
+      "现金流量表", "現金流量表", "现金流动表", "現金流動表",
+      "CONSOLIDATED STATEMENT OF CASH FLOWS", "STATEMENT OF CASH FLOWS"
+    ],
+    "股东权益变动表": [
+      "股东权益变动表", "股東權益變動表", "权益变动表", "權益變動表",
+      "CONSOLIDATED STATEMENT OF CHANGES IN EQUITY",
+      "STATEMENT OF CHANGES IN EQUITY"
+    ],
+    "附注": [
+      "财务报表附注", "財務報表附註", "财务报表附注及重大会计政策",
+      "财务报表项目附注", "备考财务报表附注",
+      "NOTES TO THE CONSOLIDATED FINANCIAL STATEMENTS",
+      "NOTES TO THE FINANCIAL STATEMENTS"
+    ]
   },
   "header_patterns": {
     "period": [
@@ -38,9 +62,17 @@
     "currency": ["人民币", "人民幣", "美元", "港元", "港币", "港幣", "欧元", "歐元", "日元", "英镑", "英鎊"]
   },
   "row_markers": {
-    "total": ["合计", "合計", "总计", "總計", "总额", "總額"],
-    "subtotal": ["小计", "小計"],
-    "note": ["附注", "附註", "注", "註"],
+    "total": [
+      "合计", "合計", "总计", "總計", "总额", "總額",
+      "净利润", "淨利潤", "利润总额", "利潤總額", "营业利润", "營業利潤",
+      "综合收益总额", "綜合收益總額", "净增加额", "淨增加額",
+      "现金流量净额", "現金流量淨額",
+      "期末现金及现金等价物余额", "年末现金及现金等价物余额",
+      "期末余额", "年末余额", "期末現金", "TOTAL", "NET PROFIT",
+      "PROFIT BEFORE TAX", "NET CASH FLOWS", "NET INCREASE"
+    ],
+    "subtotal": ["小计", "小計", "SUBTOTAL", "SUB-TOTAL"],
+    "note": ["附注", "附註", "注", "註", "Notes", "Note"],
     "negative": ["减:", "减：", "減:", "減："],
     "continuation": ["续", "續", "续表", "續表", "接上页", "接上頁"]
   },

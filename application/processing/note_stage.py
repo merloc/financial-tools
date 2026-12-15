@@ -18,6 +18,9 @@ def _attach_range_diagnostic(
     discovery: NotePageDiscovery,
 ) -> dict[str, Any]:
     producer_range = dict(diagnostics.get("range") or {})
+    if str(producer_range.get("range_source") or "") == "document_structure":
+        diagnostics["range"] = producer_range
+        return producer_range
     declared_pages = len(discovery.pages)
     if declared_pages:
         producer_range.update({
@@ -190,6 +193,7 @@ class FactAssemblyStage:
                 "note_rules": note_rules,
                 "presentation_rules": presentation_rules,
                 "document_structure": document_structure,
+                "generic_tables": list(getattr(generic, "tables", []) or []),
             }
             if discovery.pages:
                 producer_kwargs["note_page_numbers"] = discovery.pages

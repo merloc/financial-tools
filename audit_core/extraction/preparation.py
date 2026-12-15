@@ -452,9 +452,18 @@ def prepare_document(
     else:
         pages = list(extract_fn(path, progress_callback=progress_callback) or [])
     timings = {"read_seconds": round(perf_counter() - started, 3)}
+    is_docx = path.suffix.lower() in {".docx", ".doc"} or any(
+        str(page.get("method") or "") == "docx"
+        or str(page.get("source_version") or "") == "python-docx"
+        for page in pages
+    )
     for index, page in enumerate(pages):
         page.setdefault("page", page.get("page_number"))
-        if page.get("page") is None and page.get("node_type") != "table_row":
+        if (
+            not is_docx
+            and page.get("page") is None
+            and page.get("node_type") != "table_row"
+        ):
             page["page"] = index + 1
     notify(
         "document_read", f"PDF 页读取完成 {len(pages)}/{len(pages)}",

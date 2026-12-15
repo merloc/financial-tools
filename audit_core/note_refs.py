@@ -8,7 +8,7 @@ _CHINESE_DIGITS = {
     "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
     "六": 6, "七": 7, "八": 8, "九": 9,
 }
-_EXPLICIT_REFERENCE = re.compile(r"(?:附注|附註|注|註)")
+_EXPLICIT_REFERENCE = re.compile(r"(?:附注|附註|注|註|Notes?)", re.IGNORECASE)
 _INLINE_NOTE_TEXT = re.compile(
     r"^\s*(?:附注|附註|注|註)\s*[（(]?\s*"
     r"[一二三四五六七八九十\d]{1,3}\s*[）)]?\s*[:：]"
@@ -35,29 +35,38 @@ def _chinese_number(text: str) -> int | None:
     return _CHINESE_DIGITS.get(value)
 
 
+def _reference_part(value: str) -> str:
+    text = str(value or "").strip()
+    numeric = _chinese_number(text)
+    if numeric is not None:
+        return str(numeric)
+    return text.lower() if text.isascii() else text
+
+
 def parse_reference(value: object) -> tuple[str, str]:
     """Return ``(parent, child)`` from values such as ``附注十(1)``."""
     text = re.sub(r"\s+", "", str(value or ""))
     if not text:
         return "", ""
     match = re.search(
-        r"(?:附注|附註|注|註)\s*([一二三四五六七八九十\d]{1,3})"
-        r"(?:[（(]([一二三四五六七八九十\d]{1,3})[）)])?",
+        r"(?:附注|附註|注|註|Notes?)\s*([一二三四五六七八九十\d]{1,3})"
+        r"(?:[（(]([一二三四五六七八九十\dA-Za-z]{1,4})[）)])?",
         text,
+        re.IGNORECASE,
     )
     if match is None:
         match = re.fullmatch(
             r"([一二三四五六七八九十\d]{1,3})"
-            r"(?:[（(]([一二三四五六七八九十\d]{1,3})[）)])?",
+            r"(?:[（(]([一二三四五六七八九十\dA-Za-z]{1,4})[）)])?",
             text,
         )
     if not match:
         return "", ""
     parent = _chinese_number(match.group(1))
-    child = _chinese_number(match.group(2)) if match.group(2) else None
+    child = _reference_part(match.group(2)) if match.group(2) else ""
     return (
         str(parent) if parent is not None else "",
-        str(child) if child is not None else "",
+        child,
     )
 
 
@@ -69,6 +78,41 @@ def combine_reference(parent: object, child: object = "") -> str:
     if parent_number and child_number:
         return f"{parent_number}({child_number})"
     return parent_number or child_number
+
+
+def identity_label(value: object) -> str:
+    """Strip presentation-only leading markers before semantic comparison."""
+
+    text = str(value or "").strip()
+    text = re.sub(
+        r"^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．]\s*",
+        "",
+        text,
+    )
+    text = re.sub(r"^[-–—•·]\s*", "", text)
+    return re.sub(
+        r"^(?:减|加|其中|包括)\s*[:：]\s*",
+        "",
+        text,
+    ).strip()
+
+
+def parse_references(value: object) -> list[tuple[str, str]]:
+    """Parse slash/comma separated references, including ``8/56(1)``."""
+
+    text = str(value or "").strip()
+    if not text:
+        return []
+    # A Chinese enumeration comma between a chapter and child number
+    # ("附注十、2") is a parent/child separator, not a composite-reference
+    # separator.  Composite cells in annual reports use slash or comma forms.
+    parts = re.split(r"[/,，;；]+", text)
+    result = []
+    for part in parts:
+        parent, child = parse_reference(part)
+        if parent:
+            result.append((parent, child))
+    return list(dict.fromkeys(result))
 
 
 def leading_reference(value: object) -> tuple[str, str]:
@@ -101,6 +145,7 @@ def looks_like_non_reference_amount_text(value: object) -> bool:
 __all__ = [
     "combine_reference",
     "has_explicit_reference_marker",
+    "identity_label",
     "leading_reference",
     "looks_like_inline_note_text",
     "looks_like_non_reference_amount_text",

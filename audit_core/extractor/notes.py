@@ -57,6 +57,27 @@ GENERIC_NOTE_TITLES = {
     "财务报表附注", "財務報表附註", "财务报表附注续", "財務報表附註續",
     "财务报表项目附注", "财务报表项目注释", "财务报表附注及重要会计政策",
 }
+_ROW_GROUP_ADJUSTMENT_RE = re.compile(
+    r"reclassification|reclass(?:ified|ification)|"
+    r"income\s+tax\s+relating|tax\s+(?:effect|on\b)|"
+    r"before\s+tax|after\s+tax|net\s+of\s+tax|"
+    r"重分类|所得税影响|税前|税后",
+    re.IGNORECASE,
+)
+
+
+def _row_group_adjustment_rows(table) -> set[int]:
+    """Mark detail rows that form a group with tax or reclassification lines."""
+
+    groups: dict[int, list[Any]] = defaultdict(list)
+    for row in table.rows:
+        if row.parent_row is not None:
+            groups[row.parent_row].append(row)
+    adjusted: set[int] = set()
+    for rows in groups.values():
+        if any(_ROW_GROUP_ADJUSTMENT_RE.search(str(row.label or "")) for row in rows):
+            adjusted.update(row.index for row in rows)
+    return adjusted
 
 
 def _note_number(value: object) -> int | None:
@@ -893,12 +914,61 @@ def _main_fallback(main_facts, note_reference, scope, child_reference=""):
 
 
 def _note_role(label):
-    compact = _compact(label)
+    compact = unicodedata.normalize("NFKC", str(label or ""))
+    compact = re.sub(r"\s+", "", compact)
+    compact = re.sub(
+        r"^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．](?=\D)",
+        "",
+        compact,
+    )
+    folded = compact.casefold()
     if compact in TOTAL_LABELS or compact in NET_VALUE_LABELS:
         return "note_total"
     if compact in SUBTOTAL_LABELS:
         return "note_subtotal"
+    if compact.endswith(("合计", "合計", "总计", "總計", "总额", "總額")):
+        return "note_total"
+    if compact.endswith(("小计", "小計")) or "subtotal" in folded:
+        return "note_subtotal"
+    exact_totals = {
+        "净利润", "淨利潤", "利润总额", "利潤總額", "营业利润", "營業利潤",
+        "综合收益总额", "綜合收益總額", "净增加额", "淨增加額",
+        "期末余额", "年末余额", "total", "totalassets", "totalliabilities",
+        "totalequity", "totalequityandliabilities", "totalcomprehensiveincome",
+        "netprofit", "netprofitfortheyear", "profitbeforeincometax",
+        "netcashflows", "netincreaseincashandcashequivalents",
+    }
+    if folded.replace(" ", "") in exact_totals:
+        return "note_total"
+    if re.match(
+        r"^(?:total|netprofit|profitbeforetax|netcashflows?|netincrease)",
+        folded,
+    ):
+        return "note_total"
     return "note_detail"
+
+
+def _note_column_total_role(table, column_index, value_text=""):
+    if not 0 <= column_index < len(table.columns):
+        return ""
+    headers = [
+        _compact(value).casefold()
+        for value in table.columns[column_index].header_texts or []
+        if _compact(value)
+    ]
+    if not headers:
+        return ""
+    leaf = headers[-1].replace(" ", "")
+    if (
+        leaf in {"合计", "合計", "总计", "總計", "总额", "總額", "total"}
+        or leaf.endswith(("合计", "合計", "总计", "總計"))
+    ):
+        return "note_total"
+    if leaf in {"小计", "小計", "subtotal", "sub-total"} or leaf.endswith(
+        ("小计", "小計")
+    ):
+        return "note_subtotal"
+    return ""
 
 
 def _period_key(fact):
@@ -923,8 +993,24 @@ def _attach_internal_components(note_facts, tables):
                 if fact.measure_role == "note_detail":
                     components.append(fact.id)
                 elif fact.measure_role in {"note_subtotal", "note_total"} and len(components) >= 2:
-                    fact.evidence["component_fact_ids"] = list(components)
-                    groups += 1
+                    by_id = {
+                        item.id: item for item in column_facts
+                    }
+                    component_facts = [
+                        by_id[fact_id] for fact_id in components
+                        if fact_id in by_id
+                    ]
+                    calculated = sum(
+                        (item.value for item in component_facts if item.value is not None),
+                        Decimal(0),
+                    )
+                    if (
+                        fact.value is not None
+                        and len(component_facts) == len(components)
+                        and abs(calculated - fact.value) <= Decimal("1")
+                    ):
+                        fact.evidence["component_fact_ids"] = list(components)
+                        groups += 1
                     components = []
                 elif fact.measure_role in {"note_subtotal", "note_total"}:
                     components = []
@@ -953,6 +1039,23 @@ def _pending_from_cell(table, cell, reasons):
             "note_physical_reference": table.evidence[0].get("note_physical_reference", ""),
             "note_identity": dict(table.evidence[0].get("note_identity") or {}),
             "statement_type": NOTE_STATEMENT,
+            "row_index": cell.row,
+            "source_row": (
+                cell.source_row
+                if getattr(cell, "source_row", None) is not None
+                else cell.row
+            ),
+            "source_column": (
+                cell.source_column
+                if getattr(cell, "source_column", None) is not None
+                else cell.column
+            ),
+            "source_span": max(
+                1, int(getattr(cell, "source_span", 1) or 1)
+            ),
+            "source_v_merge": str(
+                getattr(cell, "source_v_merge", "") or ""
+            ),
             "bbox": cell.bbox,
             "page_method": table.source_method,
             "label_source": cell.label_source,
@@ -968,8 +1071,10 @@ def _pending_from_cell(table, cell, reasons):
 
 
 def _year_from_text(value) -> str:
-    match = re.search(r"(20\d{2})年", str(value or ""))
-    return match.group(1) if match else ""
+    years = re.findall(r"(?<!\d)(20\d{2})(?!\d)", str(value or ""))
+    if len(set(years)) != 1:
+        return ""
+    return years[0] if years else ""
 
 
 def _period_from_label(label, kind="as_of"):
@@ -998,6 +1103,36 @@ def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
     header_period = _period_from_column_header(table, cell.column, kind=period_kind)
     if header_period:
         return header_period, "column_header"
+    column_years = sorted({
+        int(column.period.get("year"))
+        for column in table.columns
+        if column.period.get("year")
+    })
+    if column_years and 0 <= cell.column < len(table.columns):
+        column_header = " ".join(
+            table.columns[cell.column].header_texts or []
+        ).casefold()
+        movement_cue = re.search(
+            r"本年|本期|本年增减|当期|增减变动|计提|支付|偿还|摊销|"
+            r"处置|转销|adjust|movement|currentyear|duringtheyear|"
+            r"change|amorti[sz]ation|payment|addition|disposal",
+            column_header,
+            re.IGNORECASE,
+        )
+        year_columns = [
+            index for index, column in enumerate(table.columns)
+            if column.period.get("year")
+        ]
+        between_dates = bool(
+            year_columns
+            and min(year_columns) < cell.column < max(year_columns)
+        )
+        if movement_cue or between_dates:
+            return {
+                "year": str(max(column_years)),
+                "kind": "flow",
+                "restatement": "unknown",
+            }, "movement_column_latest_year"
     if default_year:
         try:
             current_year = int(default_year)
@@ -1022,6 +1157,62 @@ def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
                 "restatement": "unknown",
             }, "report_year_two_column"
     return period, "unbound"
+
+
+def _row_period_sequence(
+    table,
+    *,
+    default_year: str,
+    period_kind: str,
+) -> dict[int, dict[str, str]]:
+    """Inherit periods declared by date rows in matrix-style note tables."""
+
+    if any(column.period.get("year") for column in table.columns):
+        return {}
+    ordered_rows = sorted(table.rows, key=lambda row: row.index)
+    declared = {
+        row.index: _period_from_label(row.label, kind=period_kind)
+        for row in ordered_rows
+    }
+    if not any(declared.values()) and not default_year:
+        return {}
+    current_year = 0
+    for period in declared.values():
+        if period.get("year"):
+            current_year = max(current_year, int(period["year"]))
+    if default_year.isdigit():
+        current_year = max(current_year, int(default_year))
+    inherited: dict[int, dict[str, str]] = {}
+    current: dict[str, str] = {}
+    for row in ordered_rows:
+        period = declared.get(row.index) or {}
+        if period:
+            current = dict(period)
+            if period.get("kind") == "flow" and period.get("year"):
+                current_year = int(period["year"])
+            if period.get("kind") == "as_of" and period.get("year"):
+                current_year = max(current_year, int(period["year"]))
+        else:
+            compact = _compact(row.label).casefold()
+            opening = bool(re.search(
+                r"年初|期初|beginning|opening|1january",
+                compact,
+            ))
+            closing = bool(re.search(
+                r"年末|期末|closing|ending|31december",
+                compact,
+            ))
+            if (opening or closing) and current_year:
+                year = current_year - 1 if opening else current_year
+                inherited[row.index] = {
+                    "year": str(year),
+                    "kind": "as_of",
+                    "restatement": "unknown",
+                }
+                continue
+            if current:
+                inherited[row.index] = dict(current)
+    return inherited
 
 
 def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unknown",
@@ -1060,31 +1251,54 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             )
         title_concepts[table.id] = title_concept
         row_by_index = {row.index: row for row in table.rows}
+        adjustment_group_rows = _row_group_adjustment_rows(table)
         table_cells, _ = amount_cells_from_table(table, terminology, profile_hints=None)
         numeric_rows = {cell.row for cell in table_cells if cell.value is not None}
         projected_amount_count += len(table_cells)
+        table_parent, table_child = parse_reference(
+            table.evidence[0].get("note_reference")
+        )
+        table_child = table_child or str(
+            table.evidence[0].get("note_child_reference") or ""
+        )
+        table_period_kind = period_kind_by_reference.get(
+            (table_parent, table_child),
+            "flow" if table.columns and table.columns[0].role == "flow" else "as_of",
+        )
+        row_periods = _row_period_sequence(
+            table,
+            default_year=default_year,
+            period_kind=table_period_kind,
+        )
         for cell in table_cells:
             row = row_by_index.get(cell.row)
-            table_parent, table_child = parse_reference(
-                table.evidence[0].get("note_reference")
-            )
-            table_child = table_child or str(
-                table.evidence[0].get("note_child_reference") or ""
-            )
-            period_kind = period_kind_by_reference.get(
-                (table_parent, table_child),
-                "flow" if table.columns and table.columns[0].role == "flow" else "as_of",
-            )
-            period, period_basis = _fallback_period(
-                table,
-                cell,
-                default_year=default_year,
-                period_kind=period_kind,
-            )
+            inherited_period = row_periods.get(cell.row)
+            if not cell.period.get("year") and inherited_period:
+                period, period_basis = dict(inherited_period), "row_period_inherited"
+            else:
+                period, period_basis = _fallback_period(
+                    table,
+                    cell,
+                    default_year=default_year,
+                    period_kind=table_period_kind,
+                )
+            if (
+                period.get("year")
+                and period.get("kind") not in {"as_of", "flow"}
+                and table_period_kind in {"as_of", "flow"}
+            ):
+                period = {**period, "kind": table_period_kind}
+                period_basis = "table_period_kind"
             if period:
                 cell.period = period
             role = _note_role(row.label if row is not None else cell.label)
             role_basis = "row_label"
+            column_total_role = _note_column_total_role(
+                table, cell.column, cell.raw_amount,
+            )
+            if role == "note_detail" and column_total_role:
+                role = column_total_role
+                role_basis = "column_header"
             if role == "note_detail" and len(numeric_rows) == 1:
                 role = "note_total"
                 role_basis = "single_row_note_table"
@@ -1168,7 +1382,33 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "statement_type": NOTE_STATEMENT,
                     "table_id": table.id,
                     "table_title": table.title,
+                    "note_title": table.note_title,
+                    "primary_note_title": table.evidence[0].get(
+                        "primary_note_title", table.note_title,
+                    ),
+                    "note_subtitle": table.evidence[0].get("note_subtitle", ""),
+                    "note_heading_level": table.evidence[0].get(
+                        "note_heading_level", 1,
+                    ),
+                    "table_continuation": bool(table.continuation_of),
+                    "context_path": list(table.context_path),
                     "row_index": cell.row,
+                    "source_row": (
+                        cell.source_row
+                        if getattr(cell, "source_row", None) is not None
+                        else cell.row
+                    ),
+                    "source_column": (
+                        cell.source_column
+                        if getattr(cell, "source_column", None) is not None
+                        else cell.column
+                    ),
+                    "source_span": max(
+                        1, int(getattr(cell, "source_span", 1) or 1)
+                    ),
+                    "source_v_merge": str(
+                        getattr(cell, "source_v_merge", "") or ""
+                    ),
                     "column_index": cell.column,
                     "column_headers": list(table.columns[cell.column].header_texts)
                     if 0 <= cell.column < len(table.columns) else [],
@@ -1200,6 +1440,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,
+                    "row_group_has_adjustments": cell.row in adjustment_group_rows,
                     "label_source": cell.label_source,
                     "amount_source": cell.amount_source,
                     "region_id": getattr(cell, "region_id", ""),
@@ -1251,12 +1492,13 @@ def _fallback_note_page_numbers(pages):
     ]
 
 
-def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
-                       main_facts=(), meta=None, source=None, terminology=None,
-                       note_rules=None, presentation_rules=None,
-                       range_source: str | None = None,
-                       document_structure=None) -> tuple[list[AmountFact], dict[str, Any]]:
-    """Production entry point used by the processing service."""
+def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | None = None,
+                                   main_facts=(), meta=None, source=None, terminology=None,
+                                   note_rules=None, presentation_rules=None,
+                                   range_source: str | None = None,
+                                   document_structure=None,
+                                   generic_tables=None) -> tuple[list[AmountFact], dict[str, Any]]:
+    """Legacy page-based note extraction strategy used for PDF inputs."""
     meta = meta or {}
     source = source or {}
     pages = coerce_pages(pages)
@@ -1319,6 +1561,36 @@ def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
     return facts, diagnostics
 
 
+def extract_note_facts(*, pages, note_page_numbers: Iterable[int] | None = None,
+                       main_facts=(), meta=None, source=None, terminology=None,
+                       note_rules=None, presentation_rules=None,
+                       range_source: str | None = None,
+                       document_structure=None,
+                       generic_tables=None) -> tuple[list[AmountFact], dict[str, Any]]:
+    """Production entry point with format-aware strategy dispatch."""
+
+    from .note_strategies import NoteStrategyFactory
+
+    strategy = NoteStrategyFactory.for_document(
+        source=dict(source or {}),
+        generic_tables=generic_tables,
+        document_structure=document_structure,
+    )
+    return strategy.extract(
+        pages=pages,
+        note_page_numbers=note_page_numbers,
+        main_facts=main_facts,
+        meta=meta,
+        source=source,
+        terminology=terminology,
+        note_rules=note_rules,
+        presentation_rules=presentation_rules,
+        range_source=range_source,
+        document_structure=document_structure,
+        generic_tables=generic_tables,
+    )
+
+
 __all__ = [
     "NOTE_IDENTITY_STATUSES",
     "NoteHead",
@@ -1327,4 +1599,5 @@ __all__ = [
     "extract_note_facts",
     "extract_note_tables",
     "facts_from_note_tables",
+    "_extract_note_facts_from_pages",
 ]

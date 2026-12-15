@@ -735,89 +735,46 @@ def _docx_lines(rows, width=1000):
 
 
 def docx_table_grids(pages, grammar):
-    tables = []
-    groups = []
-    current_key = None
-    current_rows = []
-    preceding_context = ""
-    recent_paragraphs = []
-    for page in pages:
-        if page.node_type == "paragraph":
-            text = page.text or page.raw
-            if text.strip():
-                recent_paragraphs.append(text.strip())
-                recent_paragraphs = recent_paragraphs[-4:]
-            continue
-        if page.node_type != "table_row" or page.table_index is None:
-            continue
-        if current_key != page.table_index:
-            if current_rows:
-                groups.append((current_key, current_rows, preceding_context))
-            current_key = page.table_index
-            current_rows = []
-            preceding_context = "\n".join(recent_paragraphs)
-        current_rows.append(list(page.cells))
-    if current_rows:
-        groups.append((current_key, current_rows, preceding_context))
-    for table_index, rows, context in groups:
-        lines = _docx_lines(rows)
-        title = ""
-        statement = "未知表格"
-        for paragraph in reversed(context.splitlines()):
-            classified = classify_statement(paragraph, grammar)
-            if classified != "未知表格":
-                title, statement = paragraph, classified
-                break
-        if not title:
-            title = context.splitlines()[-1] if context else (rows[0][0] if rows and rows[0] else "")
-        table, _ = _make_grid(lines, None, "python-docx", grammar, supplied_title=title,
-                              supplied_statement=statement, context_text=context, width=1200)
-        if table is None:
-            continue
-        table.id = "GT-DOCX-" + hashlib.sha256(f"{table_index}:{title}".encode("utf-8")).hexdigest()[:14]
-        table.evidence[0]["table_index"] = table_index
-        table.evidence[0]["text_geometry_estimated"] = False
-        tables.append(table)
+    from .docx_grid import build_docx_table_grids
+
+    tables, _diagnostics = build_docx_table_grids(pages, grammar)
     return tables
 
 
-def build_table_grids(pages, grammar=None, structure=None):
+def build_pdf_table_grids(pages, grammar=None, structure=None):
     grammar = grammar or load_grammar()[0]
     diagnostics = GridBuildDiagnostics(pages_seen=len(pages))
     region_provider = DeterministicRegionProvider()
     tables = []
-    if any(page.node_type == "table_row" for page in pages):
-        tables.extend(docx_table_grids(pages, grammar))
-    else:
-        for page in pages:
-            if "table_regions" in (page.geometry or {}):
-                regions = regions_for_page(page)
-                diagnostics.geometry_cache_hits += 1
-            else:
-                regions = region_provider.detect(page)
-                diagnostics.geometry_cache_misses += 1
-            diagnostics.regions_detected.extend(region.to_dict() for region in regions)
-            page_tables, reasons = grids_from_page(page, grammar)
-            if not page_tables:
-                if reasons or page.visual_table_evidence or amount_tokens(page.raw or page.text):
-                    reason = reasons[0] if reasons else "no_table_recovered"
-                    diagnostics.rejected_pages.append({"page": page.page_number, "reason": reason})
-                    diagnostics.rejected_regions.append({
-                        "page": page.page_number, "reasons": reasons,
-                    })
-                continue
-            diagnostics.table_candidates += len(page_tables)
-            if len(page_tables) > 1:
-                diagnostics.multi_table_pages.append(page.page_number)
-            for table in page_tables:
-                region = region_for_bbox(regions, table.bbox)
-                if region is not None:
-                    table.evidence[0]["region_id"] = region.id
-                    table.evidence[0]["region_method"] = region.method
-                    for row in table.rows:
-                        for cell in row.cells:
-                            cell.region_id = region.id
-            tables.extend(page_tables)
+    for page in pages:
+        if "table_regions" in (page.geometry or {}):
+            regions = regions_for_page(page)
+            diagnostics.geometry_cache_hits += 1
+        else:
+            regions = region_provider.detect(page)
+            diagnostics.geometry_cache_misses += 1
+        diagnostics.regions_detected.extend(region.to_dict() for region in regions)
+        page_tables, reasons = grids_from_page(page, grammar)
+        if not page_tables:
+            if reasons or page.visual_table_evidence or amount_tokens(page.raw or page.text):
+                reason = reasons[0] if reasons else "no_table_recovered"
+                diagnostics.rejected_pages.append({"page": page.page_number, "reason": reason})
+                diagnostics.rejected_regions.append({
+                    "page": page.page_number, "reasons": reasons,
+                })
+            continue
+        diagnostics.table_candidates += len(page_tables)
+        if len(page_tables) > 1:
+            diagnostics.multi_table_pages.append(page.page_number)
+        for table in page_tables:
+            region = region_for_bbox(regions, table.bbox)
+            if region is not None:
+                table.evidence[0]["region_id"] = region.id
+                table.evidence[0]["region_method"] = region.method
+                for row in table.rows:
+                    for cell in row.cells:
+                        cell.region_id = region.id
+        tables.extend(page_tables)
     diagnostics.tables_recovered = len(tables)
     _link_continuations(tables)
     if structure is not None:
@@ -827,6 +784,23 @@ def build_table_grids(pages, grammar=None, structure=None):
             table.context_kind for table in tables
         ))
     return tables, diagnostics.to_dict()
+
+
+def _pages_are_docx(pages) -> bool:
+    return any(
+        str(getattr(page, "node_type", "") or "") == "table_row"
+        or str(getattr(page, "source_version", "") or "") == "python-docx"
+        or str(getattr(page, "method", "") or "") == "docx"
+        for page in pages
+    )
+
+
+def build_table_grids(pages, grammar=None, structure=None):
+    if _pages_are_docx(pages):
+        from .docx_grid import build_docx_table_grids
+
+        return build_docx_table_grids(pages, grammar, structure)
+    return build_pdf_table_grids(pages, grammar, structure)
 
 
 def _inherit_continuation_headers(table, parent):

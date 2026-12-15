@@ -390,6 +390,29 @@ def build_document_structure(
 
 def structure_summary(structure: DocumentStructure) -> dict[str, Any]:
     counts = Counter(node.kind for node in structure.nodes)
+    heading_nodes = [
+        node for node in structure.nodes
+        if node.kind in {"note_heading", "note_continuation"}
+    ]
+    multi_level_heading_count = sum(
+        bool(
+            int((node.context or {}).get("heading_level") or 0) > 1
+            or (node.context or {}).get("subheading_reference")
+            or (node.context or {}).get("source_kind")
+            in {"subheading", "subheading_continuation", "multilevel_heading"}
+        )
+        for node in heading_nodes
+    )
+    numbered_heading_count = sum(
+        bool(
+            (node.context or {}).get("note_reference")
+            or (node.context or {}).get("normalized_reference")
+            or (node.context or {}).get("section_reference")
+            or (node.context or {}).get("numbering")
+        )
+        for node in structure.nodes
+        if node.kind in {"note_heading", "note_continuation", "main_statement"}
+    )
     return {
         "schema_version": structure.schema_version,
         "node_count": len(structure.nodes),
@@ -397,6 +420,18 @@ def structure_summary(structure: DocumentStructure) -> dict[str, Any]:
         "node_kind_counts": dict(sorted(counts.items())),
         "note_heading_count": counts.get("note_heading", 0),
         "note_continuation_count": counts.get("note_continuation", 0),
+        "heading_count": len(heading_nodes),
+        "multi_level_heading_count": multi_level_heading_count,
+        "numbered_heading_count": numbered_heading_count,
+        "main_statement_count": counts.get("main_statement", 0),
+        "main_statement_titles": sorted({
+            node.title for node in structure.nodes
+            if node.kind == "main_statement" and node.title
+        }),
+        "note_section_titles": sorted({
+            node.title for node in structure.nodes
+            if node.kind == "note_section" and node.title
+        }),
         "unknown_table_count": counts.get("unknown_table", 0),
     }
 
