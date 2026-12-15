@@ -109,6 +109,26 @@ def is_generic_note_title(value: object) -> bool:
     ))
 
 
+def _plausible_note_title(value: object) -> bool:
+    compact = _compact(value)
+    if not compact or len(compact) > 60:
+        return False
+    if compact.startswith(("注", "註")):
+        return False
+    if re.search(r"[。！？；;，,]", compact):
+        return False
+    if re.search(
+        r"(?:百万元|百萬元|千万元|千萬元|万元|萬元|千元|%|％)",
+        compact,
+    ):
+        return False
+    if re.search(r"(?:如下|如下所示|调节如下|调節如下|列示如下)[：:]?$", compact):
+        return False
+    if amount_tokens(compact):
+        return False
+    return bool(re.search(r"[\u3400-\u9fffA-Za-z]", compact))
+
+
 @dataclass
 class NoteHead:
     reference: str
@@ -199,10 +219,7 @@ def _heading(line):
         compact_title = _compact(title)
         if (
             compact_title
-            and not compact_title.startswith(("注", "註"))
-            and re.search(r"[\u3400-\u9fff]", compact_title)
-            and len(compact_title) <= 60
-            and not amount_tokens(compact_title)
+            and _plausible_note_title(compact_title)
             and not is_generic_note_title(compact_title)
         ):
             return number, title, "parent"
@@ -214,6 +231,7 @@ def _heading(line):
         if (
             number is not None
             and title
+            and _plausible_note_title(title)
             and not is_generic_note_title(title)
             and re.search(r"[\u3400-\u9fffA-Za-z]", _compact(title))
         ):
@@ -1356,6 +1374,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 combine_reference(note_reference, note_child_reference)
                 if note_child_reference else note_reference
             )
+            sequence_reference = str(
+                note_identity.get("sequence_reference") or ""
+            ).strip()
+            if sequence_reference:
+                resolved_note_reference = sequence_reference
             period = _period_object(cell.period)
             binding_kind = "complete" if concept_kind == "canonical" else "contextual_only"
             fact = AmountFact(
@@ -1418,6 +1441,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "period_basis": period_basis,
                     "restatement": str(cell.period.get("restatement") or "unknown"),
                     "note_reference": note_reference,
+                    "note_sequence_reference": resolved_note_reference,
                     "table_note_reference": "",
                     "row_note_reference": resolved_note_reference,
                     "note_reference_source": "note_heading",

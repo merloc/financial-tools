@@ -30,6 +30,15 @@ def build_table_catalog(tables: list[TableGrid]) -> list[dict[str, Any]]:
                 (table.evidence[0].get("note_child_reference") if table.evidence else "")
                 or ""
             ),
+            "note_sequence_reference": (
+                (
+                    (table.evidence[0].get("note_identity") or {}).get(
+                        "sequence_reference"
+                    )
+                    if table.evidence else ""
+                )
+                or ""
+            ),
             "note_title": table.note_title,
             "parent_table_id": table.continuation_of or "",
             "context_path": list(table.context_path),

@@ -49,10 +49,17 @@ def fact_family_key(fact: AmountFact) -> tuple[Any, ...]:
     currency = str(fact.currency or "")
     unit = str(fact.unit or "")
     if _is_note_fact(fact):
+        identity = dict(evidence.get("note_identity") or {})
+        sequence = str(
+            evidence.get("note_sequence_reference")
+            or identity.get("sequence_reference")
+            or ""
+        ).strip()
         return (
             "note",
             str(evidence.get("note_reference") or ""),
             str(evidence.get("note_child_reference") or ""),
+            sequence,
             scope,
             currency,
             unit,
@@ -85,10 +92,17 @@ def family_key_from_table(table: dict[str, Any]) -> tuple[Any, ...]:
         str(table.get("context_kind") or "") in {"note", "note_continuation"}
         or statement == NOTE_STATEMENT
     ):
+        identity = dict(table.get("note_identity") or {})
+        sequence = str(
+            table.get("note_sequence_reference")
+            or identity.get("sequence_reference")
+            or ""
+        ).strip()
         return (
             "note",
             str(table.get("note_reference") or ""),
             str(table.get("note_child_reference") or ""),
+            sequence,
             scope,
             currency,
             unit,

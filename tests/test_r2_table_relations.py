@@ -93,6 +93,90 @@ def _fact(
 
 
 class R2TableRelationTests(unittest.TestCase):
+    def test_exact_parent_note_path_excludes_nested_subnote_candidates(self):
+        main = _fact(
+            "bs-other-assets", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(17)", note_child="17", label="其他资产",
+        )
+        parent_note = _fact(
+            "bs-other-assets", 100, fact_id="note-parent",
+            table_id="NOTE-10-17", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_total",
+            note_reference="10", note_child="17", row_role="total",
+            label="合计", table_title="其他资产",
+        )
+        parent_note.evidence["note_identity"] = {
+            "explicit_reference": "10",
+            "child_reference": "17",
+            "sequence_reference": "10(17)",
+        }
+        child_note = _fact(
+            "bs-other-assets", 50, fact_id="note-child",
+            table_id="NOTE-10-17-1", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_total",
+            note_reference="10", note_child="17", row_role="total",
+            label="合计", table_title="其他应收款",
+        )
+        child_note.evidence["note_identity"] = {
+            "explicit_reference": "10",
+            "child_reference": "17",
+            "sequence_reference": "10(17)(1)",
+        }
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, parent_note, child_note])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual(1, len(report.main_note_checks))
+        self.assertEqual("passed", report.main_note_checks[0]["status"])
+        self.assertEqual(parent_note.id, report.main_note_checks[0]["note_fact_id"])
+        self.assertEqual(
+            [parent_note.id],
+            report.main_note_usage_ledger[0]["candidate_fact_ids"],
+        )
+
+    def test_parent_note_reference_resolves_unique_row_in_direct_subnote(self):
+        main = _fact(
+            "bs-cash-end", 100, fact_id="main", table_id="MAIN-BS",
+            note_reference="10(46)", note_child="46",
+            label="期末现金及现金等价物余额",
+        )
+        subnote_a = _fact(
+            "cf-net-profit", 50, fact_id="subnote-a",
+            table_id="NOTE-10-46-1", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_detail",
+            note_reference="10", note_child="46", row=0,
+            label="净利润", table_title="将净利润调节为经营活动的现金流量",
+        )
+        subnote_a.evidence["note_identity"] = {
+            "explicit_reference": "10",
+            "child_reference": "46",
+            "sequence_reference": "10(46)(1)",
+        }
+        subnote_b = _fact(
+            "bs-cash-end", 100, fact_id="subnote-b",
+            table_id="NOTE-10-46-2", statement="附注",
+            source_type="CITED_NOTE", measure_role="note_detail",
+            note_reference="10", note_child="46", row=1,
+            label="期末现金及现金等价物余额",
+            table_title="列示于现金流量表的现金及现金等价物包括",
+        )
+        subnote_b.evidence["note_identity"] = {
+            "explicit_reference": "10",
+            "child_reference": "46",
+            "sequence_reference": "10(46)(2)",
+        }
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([main, subnote_a, subnote_b])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual(1, len(report.main_note_checks))
+        self.assertEqual("passed", report.main_note_checks[0]["status"])
+        self.assertEqual(subnote_b.id, report.main_note_checks[0]["note_fact_id"])
+
     def test_unrelated_main_tables_with_same_statement_type_do_not_share_family(self):
         actual = _fact(
             "cf-operating", 100, fact_id="actual-cf", table_id="MAIN-CF",

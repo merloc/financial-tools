@@ -188,9 +188,10 @@ def _add_note_nodes(
             "note_reference": str(head.reference or ""),
             "note_title": str(head.title or ""),
             "sequence_reference": sequence_reference,
-            "normalized_reference": (
-                combine_reference(head.reference, head.child_reference)
-                if head.child_reference else str(head.reference or "")
+            "normalized_reference": str(
+                getattr(identity, "sequence_reference", "")
+                or head.reference
+                or ""
             ),
             "parent_note_reference": str(head.parent_reference or ""),
             "child_reference": str(head.child_reference or ""),

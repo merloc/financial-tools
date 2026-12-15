@@ -43,41 +43,89 @@ def _reference_part(value: str) -> str:
     return text.lower() if text.isascii() else text
 
 
-def parse_reference(value: object) -> tuple[str, str]:
-    """Return ``(parent, child)`` from values such as ``附注十(1)``."""
+_REFERENCE_NUMBER = r"[一二三四五六七八九十\d]{1,3}"
+_REFERENCE_CHILD = r"[一二三四五六七八九十\dA-Za-z]{1,4}"
+_REFERENCE_GROUP = re.compile(
+    rf"^[（(]\s*({_REFERENCE_CHILD})\s*[）)]"
+)
+
+
+def format_reference_path(
+    parent: object,
+    segments: tuple[str, ...] | list[str] = (),
+) -> str:
+    """Format a parent plus a full child path, preserving nested subnotes."""
+    root = _reference_part(str(parent or ""))
+    values = tuple(
+        _reference_part(value)
+        for value in segments
+        if str(value or "").strip()
+    )
+    if not root:
+        if not values:
+            return ""
+        return values[0] + "".join(f"({value})" for value in values[1:])
+    if not values:
+        return root
+    return root + "".join(f"({value})" for value in values)
+
+
+def parse_reference_path(value: object) -> tuple[str, tuple[str, ...]]:
+    """Return the parent root and every explicit child segment."""
     text = re.sub(r"\s+", "", str(value or ""))
     if not text:
-        return "", ""
+        return "", ()
     match = re.search(
-        r"(?:附注|附註|注|註|Notes?)\s*([一二三四五六七八九十\d]{1,3})"
-        r"(?:[（(]([一二三四五六七八九十\dA-Za-z]{1,4})[）)])?",
+        rf"(?:附注|附註|注|註|Notes?)\s*({_REFERENCE_NUMBER})(.*)",
         text,
         re.IGNORECASE,
     )
     if match is None:
-        match = re.fullmatch(
-            r"([一二三四五六七八九十\d]{1,3})"
-            r"(?:[（(]([一二三四五六七八九十\dA-Za-z]{1,4})[）)])?",
-            text,
-        )
+        match = re.match(rf"^({_REFERENCE_NUMBER})(.*)$", text)
     if not match:
-        return "", ""
+        return "", ()
     parent = _chinese_number(match.group(1))
-    child = _reference_part(match.group(2)) if match.group(2) else ""
-    return (
-        str(parent) if parent is not None else "",
-        child,
-    )
+    if parent is None:
+        return "", ()
+    rest = str(match.group(2) or "")
+    segments: list[str] = []
+    while rest:
+        child = _REFERENCE_GROUP.match(rest)
+        if child is None:
+            break
+        segments.append(_reference_part(child.group(1)))
+        rest = rest[child.end():]
+    return str(parent), tuple(segments)
+
+
+def parse_reference(value: object) -> tuple[str, str]:
+    """Return ``(parent, child_path)`` from values such as ``附注十(1)``."""
+    parent, segments = parse_reference_path(value)
+    if not parent:
+        return "", ""
+    return parent, format_reference_path("", segments)
 
 
 def combine_reference(parent: object, child: object = "") -> str:
-    parent_number, parent_child = parse_reference(parent)
-    if parent_child:
-        return f"{parent_number}({parent_child})"
-    child_number, _ = parse_reference(child)
-    if parent_number and child_number:
-        return f"{parent_number}({child_number})"
-    return parent_number or child_number
+    parent_root, parent_segments = parse_reference_path(parent)
+    child_root, child_segments = parse_reference_path(child)
+    if parent_root and child_root:
+        if child_root == parent_root:
+            segments = parent_segments + child_segments
+        elif (
+            parent_segments
+            and child_root == parent_segments[-1]
+            and not child_segments
+        ):
+            segments = parent_segments
+        else:
+            segments = parent_segments + (child_root,) + child_segments
+        return format_reference_path(parent_root, segments)
+    if parent_root:
+        return format_reference_path(parent_root, parent_segments)
+    if child_root:
+        return format_reference_path(child_root, child_segments)
+    return ""
 
 
 def identity_label(value: object) -> str:
@@ -109,9 +157,9 @@ def parse_references(value: object) -> list[tuple[str, str]]:
     parts = re.split(r"[/,，;；]+", text)
     result = []
     for part in parts:
-        parent, child = parse_reference(part)
+        parent, segments = parse_reference_path(part)
         if parent:
-            result.append((parent, child))
+            result.append((parent, format_reference_path("", segments)))
     return list(dict.fromkeys(result))
 
 
@@ -144,10 +192,12 @@ def looks_like_non_reference_amount_text(value: object) -> bool:
 
 __all__ = [
     "combine_reference",
+    "format_reference_path",
     "has_explicit_reference_marker",
     "identity_label",
     "leading_reference",
     "looks_like_inline_note_text",
     "looks_like_non_reference_amount_text",
+    "parse_reference_path",
     "parse_reference",
 ]

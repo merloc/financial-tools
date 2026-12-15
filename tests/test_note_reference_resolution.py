@@ -9,7 +9,12 @@ from audit_core.contracts.document import (
     TableGridRow,
 )
 from audit_core.extractor.facts import extract_table_facts
-from audit_core.note_refs import combine_reference, parse_reference
+from audit_core.note_refs import (
+    combine_reference,
+    format_reference_path,
+    parse_reference,
+    parse_reference_path,
+)
 from audit_core.extractor.notes import discover_note_heads
 from audit_core.facts import AmountFact, FactCollection, Period
 from audit_core.organizer.fact_book import FactBook
@@ -62,6 +67,13 @@ def _fact(*, fact_id, concept, table_id, note_reference, note_child="",
 
 
 class NoteReferenceResolutionTests(unittest.TestCase):
+    def test_nested_reference_paths_keep_all_child_segments(self):
+        self.assertEqual(("10", ("17", "1")), parse_reference_path("10(17)(1)"))
+        self.assertEqual(("10", "17(1)"), parse_reference("10(17)(1)"))
+        self.assertEqual("10(17)(1)", format_reference_path("10", ("17", "1")))
+        self.assertEqual("10(17)(1)", combine_reference("10", "17(1)"))
+        self.assertEqual("10(17)(1)", combine_reference("10(17)(1)", ""))
+
     def test_parent_and_child_reference_are_combined(self):
         self.assertEqual(("10", ""), parse_reference("附注十"))
         self.assertEqual("10(1)", combine_reference("10", "1"))

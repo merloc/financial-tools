@@ -8,7 +8,11 @@ from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
-from audit_core.note_refs import combine_reference, identity_label, parse_reference
+from audit_core.note_refs import (
+    format_reference_path,
+    identity_label,
+    parse_reference_path,
+)
 
 from .fact_book import period_key
 from .table_family_index import fact_family_key as _family_key, family_key_from_table as _family_key_from_table
@@ -27,13 +31,13 @@ def build_note_total_index(
     dict[tuple[Any, ...], list[AmountFact]],
     dict[tuple[Any, ...], list[AmountFact]],
     dict[str, AmountFact],
-    dict[tuple[str, str], list[AmountFact]],
+    dict[str, list[AmountFact]],
 ]:
     exact: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     parent_loose: dict[tuple[Any, ...], list[AmountFact]] = defaultdict(list)
     linked: dict[str, AmountFact] = {}
-    reference_index: dict[tuple[str, str], list[AmountFact]] = defaultdict(list)
+    reference_index: dict[str, list[AmountFact]] = defaultdict(list)
     for fact in note_facts:
         evidence = _evidence(fact)
         if (
@@ -41,15 +45,12 @@ def build_note_total_index(
             and not evidence.get("note_links")
         ):
             continue
-        note_reference = str(evidence.get("note_reference") or "")
-        parent_reference, parsed_child = parse_reference(note_reference)
-        child_reference = parse_reference(
-            evidence.get("note_child_reference")
-        )[0] or parsed_child
-        parent_reference = parent_reference or note_reference
-        if child_reference:
-            reference_index[(parent_reference, child_reference)].append(fact)
-        reference_index[(parent_reference, "")].append(fact)
+        full_path = note_evidence_path(evidence)
+        parent_reference, child_segments = parse_reference_path(full_path)
+        child_reference = format_reference_path("", child_segments)
+        parent_reference = parent_reference or full_path
+        if full_path:
+            reference_index[full_path].append(fact)
         key_base = (
             parent_reference,
             child_reference,
@@ -93,10 +94,39 @@ def normalized_note_title(fact: AmountFact) -> str:
 
 def reference_parts(value: Any) -> tuple[str, str]:
     text = _compact(value)
-    parent, child = parse_reference(text)
+    parent, segments = parse_reference_path(text)
     if not parent:
         return text, text
-    return parent, combine_reference(parent, child)
+    return parent, format_reference_path(parent, segments)
+
+
+def note_evidence_path(evidence: dict[str, Any]) -> str:
+    """Return the canonical full note path without flattening nested children."""
+    identity = dict(evidence.get("note_identity") or {})
+    sequence = str(
+        evidence.get("note_sequence_reference")
+        or identity.get("sequence_reference")
+        or ""
+    ).strip()
+    if sequence:
+        parent, segments = parse_reference_path(sequence)
+        return format_reference_path(parent, segments) if parent else sequence
+
+    raw_reference = str(evidence.get("note_reference") or "").strip()
+    raw_child = str(evidence.get("note_child_reference") or "").strip()
+    parent, segments = parse_reference_path(raw_reference)
+    child_parent, child_segments = parse_reference_path(raw_child)
+    if parent:
+        if child_parent and not (
+            segments
+            and child_parent == segments[0]
+            and not child_segments
+        ):
+            segments = segments + (child_parent,) + child_segments
+        return format_reference_path(parent, segments)
+    if child_parent:
+        return format_reference_path(child_parent, child_segments)
+    return ""
 
 def normalized_title(value: Any) -> str:
     title = _compact(unicodedata.normalize("NFKC", str(value or "")))
@@ -179,14 +209,19 @@ def build_note_reference_index(
         family = families.get(family_id)
         if family is None or family.role != "note":
             continue
-        reference = str(table.get("note_reference") or "")
-        parent, parsed_child = parse_reference(reference)
-        child = parse_reference(table.get("note_child_reference"))[0] or parsed_child
-        if parent:
-            full = combine_reference(parent, child)
+        full = note_evidence_path({
+            "note_reference": table.get("note_reference"),
+            "note_child_reference": table.get("note_child_reference"),
+            "note_sequence_reference": table.get("note_sequence_reference"),
+            "note_identity": table.get("note_identity") or {},
+        })
+        if full:
+            parent, _ = parse_reference_path(full)
+            values = {parent, full}
         else:
-            parent, full = reference_parts(reference)
-        for value in {parent, full}:
+            parent, full = reference_parts(table.get("note_reference"))
+            values = {parent, full}
+        for value in values:
             if value:
                 references[value].add(family_id)
         for value in (table.get("note_title"), table.get("title")):
@@ -197,13 +232,14 @@ def build_note_reference_index(
         if not family_id:
             continue
         evidence = _evidence(fact)
-        parent, full = reference_parts(evidence.get("note_reference"))
-        child_reference = parse_reference(
-            evidence.get("note_child_reference")
-        )[0] or parse_reference(evidence.get("note_reference"))[1]
-        if parent and child_reference:
-            full = combine_reference(parent, child_reference)
-        for value in {parent, full}:
+        full = note_evidence_path(evidence)
+        if full:
+            parent, _ = parse_reference_path(full)
+            values = {parent, full}
+        else:
+            parent, full = reference_parts(evidence.get("note_reference"))
+            values = {parent, full}
+        for value in values:
             if value:
                 references[value].add(family_id)
         for value in (
@@ -233,6 +269,7 @@ def family_by_fact_lookup(
 __all__ = [
     "build_note_total_index",
     "normalized_note_title",
+    "note_evidence_path",
     "reference_parts",
     "normalized_title",
     "main_label_matches_title",

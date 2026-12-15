@@ -7,7 +7,13 @@ from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
-from audit_core.note_refs import combine_reference, identity_label, parse_reference
+from audit_core.note_refs import (
+    combine_reference,
+    format_reference_path,
+    identity_label,
+    parse_reference,
+    parse_reference_path,
+)
 
 from .fact_book import normalize_raw_label, period_key
 from .gap_taxonomy import (
@@ -105,14 +111,23 @@ def resolve_note_reference(
     evidence = _evidence(main)
     note_reference = str(evidence.get("note_reference") or "").strip()
     parent_reference, full_reference = reference_parts(note_reference)
-    _, parsed_child = parse_reference(note_reference)
-    child_reference = str(
-        evidence.get("note_child_reference") or parsed_child
-    ).strip()
+    _, parsed_segments = parse_reference_path(note_reference)
+    parsed_child = format_reference_path("", parsed_segments)
+    evidence_child = str(evidence.get("note_child_reference") or "").strip()
+    child_reference = (
+        parsed_child
+        if "(" in parsed_child
+        else (evidence_child or parsed_child)
+    )
     if parent_reference and child_reference:
         full_reference = combine_reference(parent_reference, child_reference)
     if child_reference:
         referenced_families = set(references.get(full_reference, set()))
+        if not referenced_families:
+            prefix = f"{full_reference}("
+            for reference, family_ids in references.items():
+                if reference.startswith(prefix):
+                    referenced_families.update(family_ids)
     else:
         referenced_families = set(references.get(parent_reference, set()))
 
@@ -774,7 +789,7 @@ def select_note_target(
     parent_loose: dict[tuple[Any, ...], list[AmountFact]],
     linked: dict[str, AmountFact],
     family_by_fact_id: dict[str, str],
-    reference_index: dict[tuple[str, str], list[AmountFact]] | None = None,
+    reference_index: dict[str, list[AmountFact]] | None = None,
     degraded: bool = False,
 ) -> NoteTargetSelection:
     target_families = set(reference.note_family_ids) if reference.note_family_ids else (
@@ -784,19 +799,39 @@ def select_note_target(
     linked_invalid: list[tuple[AmountFact, NoteTargetValidation]] = []
     path_candidates: list[AmountFact] = []
     if reference_index is not None and reference.parent_reference:
-        path_key = (reference.parent_reference, reference.child_reference)
-        path_candidates = list(reference_index.get(path_key, ()))
-        if not reference.child_reference:
-            path_candidates = list(reference_index.get(
-                (reference.parent_reference, ""), (),
-            ))
-        path_candidates = _family_candidates(
-            path_candidates, family_by_fact_id, target_families,
+        path_key = reference.full_reference or combine_reference(
+            reference.parent_reference,
+            reference.child_reference,
         )
+        exact_path = _family_candidates(
+            list(reference_index.get(path_key, ())),
+            family_by_fact_id,
+            target_families,
+        )
+        path_candidates = exact_path
         path_scope_selection, path_scope_invalid = _selection_from_tier(
             main, path_candidates, tier="reference_path",
         )
-        invalid.extend(path_scope_invalid)
+        path_invalid = list(path_scope_invalid)
+        if path_scope_selection is None:
+            prefix = f"{path_key}("
+            descendants = [
+                fact
+                for key, facts in reference_index.items()
+                if key.startswith(prefix)
+                for fact in facts
+            ]
+            if descendants:
+                desc_selection, desc_invalid = _selection_from_tier(
+                    main, descendants, tier="reference_path",
+                )
+                if desc_selection is not None:
+                    path_candidates = descendants
+                    path_scope_selection = desc_selection
+                elif not path_candidates:
+                    path_candidates = descendants
+                path_invalid.extend(desc_invalid)
+        invalid.extend(path_invalid)
         if (
             path_scope_selection is not None
             and path_scope_selection.reason_code == MULTIPLE_TARGETS
@@ -860,10 +895,7 @@ def select_note_target(
         normalized_tiers.append((tier, filtered))
 
     if reference_index is not None and reference.parent_reference:
-        filtered = _family_candidates(
-            path_candidates, family_by_fact_id, target_families,
-        )
-        normalized_tiers.append(("reference_path", filtered))
+        normalized_tiers.append(("reference_path", path_candidates))
 
     selection, tier_invalid = _selection_across_tiers(main, normalized_tiers)
     invalid.extend(tier_invalid)

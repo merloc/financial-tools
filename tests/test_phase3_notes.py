@@ -70,6 +70,33 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_numeric_unit_fragment_does_not_reset_note_parent_reference(self):
+        page = DocumentPage(
+            page_number=166,
+            width=1000,
+            height=500,
+            method="pdf-text",
+            confidence=0.94,
+            raw=(
+                "2025年度财务报表附注（续）\n"
+                "十、 合并财务报表项目附注\n"
+                "981百万元）。\n"
+                "2. 买入返售金融资产\n"
+                "合计 100\n"
+                "3. 定期存款\n"
+                "合计 50"
+            ),
+        )
+
+        heads = discover_note_heads([page], [166], fallback_scope="合并")
+        sequences = [
+            str((head.identity.sequence_reference if head.identity else ""))
+            for head in heads
+        ]
+
+        self.assertEqual(["10(2)", "10(3)"], sequences)
+        self.assertFalse(any("981" in value for value in sequences))
+
     def test_supplied_note_title_prevents_narrative_statement_word_from_truncating_table(self):
         words = [
             _word("2025年度财务报表附注（续）", 230, 20, 320, 20),

@@ -931,7 +931,10 @@ def build_docx_document_structure(
             if current_top.combined_with_chapter:
                 parent_reference = current_top.top_reference
                 child_reference = current_top.top_child_reference
-                normalized = current_top.normalized_reference
+                normalized = combine_reference(
+                    current_top.normalized_reference,
+                    child,
+                )
                 target_child = child_reference
             else:
                 parent_reference = current_top.top_reference
