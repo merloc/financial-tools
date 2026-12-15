@@ -30,6 +30,11 @@ FOOTER_OR_TITLE = re.compile(
     r"^(?:.*(?:有限公司|股份有限公司).*(?:年報|年报|年度报告|年度報告)(?:\d+)?|"
     r"(?:for)?the?yearended.*|notes?\$?[’']?000.*|.*(?:页|頁|page)\d+)$"
 )
+REPORT_RUNNING_FOOTER = re.compile(
+    r"^(?:(?:19|20)\d{2}年|[一二三四五六七八九十〇零]{1,8}年)"
+    r"(?:年报|年報|年度报告|年度報告)"
+    r"(?:\|(?:财务报告|財務報告))?\d{0,4}$"
+)
 
 
 @dataclass
@@ -280,6 +285,7 @@ def _is_table_metadata_line(line):
     return bool(
         not compact
         or FOOTER_OR_TITLE.fullmatch(compact)
+        or REPORT_RUNNING_FOOTER.fullmatch(compact)
         or compact in {"项目", "項目", "附注", "附註", "单位", "單位"}
         or compact.startswith(("单位:", "單位:"))
     )

@@ -27,6 +27,37 @@ class StubTerminology:
 
 
 class GenericExtractionTests(unittest.TestCase):
+    def test_report_running_footer_with_page_number_is_metadata_not_data(self):
+        words = [
+            _word("合并利润表", 250, 30, 240, 20),
+            _word("项目", 70, 80, 60, 12),
+            _word("2025年度", 480, 80, 70, 12),
+            _word("2024年度", 630, 80, 70, 12),
+            _word("营业收入", 70, 130, 110, 14),
+            _word("1,000", 480, 130, 70, 14),
+            _word("900", 630, 130, 70, 14),
+            _word("二零二五年年报|财务报告", 400, 760, 180, 14),
+            _word("91", 620, 760, 30, 14),
+        ]
+        page = DocumentPage(
+            page_number=93,
+            raw="合并利润表",
+            width=1000,
+            height=800,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+        )
+        grammar = json.loads(
+            (ROOT / "config" / "generic_table_grammar.json").read_text(
+                encoding="utf-8",
+            )
+        )
+
+        groups = _data_groups(visual_lines(page, grammar), grammar)
+
+        self.assertEqual(["营业收入"], [label for _line, label in groups])
+
     def test_date_plus_amount_row_is_not_dropped_as_table_header(self):
         words = [
             _word("合并资产负债表", 250, 30, 240, 20),
