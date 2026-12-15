@@ -25,7 +25,7 @@ _SOURCE_VIEW_FIELDS = (
     "unreadable_pages", "profile_currency", "profile_unit", "error",
     "analysis_warning", "sha256", "diagnostics", "coverage",
     "result_envelope", "review_decisions", "navigation", "quality_report",
-    "progress",
+    "progress", "analysis_completeness",
 )
 
 
@@ -60,13 +60,33 @@ def task_summary(task: dict[str, Any]) -> dict[str, Any]:
 
 def view_snapshot(task: dict[str, Any]) -> dict[str, Any] | None:
     """Return the minimal task shape needed to build Task/Result ViewModels."""
+    from .query_service import build_analysis_completeness
+
     files = task.get("files") or []
     if not any(source.get("result_envelope") for source in files):
         return None
     payload = {key: task[key] for key in _TASK_META_FIELDS if key in task}
-    payload["files"] = [
-        {key: source[key] for key in _SOURCE_VIEW_FIELDS if key in source}
-        for source in files
-    ]
+    payload["files"] = []
+    for source in files:
+        snapshot = {
+            key: source[key] for key in _SOURCE_VIEW_FIELDS if key in source
+        }
+        generic_diagnostics = (
+            (source.get("generic_extraction") or {}).get("diagnostics") or {}
+        )
+        has_extraction_structure = bool(
+            source.get("generic_tables")
+            or generic_diagnostics.get("grid")
+            or generic_diagnostics.get("document_structure")
+        )
+        if (
+            source.get("result_envelope")
+            and has_extraction_structure
+            and not snapshot.get("analysis_completeness")
+        ):
+            snapshot["analysis_completeness"] = build_analysis_completeness(
+                source, source["result_envelope"],
+            )
+        payload["files"].append(snapshot)
     payload["view_snapshot"] = True
     return payload

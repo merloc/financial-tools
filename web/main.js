@@ -6,14 +6,14 @@ import {
 import {$, esc} from './utils.js';
 import {itemStatus, resultItems, sectionResults} from './selectors.js';
 import {renderTaskList} from './renderers/task_list.js';
-import {renderResultTable, renderTaskCatalog} from './renderers/result_table.js';
+import {renderCompleteness, renderResultTable, renderTaskCatalog} from './renderers/result_table.js';
 import {renderDetail} from './renderers/detail_panel.js';
 import {renderExtraction as renderExtractionPage, renderExtractionDetail} from './renderers/extraction_view.js';
 
 const elements = {
   tasks: $('tasks'), taskListTitle: $('taskListTitle'), toggleClosed: $('toggleClosed'),
   empty: $('empty'), work: $('work'), taskTitle: $('taskTitle'), taskDate: $('taskDate'),
-  metrics: $('metrics'), files: $('files'), catalog: $('catalog'), resultCount: $('resultCount'),
+  metrics: $('metrics'), files: $('files'), catalog: $('catalog'), completeness: $('completeness'), resultCount: $('resultCount'),
   rows: $('rows'), category: $('category'), source: $('source'), status: $('status'),
   search: $('search'), movementRule: $('movementRule'), itemHeading: $('itemHeading'),
   calculationHeading: $('calculationHeading'), analysisSwitch: document.querySelector('.analysis-switch'),
@@ -200,6 +200,8 @@ function renderReconciliation() {
     </span>`;
   }).join('');
   renderTaskCatalog(elements.catalog, task);
+  elements.completeness.hidden = false;
+  renderCompleteness(elements.completeness, task);
   const selectedCategory = elements.category.value;
   const selectedSource = elements.source.value;
   const selectedStatus = elements.status.value;
@@ -220,6 +222,7 @@ function renderReconciliation() {
 
 function renderExtractionView() {
   const mergedTask = {...state.task, ...state.extraction, sources: state.extraction.sources};
+  if (elements.completeness) elements.completeness.hidden = true;
   renderExtractionPage(elements, mergedTask, state.extraction, queryParams(), openExtractionDetail);
   renderMetadata();
   if (rerunButton) {

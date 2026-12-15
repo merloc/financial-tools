@@ -198,6 +198,7 @@ class SourceView:
     coverage: dict[str, Any]
     diagnostics: dict[str, Any]
     progress: dict[str, Any]
+    analysisCompleteness: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -214,6 +215,7 @@ class SourceView:
             "coverage": dict(self.coverage),
             "diagnostics": dict(self.diagnostics),
             "progress": dict(self.progress),
+            "analysisCompleteness": dict(self.analysisCompleteness),
         }
 
 
@@ -232,10 +234,47 @@ class CoverageView:
     ruleLedger: list[dict[str, Any]] = field(default_factory=list)
     verification: dict[str, Any] = field(default_factory=dict)
     factReadiness: dict[str, Any] = field(default_factory=dict)
+    analysisCompleteness: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_envelope(cls, envelope: Any) -> "CoverageView":
+    def from_envelope(
+        cls,
+        envelope: Any,
+        *,
+        analysis_completeness: dict[str, Any] | None = None,
+    ) -> "CoverageView":
         coverage = dict(envelope.coverage or {})
+        verification = dict(coverage.get("verification") or {})
+        reconciliation_summary = dict(coverage.get("reconciliation_summary") or {})
+        if not reconciliation_summary and verification:
+            levels = dict(verification.get("levels") or {})
+            reconciliation_summary = {
+                "profile": str(verification.get("profile") or ""),
+                "item_count": sum(
+                    int((summary or {}).get("candidates") or 0)
+                    for summary in levels.values()
+                    if isinstance(summary, dict)
+                ),
+                "levels": {
+                    level: {
+                        "candidates": int((summary or {}).get("candidates") or 0),
+                        "passed": int((summary or {}).get("passed") or 0),
+                        "failed": int((summary or {}).get("failed") or 0),
+                        "not_verifiable": int(
+                            (summary or {}).get("not_verifiable") or 0
+                        ),
+                        "not_applicable": int(
+                            (summary or {}).get("not_applicable") or 0
+                        ),
+                        "candidate_ambiguous": int(
+                            (summary or {}).get("candidate_ambiguous") or 0
+                        ),
+                    }
+                    for level, summary in levels.items()
+                    if isinstance(summary, dict)
+                },
+                "gap_reasons": dict(verification.get("gap_reasons") or {}),
+            }
         return cls(
             source={"id": envelope.source_id, "name": str(envelope.source.get("name") or "")},
             status=str(coverage.get("status") or envelope.source.get("status") or ""),
@@ -246,10 +285,11 @@ class CoverageView:
             uncovered=list(coverage.get("uncovered") or []),
             reason=str(coverage.get("reason") or envelope.source.get("error") or ""),
             references=list(coverage.get("references") or []),
-            reconciliationSummary=dict(coverage.get("reconciliation_summary") or {}),
+            reconciliationSummary=reconciliation_summary,
             ruleLedger=list(coverage.get("reconciliation_items") or []),
-            verification=dict(coverage.get("verification") or {}),
+            verification=verification,
             factReadiness=dict(coverage.get("fact_readiness") or {}),
+            analysisCompleteness=dict(analysis_completeness or {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -267,6 +307,7 @@ class CoverageView:
             "ruleLedger": list(self.ruleLedger),
             "verification": dict(self.verification),
             "factReadiness": dict(self.factReadiness),
+            "analysisCompleteness": dict(self.analysisCompleteness),
         }
 
 

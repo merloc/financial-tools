@@ -27,8 +27,8 @@ function noteEvidence(detail, sourceUrl) {
     ${candidates.length ? candidates.map(candidate => `<div class="evidence">
       <small>${esc(candidate.table)} · ${esc(candidate.scope)} · ${esc(candidate.period)} · ${esc(candidate.currency)} ${esc(candidate.unit)}</small>
       <p><strong>${esc(candidate.label)}　${esc(candidate.raw_amount)}</strong>　${esc(candidate.column_semantics)}</p>
-      <small>${esc([candidate.match_basis, candidate.rejection, (candidate.headers || []).join(' / ')].filter(Boolean).join(' · '))}</small>
-      <a href="${sourceUrl}#page=${Number(candidate.page)}" target="_blank" rel="noopener">打开 PDF 第 ${Number(candidate.page)} 页 ↗</a>
+      <small>${esc([candidate.match_basis, candidate.rejection, (candidate.headers || []).join(' / '), candidate.row_index != null ? `行 ${candidate.row_index}` : '', candidate.source_column != null ? `源列 ${candidate.source_column}` : ''].filter(Boolean).join(' · '))}</small>
+      <a href="${sourceUrl}${candidate.page ? `#page=${Number(candidate.page)}` : ''}" target="_blank" rel="noopener">${candidate.page ? `打开 PDF 第 ${Number(candidate.page)} 页 ↗` : '打开 DOCX 原文 ↗'}</a>
     </div>`).join('') : '<p class="muted">当前没有可展示的金额候选。</p>'}
     ${metadata.candidate_decisions?.length ? `<details><summary>候选筛选依据（${metadata.candidate_decisions.length}）</summary>${metadata.candidate_decisions.map(item => `<p><code>${esc(item.candidate_id)}</code> · ${esc(item.status)} · ${esc((item.reasons || []).join('、') || '全部约束满足')}</p>`).join('')}</details>` : ''}
     <div class="kv">
@@ -69,20 +69,32 @@ export function renderDetail(elements, task, key, item, detail, onReview) {
       ${detail.metadata?.role_basis ? `<label>候选依据</label><span>${esc(detail.metadata.role_basis)} · 置信度 ${esc(detail.metadata.candidate_confidence)}</span>` : ''}
       ${detail.metadata?.block_start_row != null ? `<label>连续行块</label><span>${esc(detail.metadata.block_start_row)}–${esc(detail.metadata.block_end_row)} · 合计行 ${esc(detail.metadata.total_row)}</span>` : ''}
       ${detail.metadata?.dimension_status ? `<label>维度状态</label><span>${esc(detail.metadata.dimension_status)}${detail.metadata.dimension_unknown?.length ? ` · ${esc(detail.metadata.dimension_unknown.join('、'))}` : ''}</span>` : ''}
+      ${detail.metadata?.component_fact_ids?.length ? `<label>小项事实</label><span>${detail.metadata.component_fact_ids.length} 条</span>` : ''}
       ${item.kind === 'note_reconciliation' && detail.metadata?.template_note ? `<label>${item.reviewStatus === '待人工复核' ? '待复核原因' : '核对依据'}</label><span>${esc(detail.metadata.template_note)}</span>` : ''}
     </div>`;
   }
+  const componentDetails = detail.metadata?.component_fact_ids?.length
+    ? `<details><summary>小项事实清单（${detail.metadata.component_fact_ids.length}）</summary><p class="muted">${esc(detail.metadata.component_fact_ids.join('、'))}</p></details>`
+    : '';
   elements.category.textContent = `${item.category} · ${item.scopePeriod} · 编号 ${item.number}`;
   elements.title.textContent = `${item.id} · ${isReasonableness && detail.evidence?.[0]?.label ? detail.evidence[0].label : item.title}`;
-  elements.body.innerHTML = `<div class="detail-section">${resultHtml}</div>
+  elements.body.innerHTML = `<div class="detail-section">${resultHtml}${componentDetails}</div>
     <div class="detail-section"><h3>原文数字定位</h3><p class="muted">${isReasonableness ? '点击原文件核对两期金额及报表口径。' : '数字命中仅用于定位，需核对科目、期间和报表口径。'}</p>${evidenceHtml(detail, sourceUrl)}</div>
     ${noteEvidence(detail, sourceUrl)}
     ${reviewFormHtml(detail)}`;
   elements.body.querySelectorAll('.evidence').forEach((box, index) => {
     const hit = detail.evidence?.[index];
-    if (hit) box.querySelector('small').prepend(document.createTextNode(
-      [hit.table, hit.label, hit.period].filter(Boolean).join(' · ') + ' · ',
-    ));
+    if (hit) {
+      const location = [
+        hit.row_index != null ? `行 ${hit.row_index}` : '',
+        hit.source_column != null ? `源列 ${hit.source_column}` : '',
+        Number(hit.source_span) > 1 ? `跨 ${hit.source_span} 列` : '',
+        hit.note_reference ? `注号 ${hit.note_reference}` : '',
+      ].filter(Boolean).join(' · ');
+      box.querySelector('small').prepend(document.createTextNode(
+        [hit.table, hit.label, hit.period, location].filter(Boolean).join(' · ') + ' · ',
+      ));
+    }
   });
   const form = elements.body.querySelector('#reviewForm');
   wireReviewForm(form, detail, payload => onReview(key, payload));
