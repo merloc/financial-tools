@@ -36,6 +36,8 @@ class I001AliasNoiseTests(unittest.TestCase):
             "承保财务损失": "pl-insurance-finance-result",
             "在损益中确认的保险合同金融变动额":
                 "pl-insurance-finance-result",
+            "现金及现金等价物期末余额": "cf-ending-cash",
+            "减：现金及现金等价物期初余额": "cf-beginning-cash",
         }
         for label, concept_id in expected.items():
             matches = self.terminology.match(label, None, "保险")

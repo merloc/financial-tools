@@ -22,7 +22,12 @@ from audit_core.extraction.coverage import load_extraction_policy
 from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
 from audit_core.extraction.regions import region_for_bbox, regions_for_page
 
-from .facts import _match_concept, _period_object, row_note_reference
+from .facts import (
+    _adjust_cash_balance_period,
+    _match_concept,
+    _period_object,
+    row_note_reference,
+)
 from .grid import _inherit_continuation_headers, _make_grid, visual_lines
 from .grammar import load_grammar
 from .headers import normalize_text
@@ -1439,7 +1444,10 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             ).strip()
             if sequence_reference:
                 resolved_note_reference = sequence_reference
-            period = _period_object(cell.period)
+            period = _period_object(_adjust_cash_balance_period(
+                cell.period,
+                cell.label,
+            ))
             binding_kind = "complete" if concept_kind == "canonical" else "contextual_only"
             fact = AmountFact(
                 id=f"NFACT-{table.id}-{cell.row}-{cell.column}",

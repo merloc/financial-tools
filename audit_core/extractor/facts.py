@@ -48,6 +48,39 @@ def _period_object(period):
     return Period("unknown", restatement=restatement)
 
 
+_CASH_ENDING_LABELS = {
+    "期末现金及现金等价物余额",
+    "现金及现金等价物期末余额",
+    "现金及现金等价物的期末余额",
+}
+_CASH_BEGINNING_LABELS = {
+    "期初现金及现金等价物余额",
+    "现金及现金等价物期初余额",
+    "年初现金及现金等价物余额",
+    "现金及现金等价物的年初余额",
+}
+
+
+def _adjust_cash_balance_period(period, label):
+    data = dict(period or {})
+    if not data.get("year"):
+        return data
+    compact = _normalize_label(label)
+    compact = re.sub(r"^(?:加|减|減)\s*[:：]\s*", "", compact)
+    try:
+        year = int(data["year"])
+    except (TypeError, ValueError):
+        return data
+    if compact in _CASH_ENDING_LABELS:
+        data["kind"] = "as_of"
+        return data
+    if compact in _CASH_BEGINNING_LABELS:
+        data["year"] = str(year - 1)
+        data["kind"] = "as_of"
+        return data
+    return data
+
+
 def _table_note_reference(table: TableGrid) -> str:
     text = str(table.title or "")
     parent, _ = leading_reference(text)
@@ -754,7 +787,10 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
         if not _fact_eligible(cell, document_sha256):
             continue
         table = table_by_id.get(cell.table_id)
-        period = _period_object(cell.period)
+        period = _period_object(_adjust_cash_balance_period(
+            cell.period,
+            cell.label,
+        ))
         statement_type = table.statement_type if table else "未识别表格"
         reference = row_note_reference(table, cell.row) if table else NoteReferenceEvidence()
         note_reference = reference.resolved_reference

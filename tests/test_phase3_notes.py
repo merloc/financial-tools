@@ -12,6 +12,7 @@ from audit_core.contracts.document import (
     TableGridColumn,
 )
 from audit_core.extractor.headers import _assign_periods
+from audit_core.extractor.facts import _adjust_cash_balance_period
 from audit_core.extractor.structure_tree import build_document_structure
 from audit_core.extractor.notes import (
     _main_fallback,
@@ -76,6 +77,22 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_cash_flow_beginning_and_ending_balance_rows_use_balance_sheet_dates(self):
+        self.assertEqual(
+            {"year": "2025", "kind": "as_of", "restatement": "unknown"},
+            _adjust_cash_balance_period(
+                {"year": "2025", "kind": "flow", "restatement": "unknown"},
+                "期末现金及现金等价物余额",
+            ),
+        )
+        self.assertEqual(
+            {"year": "2024", "kind": "as_of", "restatement": "unknown"},
+            _adjust_cash_balance_period(
+                {"year": "2025", "kind": "flow", "restatement": "unknown"},
+                "加：期初现金及现金等价物余额",
+            ),
+        )
+
     def test_rollforward_date_rows_keep_row_periods_and_movement_year(self):
         words = [
             _word("十、合并财务报表项目附注", 70, 40, 300, 16),
