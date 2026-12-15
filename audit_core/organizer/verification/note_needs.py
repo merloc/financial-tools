@@ -8,6 +8,7 @@ from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_readiness
 from audit_core.note_refs import (
     combine_reference,
     has_explicit_reference_marker,
+    is_inline_adjustment_note_reference,
     looks_like_inline_note_text,
     looks_like_non_reference_amount_text,
     parse_reference,
@@ -57,6 +58,8 @@ def _usable_row_note_reference(
     if str(evidence.get("note_reference_source") or "") != "row_suffix":
         return True
     label = str(evidence.get("raw_label") or "")
+    if not allow_inline_note_markers and is_inline_adjustment_note_reference(label):
+        return False
     if not allow_inline_note_markers and looks_like_inline_note_text(label):
         return False
     return bool(

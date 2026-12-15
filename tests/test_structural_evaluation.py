@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, FactCollection, Period
@@ -39,6 +40,92 @@ def fact(
 
 
 class StructuralEvaluationTests(unittest.TestCase):
+    def test_equivalent_identical_total_rows_resolve_as_one_target_group(self):
+        main = fact(
+            "main", "交易性金融资产", 100,
+            row=1, note_reference="7",
+        )
+        first = fact(
+            "total-a", "合计", 100, statement="附注", row=7, role="total",
+            measure_role="note_total", note_reference="7",
+            source_type="CITED_NOTE", table_title="交易性金融资产",
+        )
+        second = fact(
+            "total-b", "合计", 100, statement="附注", row=10, role="total",
+            measure_role="note_total", note_reference="7",
+            source_type="CITED_NOTE", table_title="交易性金融资产",
+        )
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection([main, first, second])),
+        )
+        resolution = evaluation.note_resolutions[0]
+
+        self.assertEqual("passed", resolution.comparison.status)
+        self.assertIn(
+            resolution.selection.note_fact.id,
+            {first.id, second.id},
+        )
+        self.assertEqual(
+            {first.id, second.id},
+            {fact.id for fact in resolution.selection.candidate_facts},
+        )
+
+    def test_conflicting_duplicate_total_rows_stay_ambiguous(self):
+        main = fact(
+            "main", "交易性金融资产", 100,
+            row=1, note_reference="7",
+        )
+        first = fact(
+            "total-a", "合计", 100, statement="附注", row=7, role="total",
+            measure_role="note_total", note_reference="7",
+            source_type="CITED_NOTE", table_title="交易性金融资产",
+        )
+        second = fact(
+            "total-b", "合计", 101, statement="附注", row=10, role="total",
+            measure_role="note_total", note_reference="7",
+            source_type="CITED_NOTE", table_title="交易性金融资产",
+        )
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection([main, first, second])),
+        )
+        resolution = evaluation.note_resolutions[0]
+
+        self.assertEqual("not_verifiable", resolution.comparison.status)
+        self.assertEqual("MULTIPLE_TARGETS", resolution.gap.reason)
+
+    def test_concept_alias_row_resolves_against_different_note_title(self):
+        main = fact(
+            "main", "pl-insurance-finance-result", -100,
+            statement="利润表", row=1, note_reference="7",
+        )
+        main.evidence["raw_label"] = "承保财务损益"
+        note = fact(
+            "note", "pl-insurance-finance-result", 100,
+            statement="附注", row=1, measure_role="note_detail",
+            note_reference="7", source_type="CITED_NOTE",
+            table_title="净投资回报及保险合同金融变动额",
+        )
+        note = replace(
+            note,
+            period=Period(
+                "flow",
+                start_date="2025-01-01",
+                end_date="2025-12-31",
+            ),
+        )
+        note.evidence["raw_label"] = "在损益中确认的保险合同金融变动额"
+        note.evidence["concept_match_basis"] = "alias"
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection([main, note])),
+        )
+        resolution = evaluation.note_resolutions[0]
+
+        self.assertEqual("passed", resolution.comparison.status)
+        self.assertEqual(note.id, resolution.selection.note_fact.id)
+
     def test_comprehensive_income_formula_uses_declared_accounting_relation(self):
         facts = [
             fact("net", "净利润", 60, statement="利润表", row=1),

@@ -250,6 +250,9 @@ def _candidate_score(
         and not main_concept.startswith(("note_raw:", "note-context-"))
         else 0
     )
+    concept_basis = str(evidence.get("concept_match_basis") or "")
+    if concept_score and concept_basis and concept_basis != "note_title":
+        concept_score += 1
     role_score = {
         "note_total": 3,
         "note_subtotal": 2,
@@ -552,6 +555,11 @@ def _validate_note_target(
         and main_concept not in {"unknown", "note_raw"}
         and main_concept == note_concept
     )
+    concept_basis = str(note_evidence.get("concept_match_basis") or "")
+    concept_from_row = bool(concept_basis and concept_basis != "note_title")
+    note_label_generic = (
+        _compact(note_label).casefold() in _GENERIC_NOTE_LABELS
+    )
     main_compact_label = _compact(main_label).casefold()
     note_compact_label = _compact(note_label).casefold()
     total_prefixed_label = bool(
@@ -582,6 +590,9 @@ def _validate_note_target(
         elif column_header_identity:
             identity_status = "matched"
             identity_basis = "column_header_match"
+        elif concept_match and concept_from_row and not note_label_generic:
+            identity_status = "matched"
+            identity_basis = "concept_exact"
         else:
             identity_status = "conflict"
             identity_basis = ""
@@ -664,6 +675,46 @@ def _family_candidates(
     ]
 
 
+_GENERIC_EQUIVALENT_TOTAL_LABELS = {
+    "合计", "合計", "小计", "小計", "总计", "總計",
+    "总额", "總額", "total", "subtotal", "sub-total",
+}
+
+
+def _equivalent_total_group(facts: list[AmountFact]) -> bool:
+    if len(facts) < 2:
+        return False
+    if any(
+        fact.measure_role not in {"note_total", "note_subtotal"}
+        for fact in facts
+    ):
+        return False
+    labels = {
+        _compact(_raw_label(fact)).casefold()
+        for fact in facts
+    }
+    if len(labels) != 1:
+        return False
+    label = next(iter(labels))
+    if label not in _GENERIC_EQUIVALENT_TOTAL_LABELS:
+        return False
+    signatures = {
+        (
+            str(_evidence(fact).get("table_id") or ""),
+            str(_evidence(fact).get("column_index") if _evidence(fact).get("column_index") is not None else ""),
+            str(fact.measure_role or ""),
+            label,
+            period_key(fact.period),
+            str(fact.scope or "unknown"),
+            str(fact.currency or ""),
+            str(fact.unit or ""),
+            fact.value,
+        )
+        for fact in facts
+    }
+    return len(signatures) == 1
+
+
 def _selection_basis(
     tier: str,
     validation: NoteTargetValidation,
@@ -720,6 +771,22 @@ def _selection_from_tier(
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
         ), invalid
+    if _equivalent_total_group(preferred):
+        representative = sorted(
+            preferred,
+            key=lambda fact: (
+                str(_evidence(fact).get("row_index") or ""),
+                fact.id,
+            ),
+        )[0]
+        validation = by_id[representative.id]
+        return NoteTargetSelection(
+            note_fact=representative,
+            candidate_facts=tuple(preferred),
+            basis=_selection_basis(tier, validation, main, representative),
+            evidence=validation.evidence,
+            missing_reasons=validation.missing_reasons,
+        ), invalid
     return NoteTargetSelection(
         note_fact=None,
         candidate_facts=tuple(preferred),
@@ -765,6 +832,23 @@ def _selection_across_tiers(
         return NoteTargetSelection(
             note_fact=fact,
             candidate_facts=(fact,),
+            basis=_selection_basis(tier, validation, main, fact),
+            evidence=validation.evidence,
+            missing_reasons=validation.missing_reasons,
+        ), list(invalid_by_id.values())
+    preferred_facts = [item[3] for item in preferred]
+    if _equivalent_total_group(preferred_facts):
+        chosen = sorted(
+            preferred,
+            key=lambda item: (
+                str(_evidence(item[3]).get("row_index") or ""),
+                item[3].id,
+            ),
+        )[0]
+        _, _, tier, fact, validation = chosen
+        return NoteTargetSelection(
+            note_fact=fact,
+            candidate_facts=tuple(preferred_facts),
             basis=_selection_basis(tier, validation, main, fact),
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,

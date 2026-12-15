@@ -34,6 +34,8 @@ class I001AliasNoiseTests(unittest.TestCase):
             "权益法下不可转损益的其他综合收益":
                 "pl-oci-equity-method-nonreclassifiable",
             "承保财务损失": "pl-insurance-finance-result",
+            "在损益中确认的保险合同金融变动额":
+                "pl-insurance-finance-result",
         }
         for label, concept_id in expected.items():
             matches = self.terminology.match(label, None, "保险")

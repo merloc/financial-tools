@@ -148,6 +148,26 @@ class P0NoteVisibilityTests(unittest.TestCase):
         self.assertEqual(1, len(gaps))
         self.assertEqual("business-row", checks[0].metadata["main_fact_id"])
 
+    def test_structural_adjustment_parenthetical_reference_is_not_auto_note_need(self):
+        adjustment = fact(
+            "adjustment", 10, statement="利润表",
+            label="加：会计政策变更（附注五、1）",
+            note_reference="5(1)", note_reference_source="row_suffix",
+            fact_id="adjustment", table_id="PL",
+        )
+        business = fact(
+            "business", 10, statement="利润表",
+            label="手续费及佣金支出（附注七、8）",
+            note_reference="7(8)", note_reference_source="row_suffix",
+            fact_id="business", table_id="PL",
+        )
+
+        needs = iter_note_needs(
+            FactBook(FactCollection([adjustment, business])),
+        )
+
+        self.assertEqual(["business"], [need.main.id for need in needs])
+
 
 if __name__ == "__main__":
     unittest.main()

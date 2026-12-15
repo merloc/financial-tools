@@ -13,6 +13,12 @@ _INLINE_NOTE_TEXT = re.compile(
     r"^\s*(?:附注|附註|注|註)\s*[（(]?\s*"
     r"[一二三四五六七八九十\d]{1,3}\s*[）)]?\s*[:：]"
 )
+_STRUCTURAL_ADJUSTMENT_PREFIX = re.compile(r"^\s*(?:加|減|减)\s*[:：]")
+_PARENTHETICAL_NOTE_REFERENCE = re.compile(
+    r"[（(]\s*(?:附注|附註|注|註|Notes?)\s*"
+    r"[一二三四五六七八九十\d]{1,3}",
+    re.IGNORECASE,
+)
 _NON_REFERENCE_AMOUNT_TEXT = re.compile(
     r"(?:HK\$|RMB|CNY|USD|HKD|人民币|人民幣|港元|港币|港幣|美元|"
     r"\b(?:amounted|amounting|reached|total(?:led)?|income|was|were)\b|"
@@ -186,6 +192,14 @@ def looks_like_inline_note_text(value: object) -> bool:
     return bool(_INLINE_NOTE_TEXT.match(str(value or "")))
 
 
+def is_inline_adjustment_note_reference(value: object) -> bool:
+    text = str(value or "")
+    return bool(
+        _STRUCTURAL_ADJUSTMENT_PREFIX.match(text)
+        and _PARENTHETICAL_NOTE_REFERENCE.search(text)
+    )
+
+
 def looks_like_non_reference_amount_text(value: object) -> bool:
     return bool(_NON_REFERENCE_AMOUNT_TEXT.search(str(value or "")))
 
@@ -195,6 +209,7 @@ __all__ = [
     "format_reference_path",
     "has_explicit_reference_marker",
     "identity_label",
+    "is_inline_adjustment_note_reference",
     "leading_reference",
     "looks_like_inline_note_text",
     "looks_like_non_reference_amount_text",
