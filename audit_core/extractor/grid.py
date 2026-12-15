@@ -527,7 +527,13 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
               supplied_statement=None, context_text="", width=0):
     if not lines:
         return None, "no_lines"
-    title_index, statement_type, title, _ = _title_for_lines(lines, grammar)
+    if supplied_title or supplied_statement:
+        title_index = 0
+        _, inferred_statement, inferred_title, _ = _title_for_lines(lines, grammar)
+        statement_type = supplied_statement or inferred_statement
+        title = supplied_title or inferred_title
+    else:
+        title_index, statement_type, title, _ = _title_for_lines(lines, grammar)
     if supplied_statement:
         statement_type = supplied_statement
     if supplied_title:

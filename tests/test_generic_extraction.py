@@ -5,6 +5,7 @@ from pathlib import Path
 
 from audit_core.contracts.document import DocumentPage, GenericExtractionResult
 from audit_core.extractor import GenericExtractionPipeline
+from audit_core.extractor.headers import classify_statement
 from audit_core.extractor.grid import _data_groups, build_table_grids, visual_lines
 from audit_core.extractor.facts import row_note_reference
 
@@ -26,6 +27,24 @@ class StubTerminology:
 
 
 class GenericExtractionTests(unittest.TestCase):
+    def test_statement_classification_is_title_anchored_not_keyword_substring(self):
+        cases = {
+            "2025年12月31日合并资产负债表（续）": "资产负债表",
+            "2025年度公司现金流量表": "现金流量表",
+            "2025年度合并股东权益变动表": "股东权益变动表",
+            "2025年度财务报表附注（续）": "附注",
+            "46. 现金流量表补充资料": "附注",
+            "45. 现金流量表项目注释": "附注",
+            "利润表项目2025年2024年变动幅度主要变动原因": "未知表格",
+            "8.0%，主要是受市场利率变化的影响。现金流量表": "未知表格",
+            "十五、资产负债表日后事项": "未知表格",
+            "(1) 在本集团利润表中支出的所得税如下：": "未知表格",
+            "本公司使用链梯法模型评估股票增值权在资产负债表日的公允价值。": "未知表格",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, classify_statement(text))
+
     def test_adjacent_9_8pt_amount_rows_and_headers_remain_separate(self):
         words = [
             _word("合并利润表", 250, 30, 240, 20),

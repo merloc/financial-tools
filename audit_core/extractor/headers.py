@@ -22,18 +22,80 @@ def normalize_text(value):
     return re.sub(r"\s+", "", str(value or "")).replace("（", "(").replace("）", ")").replace("：", ":")
 
 
+_TITLE_YEAR_PREFIX = re.compile(
+    r"^(?:截至)?(?:19|20)\d{2}年(?:12月31日)?(?:止年度|年度|度)?"
+)
+_TITLE_NUMBER_PREFIX = re.compile(
+    r"^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．]"
+)
+_TITLE_CONTINUATION_SUFFIX = re.compile(
+    r"(?:[（(](?:续|續|continued)[）)]|-?continued)$",
+    re.IGNORECASE,
+)
+_TITLE_METADATA_SPLIT = re.compile(
+    r"(?:单位:|金額單位:|金额单位:|除特别注明外|除特別註明外)"
+)
+
+
+def _title_core(text):
+    compact = normalize_text(text)
+    compact = _TITLE_METADATA_SPLIT.split(compact, maxsplit=1)[0]
+    compact = _TITLE_YEAR_PREFIX.sub("", compact)
+    compact = _TITLE_NUMBER_PREFIX.sub("", compact)
+    compact = _TITLE_CONTINUATION_SUFFIX.sub("", compact)
+    return compact.strip(":：-—_")
+
+
+def _sentence_like(compact):
+    if not compact:
+        return False
+    if re.search(r"[。！？；%]", compact):
+        return True
+    if re.search(r"[\u3400-\u9fff]", compact) and "，" in compact:
+        return True
+    return len(compact) > 100
+
+
 def classify_statement(text, grammar=None):
     """Classify by shared accounting semantics, never by issuer name."""
     grammar = grammar or load_grammar()[0]
     compact = normalize_text(text)
-    folded = compact.casefold()
     if not compact:
         return "未知表格"
+    title_compact = _TITLE_METADATA_SPLIT.split(compact, maxsplit=1)[0]
+    core = _title_core(title_compact)
+    if not core or _sentence_like(title_compact):
+        return "未知表格"
+    folded = core.casefold()
+    note_terms = grammar["title_terms"].get("附注", [])
+    if any(
+        normalize_text(term)
+        and normalize_text(term).casefold() in title_compact.casefold()
+        for term in note_terms
+    ):
+        return "附注"
+    numbered = bool(_TITLE_NUMBER_PREFIX.match(title_compact)) or bool(
+        _TITLE_YEAR_PREFIX.match(title_compact)
+    )
+    if numbered and any(
+        marker in folded
+        for marker in ("注释", "註釋", "附注", "附註", "补充资料", "補充資料")
+    ):
+        return "附注"
     matches = []
     for statement, terms in grammar["title_terms"].items():
+        if statement == "附注":
+            continue
         for term in terms:
             normalized = normalize_text(term)
-            if normalized and normalized.casefold() in folded:
+            if (
+                normalized
+                and folded.endswith(normalized.casefold())
+                and not any(
+                    marker in folded
+                    for marker in ("补充资料", "補充資料", "项目注释", "項目註釋")
+                )
+            ):
                 matches.append((len(normalized), statement))
     if not matches:
         return "未知表格"

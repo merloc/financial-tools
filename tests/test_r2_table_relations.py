@@ -93,6 +93,31 @@ def _fact(
 
 
 class R2TableRelationTests(unittest.TestCase):
+    def test_unrelated_main_tables_with_same_statement_type_do_not_share_family(self):
+        actual = _fact(
+            "cf-operating", 100, fact_id="actual-cf", table_id="MAIN-CF",
+            statement="现金流量表", table_title="2025年度合并现金流量表",
+        )
+        discussion = _fact(
+            "cf-operating", 100, fact_id="discussion-cf", table_id="MDA-CF",
+            statement="现金流量表",
+            table_title="8.0%，主要是受市场利率变化的影响。现金流量表",
+        )
+
+        report = evaluate_table_relations(
+            FactBook(FactCollection([actual, discussion])),
+            source_id="src", source_name="sample.pdf",
+        )
+
+        self.assertEqual(2, report.summary["main_table_count"])
+        self.assertEqual(
+            2,
+            len({
+                item["table_family_id"]
+                for item in report.main_statement_tables
+            }),
+        )
+
     def test_table_catalog_keeps_unbound_main_table_and_note_reference_rows(self):
         table = TableGrid(
             id="MAIN-BS",

@@ -1,6 +1,7 @@
 """Build issuer-neutral table-family indexes from facts and catalog rows."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
@@ -21,6 +22,26 @@ from .table_relation_common import (
 )
 
 
+_TITLE_YEAR_PREFIX = re.compile(
+    r"^(?:截至)?(?:19|20)\d{2}年(?:12月31日)?(?:止年度|年度|度)?"
+)
+_TITLE_NUMBER_PREFIX = re.compile(
+    r"^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．]"
+)
+_TITLE_CONTINUATION_SUFFIX = re.compile(
+    r"(?:[（(](?:续|續|continued)[）)]|-?continued)$",
+    re.IGNORECASE,
+)
+
+
+def _statement_title_key(value: Any) -> str:
+    compact = _compact(value)
+    compact = _TITLE_YEAR_PREFIX.sub("", compact)
+    compact = _TITLE_NUMBER_PREFIX.sub("", compact)
+    compact = _TITLE_CONTINUATION_SUFFIX.sub("", compact)
+    return compact.strip(":：-—_").casefold()
+
+
 def fact_family_key(fact: AmountFact) -> tuple[Any, ...]:
     evidence = _evidence(fact)
     statement = _statement(fact) or "未识别表格"
@@ -37,7 +58,14 @@ def fact_family_key(fact: AmountFact) -> tuple[Any, ...]:
             unit,
         )
     if statement in MAIN_STATEMENTS:
-        return ("main", statement, scope, currency, unit)
+        return (
+            "main",
+            statement,
+            _statement_title_key(evidence.get("table_title") or evidence.get("table_id")),
+            scope,
+            currency,
+            unit,
+        )
     title = _compact(evidence.get("table_title") or evidence.get("table_id") or "")
     return ("other", statement, title, scope, currency, unit)
 
@@ -66,7 +94,14 @@ def family_key_from_table(table: dict[str, Any]) -> tuple[Any, ...]:
             unit,
         )
     if statement in MAIN_STATEMENTS:
-        return ("main", statement, scope, currency, unit)
+        return (
+            "main",
+            statement,
+            _statement_title_key(table.get("title") or table.get("table_id")),
+            scope,
+            currency,
+            unit,
+        )
     title = _compact(table.get("title") or table.get("table_id") or "")
     return ("other", statement, title, scope, currency, unit)
 

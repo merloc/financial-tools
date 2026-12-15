@@ -15,9 +15,13 @@ from .notes import discover_note_heads
 
 
 NOTE_CHAPTER = re.compile(
-    r"^(?:(?:合并|合併|公司|母公司|本公司))?"
-    r"(?:财务报表附注|財務報表附註)"
-    r"(?:及重大会计政策|及重大會計政策資料)?$"
+    r"^(?:(?:19|20)\d{2}年度)?"
+    r"(?:(?:[一二三四五六七八九十百]+|\d{1,3})[、.．])?"
+    r"(?:(?:合并|合併|公司|母公司|本公司))?"
+    r"(?:财务报表项目附注|财务报表附注|財務報表項目附註|財務報表附註)"
+    r"(?:及重大会计政策(?:资料)?|及重大會計政策(?:資料)?)?"
+    r"(?:[（(](?:续|續|continued)[）)]|-?continued)?$",
+    re.IGNORECASE,
 )
 NOTE_CHAPTER_MARKERS = (
     "财务报表附注", "財務報表附註", "财务报表项目附注",
@@ -147,11 +151,22 @@ def _chapter_range(pages: list[Any]) -> tuple[list[int], int | None, int | None]
 
 
 def _marker_pages(pages: list[Any]) -> list[int]:
-    return [
-        number for page in pages
-        if (number := _page_number(page)) is not None
-        and any(marker in _page_text(page) for marker in NOTE_CHAPTER_MARKERS)
-    ]
+    selected: list[int] = []
+    for page in pages:
+        number = _page_number(page)
+        if number is None:
+            continue
+        lines = _page_lines(page)[:30]
+        for line in lines:
+            compact = normalize_text(line)
+            if (
+                len(compact) <= 60
+                and any(marker in compact for marker in NOTE_CHAPTER_MARKERS)
+                and NOTE_CHAPTER.fullmatch(compact)
+            ):
+                selected.append(number)
+                break
+    return selected
 
 
 def _required_references(main_facts: Iterable[AmountFact]) -> list[str]:

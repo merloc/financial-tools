@@ -50,6 +50,47 @@ def _main(note_reference):
 
 
 class R2NoteLocatorTests(unittest.TestCase):
+    def test_numbered_note_chapter_excludes_preceding_main_statement_pages(self):
+        pages = [
+            _page(
+                10,
+                "2025年12月31日合并资产负债表\n"
+                "资产\n附注十\n"
+                "本财务报表附注中的金额单位均为人民币百万元。\n"
+                "货币资金 100",
+            ),
+            _page(
+                11,
+                "2025年度财务报表附注\n"
+                "十、 合并财务报表项目附注\n"
+                "1. 货币资金\n"
+                "合计 100",
+            ),
+            _page(
+                12,
+                "2025年度财务报表附注（续）\n"
+                "2. 定期存款\n"
+                "合计 50",
+            ),
+            _page(13, "财务报表补充资料\n1. 其他资料"),
+        ]
+
+        first = _main(1)
+        first.evidence["note_reference"] = "10(1)"
+        first.evidence["note_child_reference"] = "1"
+        second = _main(2)
+        second.evidence["note_reference"] = "10(2)"
+        second.evidence["note_child_reference"] = "2"
+        discovery = resolve_note_pages(
+            pages=pages,
+            main_facts=[first, second],
+            navigation={"targets": []},
+        )
+
+        self.assertEqual([11, 12], discovery.pages)
+        self.assertEqual("explicit_note_chapter", discovery.range_source)
+        self.assertEqual("resolved", discovery.status)
+
     def test_explicit_chapter_expands_continuous_note_pages_and_resolves_refs(self):
         pages = [
             _page(1, "目录"),

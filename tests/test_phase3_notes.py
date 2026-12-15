@@ -70,6 +70,79 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_supplied_note_title_prevents_narrative_statement_word_from_truncating_table(self):
+        words = [
+            _word("2025年度财务报表附注（续）", 230, 20, 320, 20),
+            _word("（除特别注明外，金额单位为人民币百万元）", 250, 45, 390, 14),
+            _word("十、合并财务报表项目附注", 250, 70, 300, 16),
+            _word("19.应付职工薪酬", 70, 100, 180, 16),
+            _word("2024年12月31日", 240, 130, 120, 14),
+            _word("本年增加", 350, 130, 80, 14),
+            _word("本年减少", 440, 130, 80, 14),
+            _word("2025年12月31日", 540, 130, 120, 14),
+            _word("工资、奖金、津贴和补贴", 70, 165, 160, 14),
+            _word("10,582", 260, 165, 70, 14),
+            _word("28,315", 360, 165, 70, 14),
+            _word("(25,254)", 450, 165, 70, 14),
+            _word("13,643", 555, 165, 70, 14),
+            _word("合计", 70, 195, 60, 14),
+            _word("10,582", 260, 195, 70, 14),
+            _word("28,315", 360, 195, 70, 14),
+            _word("(25,254)", 450, 195, 70, 14),
+            _word("13,643", 555, 195, 70, 14),
+            _word(
+                "本公司使用链梯法模型评估股票增值权在资产负债表日的公允价值。",
+                70,
+                235,
+                480,
+                14,
+            ),
+        ]
+        page = DocumentPage(
+            page_number=181,
+            width=1000,
+            height=360,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 3}],
+            words=words,
+        )
+        main = replace(
+            _main_fact(),
+            id="main-payroll-2025",
+            concept_id="bs-payroll-payable",
+            raw_amount="13,643",
+            value=Decimal("13643"),
+            period=Period("as_of", as_of="2025-12-31"),
+            evidence={
+                **_main_fact().evidence,
+                "note_reference": "10(19)",
+                "note_child_reference": "19",
+                "raw_label": "应付职工薪酬",
+                "standard_label": "应付职工薪酬",
+            },
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[181],
+            main_facts=[main],
+            meta={
+                "company": "test",
+                "year": "2025",
+                "profile_currency": "人民币",
+                "profile_unit": "百万元",
+            },
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        self.assertEqual(1, diagnostics["note_table_count"])
+        self.assertTrue(any(fact.value == Decimal("10582") for fact in facts))
+        self.assertTrue(any(fact.value == Decimal("13643") for fact in facts))
+        self.assertTrue(all(fact.page == 181 for fact in facts))
+
     def test_note_period_fallback_uses_label_header_and_report_year(self):
         table = TableGrid(
             id="NOTE",
