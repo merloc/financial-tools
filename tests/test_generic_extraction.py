@@ -27,6 +27,43 @@ class StubTerminology:
 
 
 class GenericExtractionTests(unittest.TestCase):
+    def test_date_plus_amount_row_is_not_dropped_as_table_header(self):
+        words = [
+            _word("合并资产负债表", 250, 30, 240, 20),
+            _word("项目", 70, 80, 60, 12),
+            _word("2025年12月31日", 430, 80, 120, 12),
+            _word("2024年12月31日", 570, 80, 120, 12),
+            _word("2024年9月26日", 70, 130, 120, 14),
+            _word("2034年9月26日", 200, 130, 120, 14),
+            _word("2.15%", 330, 130, 60, 14),
+            _word("35,000", 480, 130, 70, 14),
+            _word("35,000", 630, 130, 70, 14),
+        ]
+        page = DocumentPage(
+            page_number=1,
+            raw="合并资产负债表",
+            width=1000,
+            height=300,
+            method="pdf-text",
+            confidence=0.95,
+            words=words,
+        )
+        grammar = json.loads(
+            (ROOT / "config" / "generic_table_grammar.json").read_text(
+                encoding="utf-8",
+            )
+        )
+
+        groups = _data_groups(visual_lines(page, grammar), grammar)
+
+        self.assertEqual(1, len(groups))
+        group, label = groups[0]
+        self.assertIn("2024年9月26日", label)
+        self.assertEqual(
+            ["2.15", "35,000", "35,000"],
+            [token["raw"] for token in group.numeric_tokens],
+        )
+
     def test_statement_classification_is_title_anchored_not_keyword_substring(self):
         cases = {
             "2025年12月31日合并资产负债表（续）": "资产负债表",

@@ -94,6 +94,7 @@ class GridLine:
     tokens: list[dict[str, Any]] = field(default_factory=list)
     numeric_tokens: list[dict[str, Any]] = field(default_factory=list)
     confidence: float = 0.0
+    period_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -162,6 +163,7 @@ class TableGridRow:
     reasons: list[str] = field(default_factory=list)
     source_row: int | None = None
     raw_cells: list[dict[str, Any]] = field(default_factory=list)
+    period_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -183,6 +185,7 @@ class TableGridRow:
             reasons=list(data.get("reasons") or []),
             source_row=data.get("source_row"),
             raw_cells=[dict(item) for item in data.get("raw_cells") or []],
+            period_text=str(data.get("period_text") or ""),
         )
 
 

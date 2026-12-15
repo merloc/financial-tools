@@ -5,7 +5,13 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from audit_core.contracts.document import DocumentPage, TableGrid, TableGridColumn
+from audit_core.contracts.document import (
+    DocumentPage,
+    GridLine,
+    TableGrid,
+    TableGridColumn,
+)
+from audit_core.extractor.headers import _assign_periods
 from audit_core.extractor.structure_tree import build_document_structure
 from audit_core.extractor.notes import (
     _main_fallback,
@@ -70,6 +76,127 @@ def _main_fact():
 
 
 class Phase3NoteExtractionTests(unittest.TestCase):
+    def test_rollforward_date_rows_keep_row_periods_and_movement_year(self):
+        words = [
+            _word("十、合并财务报表项目附注", 70, 40, 300, 16),
+            _word("11.投资性房地产", 70, 70, 180, 16),
+            _word("原价", 70, 100, 60, 14),
+            _word("2024年12月31日", 350, 130, 120, 14),
+            _word("100", 500, 130, 60, 14),
+            _word("本年增加", 70, 160, 80, 14),
+            _word("10", 500, 160, 60, 14),
+            _word("2025年12月31日", 350, 190, 120, 14),
+            _word("110", 500, 190, 60, 14),
+            _word("净额", 70, 220, 60, 14),
+            _word("2025年12月31日", 350, 250, 120, 14),
+            _word("80", 500, 250, 60, 14),
+            _word("2024年12月31日", 350, 275, 120, 14),
+            _word("70", 500, 275, 60, 14),
+        ]
+        page = DocumentPage(
+            page_number=174,
+            width=1000,
+            height=400,
+            method="pdf-text",
+            confidence=0.94,
+            raw="2025年度财务报表附注（续）",
+            visual_table_evidence=[{"horizontal": 4, "vertical": 2}],
+            words=words,
+        )
+
+        facts, diagnostics = extract_note_facts(
+            pages=[page],
+            note_page_numbers=[174],
+            main_facts=[],
+            meta={
+                "company": "test",
+                "year": "2025",
+                "profile_currency": "人民币",
+                "profile_unit": "百万元",
+            },
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+
+        self.assertEqual(1, diagnostics["note_table_count"])
+        by_label = {}
+        for fact in facts:
+            by_label.setdefault(fact.evidence["raw_label"], []).append(fact)
+        self.assertEqual(
+            "2024-12-31",
+            next(f.period.as_of for f in by_label["原价"]),
+        )
+        self.assertEqual("flow", by_label["本年增加"][0].period.kind)
+        self.assertEqual("2025", by_label["本年增加"][0].period.end_date[:4])
+        self.assertEqual(
+            {("80", "2025-12-31"), ("70", "2024-12-31")},
+            {
+                (f.raw_amount, f.period.as_of)
+                for f in by_label["净额"]
+            },
+        )
+
+    def test_header_assignment_does_not_shift_years_for_extra_dash_column(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            columns=[
+                TableGridColumn(index=0, x_center=431.1),
+                TableGridColumn(index=1, x_center=518.1),
+                TableGridColumn(index=2, x_center=530.7),
+            ],
+        )
+        line = GridLine(
+            index=0,
+            text="2024年12月31日2023年12月31日",
+            tokens=[
+                {
+                    "text": "2024年12月31日",
+                    "bbox": [376.5, 314.3, 445.0, 340.0],
+                },
+                {
+                    "text": "2023年12月31日",
+                    "bbox": [464.4, 314.3, 532.9, 340.0],
+                },
+            ],
+        )
+
+        periods = _assign_periods(table, [line], "附注", 18.0)
+
+        self.assertEqual(
+            [
+                (0, "2024", "2024年12月31日"),
+                (1, "2023", "2023年12月31日"),
+            ],
+            periods,
+        )
+
+    def test_maturity_date_does_not_override_bound_column_period(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            columns=[
+                TableGridColumn(index=0, header_texts=["2025年12月31日"]),
+                TableGridColumn(index=1, header_texts=["2024年12月31日"]),
+            ],
+        )
+        cell = SimpleNamespace(
+            column=0,
+            label="信用借款2027年12月21日",
+            period={},
+        )
+
+        period, basis = _fallback_period(
+            table,
+            cell,
+            default_year="2025",
+            period_kind="as_of",
+        )
+
+        self.assertEqual(("2025", "as_of", "column_header"), (
+            period["year"], period["kind"], basis,
+        ))
+
     def test_numeric_unit_fragment_does_not_reset_note_parent_reference(self):
         page = DocumentPage(
             page_number=166,

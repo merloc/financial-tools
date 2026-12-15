@@ -305,13 +305,56 @@ def _is_date_like_label(label):
     )
 
 
+_DATE_TEXT_RE = re.compile(
+    r"(?:19|20)\d{2}年(?:\d{1,2}月(?:\d{1,2}日)?)?(?:度)?"
+)
+
+
+def _date_texts(value):
+    return _DATE_TEXT_RE.findall(normalize_text(value))
+
+
+def _non_date_amounts(amounts):
+    selected = []
+    for amount in amounts:
+        text = str(amount.get("text") or "")
+        spans = [(match.start(), match.end()) for match in _DATE_TEXT_RE.finditer(text)]
+        start = amount.get("start")
+        end = amount.get("end")
+        if spans and start is not None and end is not None:
+            if any(left <= int(start) < right or left < int(end) <= right for left, right in spans):
+                continue
+        selected.append(amount)
+    return selected
+
+
+def _line_has_data_beyond_dates(line, amounts):
+    compact = normalize_text(line.text)
+    dates = _date_texts(compact)
+    if not dates:
+        return False
+    remainder = _DATE_TEXT_RE.sub("", compact)
+    remainder = re.sub(r"[(),，]", "", remainder)
+    if re.search(r"\d", remainder):
+        return True
+    if len(dates) == 1 and re.search(r"[-–—－―]", remainder):
+        return True
+    return bool(_non_date_amounts(amounts) and any(
+        any(marker in str(token.get("raw") or "") for marker in (",", "%", "."))
+        for token in _non_date_amounts(amounts)
+    ))
+
+
 def _data_groups(lines, grammar=None):
     groups = []
     previous_label_line = None
     for line in lines:
         amounts = _line_amount_tokens(line)
+        data_beyond_dates = bool(
+            amounts and _line_has_data_beyond_dates(line, amounts)
+        )
         date_header = bool(
-            amounts and (
+            amounts and not data_beyond_dates and (
                 _is_date_header_line(line, amounts)
                 or _is_split_date_header(line, amounts)
             )
@@ -320,6 +363,77 @@ def _data_groups(lines, grammar=None):
         if date_header or note_header or _is_table_metadata_line(line):
             previous_label_line = None
             continue
+        if not amounts:
+            if (
+                not _is_table_metadata_line(line)
+                and re.search(r"[\u3400-\u9fffA-Za-z]", line.text)
+                and len(normalize_text(line.text)) <= 80
+            ):
+                previous_label_line = line
+            else:
+                previous_label_line = None
+            continue
+
+        date_texts = _date_texts(line.text)
+        non_date_amounts = _non_date_amounts(amounts)
+        first_data_amount = (
+            non_date_amounts[0] if non_date_amounts
+            else (amounts[0] if amounts else None)
+        )
+        date_label = (
+            _label_from_line(line, first_data_amount)
+            if first_data_amount is not None else ""
+        )
+        date_like_row = bool(
+            date_texts
+            and data_beyond_dates
+            and date_label
+            and _is_date_like_label(date_label)
+        )
+        if date_like_row:
+            section_label = ""
+            if (
+                previous_label_line is not None
+                and not _is_table_metadata_line(previous_label_line)
+            ):
+                prior_text = normalize_text(previous_label_line.text)
+                if prior_text and len(prior_text) <= 30:
+                    section_label = re.sub(
+                        r"\s+", "", previous_label_line.text
+                    ).strip(" |:：-—_")
+            label = section_label or date_label
+            data_amounts = non_date_amounts or amounts
+            group = GridLine(
+                index=line.index,
+                text=(
+                    previous_label_line.text + " " + line.text
+                    if section_label and previous_label_line is not None
+                    else line.text
+                ),
+                bbox=(
+                    _union_bbox(previous_label_line.bbox, line.bbox)
+                    if section_label and previous_label_line is not None
+                    else line.bbox
+                ),
+                tokens=(
+                    previous_label_line.tokens + line.tokens
+                    if section_label and previous_label_line is not None
+                    else line.tokens
+                ),
+                numeric_tokens=data_amounts,
+                confidence=(
+                    min(previous_label_line.confidence, line.confidence)
+                    if section_label and previous_label_line is not None
+                    else line.confidence
+                ),
+                period_text=date_texts[0] if len(date_texts) == 1 else "",
+            )
+            if _row_signal(group):
+                groups.append((group, label))
+            if not section_label:
+                previous_label_line = None
+            continue
+
         current_has_label = bool(amounts and _line_has_independent_label(line, amounts))
         reusable_label = False
         reusable_amounts = []
@@ -342,16 +456,6 @@ def _data_groups(lines, grammar=None):
                 and not re.match(r"^\d+[.．、]", prior_text)
                 and (terminal_label or row_role in {"total", "subtotal"})
             )
-        if not amounts:
-            if (
-                not _is_table_metadata_line(line)
-                and re.search(r"[\u3400-\u9fffA-Za-z]", line.text)
-                and len(normalize_text(line.text)) <= 80
-            ):
-                previous_label_line = line
-            else:
-                previous_label_line = None
-            continue
         amount_start = 0
         label = ""
         if reusable_label and previous_label_line is not None:
@@ -549,7 +653,19 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
         )
         return None, reason
     first_data_index = next((i for i, line in enumerate(lines[start:]) if line.index == amount_rows[0][0].index), 0)
-    header_lines = lines[start:start + first_data_index]
+    header_lines = []
+    for line in reversed(lines[start:start + first_data_index]):
+        compact = normalize_text(line.text)
+        if not compact:
+            continue
+        if re.search(r"[。！？；;]", compact):
+            break
+        if len(compact) > 60 and re.search(r"[，,]", compact):
+            break
+        header_lines.append(line)
+        if len(header_lines) >= 6:
+            break
+    header_lines.reverse()
     tokens_by_line = [(line.index, _line_amount_tokens(line)) for line, _ in amount_rows]
     columns, tolerance = _cluster_columns(tokens_by_line, width, grammar)
     signals = grammar["table_signals"]
@@ -616,6 +732,7 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
             page=page_number, role=_row_role(label, grammar), label_x=_label_x(line),
             status="structure_recovered" if all(cell.column >= 0 for cell in cells) else "field_pending",
             reasons=[] if all(cell.column >= 0 for cell in cells) else ["coordinate_unbound"],
+            period_text=str(getattr(line, "period_text", "") or ""),
         ))
     _infer_row_hierarchy(table.rows)
     table.evidence[0]["label_source"] = next(

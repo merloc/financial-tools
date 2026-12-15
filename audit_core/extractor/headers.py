@@ -122,14 +122,16 @@ def infer_period_kind(statement_type, header_text=""):
         "yearended", "fortheyear", "periodended", "yearly",
     )):
         return "flow"
+    if any(token in compact for token in ("年度", "本期", "上期")):
+        return "flow"
     if any(token in folded for token in (
         "asat", "asof", "at31december", "at31december",
     )):
         return "as_of"
-    if any(token in compact for token in ("年度", "本期", "上期", "截至")):
-        return "flow"
     if any(token in compact for token in ("年末", "期末", "12月31日")):
         return "as_of"
+    if "截至" in compact:
+        return "flow"
     return "unknown"
 
 
@@ -185,24 +187,55 @@ def _located_word_centers(line, pattern):
 def _assign_periods(table, header_lines, statement_type, tolerance):
     year_locations = []
     for line in header_lines:
+        line_located = False
+        for token in line.tokens:
+            text = str(token.get("text") or "")
+            bbox = token.get("bbox")
+            if not text or not bbox:
+                continue
+            years = [
+                match.group(1)
+                for match in YEAR_RE.finditer(text)
+                if match.group(1)
+            ]
+            if not years:
+                continue
+            line_located = True
+            if len(years) == 1:
+                x = (float(bbox[0]) + float(bbox[2])) / 2
+                allowance = min(70.0, max(0.0, (float(bbox[2]) - float(bbox[0])) / 2))
+                year_locations.append((x, years[0], text, allowance))
+            else:
+                for match in YEAR_RE.finditer(text):
+                    year = match.group(1)
+                    if not year:
+                        continue
+                    ratio = (match.start() + match.end()) / (2 * max(1, len(text)))
+                    x = float(bbox[0]) + (float(bbox[2]) - float(bbox[0])) * ratio
+                    year_locations.append((x, year, match.group(0), 0.0))
+        if line_located:
+            continue
         for token in line.numeric_tokens:
-            if token.get("kind") == "period":
-                year = _year_from_text(token.get("raw") or token.get("text") or "")
-                if year and token.get("x_center") is not None:
-                    year_locations.append((float(token["x_center"]), year, line.text))
-    # Tokens such as "2024年" can be represented by a word that the amount
-    # tokenizer did not split; supplement from the visual words as well.
-    for line in header_lines:
-        for x, raw in _located_word_centers(line, YEAR_RE):
-            year = _year_from_text(raw)
-            if year:
-                year_locations.append((x, year, line.text))
+            if token.get("kind") != "period":
+                continue
+            year = _year_from_text(token.get("raw") or token.get("text") or "")
+            if year and token.get("x_center") is not None:
+                year_locations.append((
+                    float(token["x_center"]),
+                    year,
+                    str(token.get("raw") or token.get("text") or ""),
+                    0.0,
+                ))
     if not year_locations:
         return []
-    unique_years = list(dict.fromkeys(year for _, year, _ in year_locations))
+    unique_years = list(dict.fromkeys(year for _, year, _, _ in year_locations))
     assigned = {}
-    for x, year, text in year_locations:
-        column = _nearest_column(table, x, tolerance)
+    for x, year, text, allowance in year_locations:
+        column = _nearest_column(
+            table,
+            x,
+            tolerance + allowance,
+        )
         if column is not None:
             assigned.setdefault(column, (year, text))
     if len(unique_years) == 1:
@@ -221,15 +254,26 @@ def _assign_periods(table, header_lines, statement_type, tolerance):
         # extra left column is separated from the period header by more than
         # one column tolerance.
         left_edge = table.columns[0].x_center + tolerance if table.columns[0].x_center is not None else -1
-        period_band_xs = [x for x, _, _ in year_locations if x > left_edge]
+        period_band_xs = [x for x, _, _, _ in year_locations if x > left_edge]
         first_period_x = min(period_band_xs) if period_band_xs else None
-        if first_period_x is not None and left_edge < first_period_x:
+        if (
+            len(period_band_xs) == len(unique_years)
+            and first_period_x is not None
+            and left_edge < first_period_x
+        ):
             assigned = {}
             for offset, year in enumerate(unique_years):
                 assigned[offset + 1] = (year, "")
+    header_compact = normalize_text(" ".join(line.text for line in header_lines))
+    non_period_header = bool(re.search(
+        r"本年|本期|增减|增加|减少|期初|期末|年初|年末|"
+        r"到期|期限|年利率|票面|项目|附注|附註|比例|占比",
+        header_compact,
+        re.IGNORECASE,
+    ))
     # A common layout repeats the same year sequence across merged/company
     # blocks.  Only copy when the observed sequence is complete and periodic.
-    if assigned and len(assigned) < len(table.columns):
+    if assigned and len(assigned) < len(table.columns) and not non_period_header:
         sequence = [assigned[index][0] for index in sorted(assigned)]
         if len(sequence) and len(table.columns) % len(sequence) == 0:
             for index in range(len(table.columns)):
@@ -287,6 +331,19 @@ def _assign_scopes(table, title, header_lines, tolerance):
             column.scope = "合并"
 
 
+def _column_semantic_role(header_text):
+    compact = normalize_text(header_text).casefold()
+    if re.search(r"本年增加|本期增加|increase|addition", compact):
+        return "increase"
+    if re.search(r"本年减少|本期减少|decrease|disposal", compact):
+        return "decrease"
+    if re.search(r"期初|年初|opening|beginning", compact):
+        return "opening"
+    if re.search(r"期末|年末|closing|ending", compact):
+        return "closing"
+    return ""
+
+
 def bind_header(table, header_lines, grammar, title="", context_text=""):
     """Bind semantic header facets to geometric data columns.
 
@@ -325,6 +382,13 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             if candidates:
                 column.header_texts.append(" ".join(candidates))
 
+    period_years = sorted({
+        int(year)
+        for _, year, _ in periods
+        if str(year).isdigit()
+    })
+    latest_period_year = str(period_years[-1]) if period_years else ""
+
     table.currency = currency
     table.unit = unit
     scopes = [column.scope for column in table.columns if column.scope != "unknown"]
@@ -361,6 +425,17 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             or "notes" in normalize_text(text).casefold()
             for text in column.header_texts
         )
+        semantic_role = _column_semantic_role(" ".join(column.header_texts))
+        if (
+            not column.period.get("year")
+            and semantic_role in {"increase", "decrease"}
+            and latest_period_year
+        ):
+            column.period = {
+                "year": latest_period_year,
+                "kind": "flow",
+                "restatement": "unknown",
+            }
         if note_header and not column.period.get("year"):
             parent_reference, _ = parse_reference(" ".join(column.header_texts))
             if parent_reference and not table.note_reference:
@@ -372,6 +447,8 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             column.unit = ""
         elif table.statement_type == "股东权益变动表" and fragments:
             column.role = "equity_component:" + fragments[-1]
+        elif semantic_role:
+            column.role = semantic_role
         elif column.period.get("year"):
             column.role = str(column.period.get("kind") or "unknown")
         else:

@@ -1111,21 +1111,50 @@ def _period_from_column_header(table, column_index, kind="as_of"):
     return _period_from_label(header, kind=kind)
 
 
-def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
+_NOTE_DATE_TEXT_RE = re.compile(
+    r"(?:19|20)\d{2}年(?:\d{1,2}月(?:\d{1,2}日)?)?(?:度)?"
+)
+_NOTE_MOVEMENT_LABEL_RE = re.compile(
+    r"本年|本期|增减|增加|减少|计提|摊销|处置|转销|"
+    r"increase|decrease|addition|disposal|movement",
+    re.IGNORECASE,
+)
+
+
+def _label_has_business_text(label) -> bool:
+    compact = _compact(label)
+    remainder = _NOTE_DATE_TEXT_RE.sub("", compact)
+    return bool(re.search(r"[A-Za-z\u3400-\u9fff]", remainder))
+
+
+def _fallback_period(
+    table,
+    cell,
+    *,
+    default_year,
+    period_kind="as_of",
+    row_period_text="",
+):
     period = dict(cell.period or {})
     if period.get("year"):
         return period, "column_bound"
     label_period = _period_from_label(cell.label, kind=period_kind)
-    if label_period:
-        return label_period, "row_label"
     header_period = _period_from_column_header(table, cell.column, kind=period_kind)
-    if header_period:
-        return header_period, "column_header"
     column_years = sorted({
         int(column.period.get("year"))
         for column in table.columns
         if column.period.get("year")
     })
+    if label_period and not (
+        _label_has_business_text(cell.label)
+        and (header_period or column_years or len(table.columns) > 1)
+    ):
+        return label_period, "row_label"
+    if header_period:
+        return header_period, "column_header"
+    row_period = _period_from_label(row_period_text, kind=period_kind)
+    if row_period:
+        return row_period, "row_date"
     if column_years and 0 <= cell.column < len(table.columns):
         column_header = " ".join(
             table.columns[cell.column].header_texts or []
@@ -1157,6 +1186,15 @@ def _fallback_period(table, cell, *, default_year, period_kind="as_of"):
         except ValueError:
             current_year = 0
         compact_label = _compact(cell.label)
+        if (
+            current_year
+            and _NOTE_MOVEMENT_LABEL_RE.search(compact_label)
+        ):
+            return {
+                "year": str(current_year),
+                "kind": "flow",
+                "restatement": "unknown",
+            }, "report_year_movement_label"
         terminal_label = compact_label in {
             "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
             "合计", "小计",
@@ -1189,7 +1227,10 @@ def _row_period_sequence(
         return {}
     ordered_rows = sorted(table.rows, key=lambda row: row.index)
     declared = {
-        row.index: _period_from_label(row.label, kind=period_kind)
+        row.index: _period_from_label(
+            getattr(row, "period_text", "") or row.label,
+            kind=period_kind,
+        )
         for row in ordered_rows
     }
     if not any(declared.values()) and not default_year:
@@ -1212,6 +1253,16 @@ def _row_period_sequence(
                 current_year = max(current_year, int(period["year"]))
         else:
             compact = _compact(row.label).casefold()
+            if (
+                current_year
+                and _NOTE_MOVEMENT_LABEL_RE.search(compact)
+            ):
+                inherited[row.index] = {
+                    "year": str(current_year),
+                    "kind": "flow",
+                    "restatement": "unknown",
+                }
+                continue
             opening = bool(re.search(
                 r"年初|期初|beginning|opening|1january",
                 compact,
@@ -1290,6 +1341,10 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
         )
         for cell in table_cells:
             row = row_by_index.get(cell.row)
+            row_period_text = (
+                str(getattr(row, "period_text", "") or "")
+                if row is not None else ""
+            )
             inherited_period = row_periods.get(cell.row)
             if not cell.period.get("year") and inherited_period:
                 period, period_basis = dict(inherited_period), "row_period_inherited"
@@ -1299,6 +1354,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     cell,
                     default_year=default_year,
                     period_kind=table_period_kind,
+                    row_period_text=row_period_text,
                 )
             if (
                 period.get("year")
