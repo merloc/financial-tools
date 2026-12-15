@@ -79,12 +79,12 @@ Version: $Version
 Place all part files and MergeAndStart.bat in the same folder.
 Double-click MergeAndStart.bat to join the parts, extract the app, and start it.
 
-Each part is limited to 35,000,000 bytes (35 MB), below the 40 MB email limit.
+Each part is limited to 19,000,000 bytes (below the 20 MB email limit).
 Download every part before running the merge script.
 "@
 Set-Content -LiteralPath (Join-Path $VolumeDirectory "README.txt") -Value $Instructions -Encoding ASCII
 
-$PartSize = 35000000
+$PartSize = 19000000
 $InputStream = [System.IO.File]::OpenRead($Archive)
 try {
     $Buffer = New-Object byte[] (1024 * 1024)
@@ -113,7 +113,7 @@ finally {
 
 $Volumes = Get-ChildItem -Path (Join-Path $VolumeDirectory ($PackageBase + ".part.*")) -File
 if (-not $Volumes -or ($Volumes | Where-Object Length -gt $PartSize)) {
-    throw "Volume generation failed or a volume exceeds 35 MB."
+    throw "Volume generation failed or a volume exceeds 20 MB."
 }
 Write-Host "Customer package created: $Archive"
 Write-Host "Email volumes created in: $VolumeDirectory"
