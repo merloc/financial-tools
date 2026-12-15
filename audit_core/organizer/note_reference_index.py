@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
-from audit_core.note_refs import combine_reference, parse_reference
+from audit_core.note_refs import combine_reference, identity_label, parse_reference
 
 from .fact_book import period_key
 from .table_family_index import fact_family_key as _family_key, family_key_from_table as _family_key_from_table
@@ -98,9 +99,28 @@ def reference_parts(value: Any) -> tuple[str, str]:
     return parent, combine_reference(parent, child)
 
 def normalized_title(value: Any) -> str:
-    title = _compact(value)
-    title = re.sub(r"^(?:附注|附註)?\d{1,2}(?:\(\d{1,2}\))?[.．、]?", "", title)
-    title = re.sub(r"[（(]续[）)]$", "", title)
+    title = _compact(unicodedata.normalize("NFKC", str(value or "")))
+    title = re.sub(
+        r"^[（(][A-Za-z0-9一二三四五六七八九十百]{1,8}[）)]",
+        "",
+        title,
+    )
+    title = re.sub(
+        r"^(?:附注|附註)?\d{1,3}(?:\.\d{1,3})*(?:[.．、])?",
+        "",
+        title,
+    )
+    title = re.sub(
+        r"^(?:附注|附註)?[一二三四五六七八九十百]+[、.．]",
+        "",
+        title,
+    )
+    title = re.sub(
+        r"(?:[（(](?:续|續|continued)[）)]|-?continued)$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
     return title.strip(":：-—_")
 
 
@@ -130,9 +150,15 @@ def has_specific_note_title(fact: AmountFact) -> bool:
 
 
 def main_label_matches_title(main: AmountFact, title: str) -> bool:
-    main_label = _compact(_evidence(main).get("raw_label") or main.concept_id)
+    main_label = _compact(identity_label(
+        _evidence(main).get("raw_label") or main.concept_id
+    ))
     normalized = normalized_title(title)
-    return bool(main_label and normalized and main_label == normalized)
+    return bool(
+        main_label
+        and normalized
+        and main_label.casefold() == normalized.casefold()
+    )
 
 def note_title_matches(main: AmountFact, note: AmountFact) -> bool:
     return any(

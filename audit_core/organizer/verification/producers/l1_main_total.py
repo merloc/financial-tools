@@ -61,7 +61,7 @@ class L1MainTotalProducer:
                         evaluation.structural_diagnostics.get("main", {})
                         .get("numeric_closure_count", 0)
                     ),
-                    "candidate_ambiguous": int(
+                    "candidate_ambiguous_diagnostics": int(
                         evaluation.structural_diagnostics.get("main", {})
                         .get("ambiguous_count", 0)
                     ),

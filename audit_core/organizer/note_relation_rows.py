@@ -1,6 +1,7 @@
 """Project resolved note relation decisions into ledger rows."""
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
@@ -133,6 +134,12 @@ def build_check_row(
         "currency": str(main.currency or ""),
         "unit": str(main.unit or ""),
         "formula": "note_value - main_value",
+        "source_multiplier": _decimal_text(
+            getattr(comparison, "source_multiplier", Decimal("1"))
+        ),
+        "presentation_rule": str(
+            getattr(comparison, "presentation_rule", "") or ""
+        ),
         "difference": _decimal_text(comparison.difference),
         "tolerance": _decimal_text(DEFAULT_TOLERANCE),
         "status": comparison.status,

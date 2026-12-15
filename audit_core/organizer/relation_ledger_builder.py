@@ -26,6 +26,7 @@ def _state_counts(
     not_verifiable: int,
     *,
     not_applicable: int = 0,
+    candidate_ambiguous: int = 0,
 ) -> dict[str, Any]:
     executed = passed + failed
     if candidate == 0:
@@ -34,7 +35,7 @@ def _state_counts(
         status = "incomplete"
     else:
         status = "ok"
-    return {
+    result = {
         "candidate": candidate,
         "eligible": candidate,
         "executed": executed,
@@ -44,6 +45,9 @@ def _state_counts(
         "not_applicable": not_applicable,
         "status": status,
     }
+    if candidate_ambiguous:
+        result["candidate_ambiguous"] = candidate_ambiguous
+    return result
 
 
 def _fact_need_state_counts(
@@ -187,6 +191,9 @@ def _main_note_metrics(
     comparison_status_counts = Counter(
         row["comparison_status"] for row in usage
     )
+    relation_resolution_counts = Counter(
+        row["resolution_status"] for row in usage
+    )
     linked_note_families = {
         str(family_id)
         for row in usage_by_need.values()
@@ -211,6 +218,15 @@ def _main_note_metrics(
         "main_note_resolved_count": usage_counts["resolved"],
         "main_note_ambiguous_count": usage_counts["ambiguous"],
         "main_note_missing_count": usage_counts["missing"],
+        "main_note_resolved_relation_row_count": relation_resolution_counts[
+            "resolved"
+        ],
+        "main_note_ambiguous_relation_row_count": relation_resolution_counts[
+            "ambiguous"
+        ],
+        "main_note_missing_relation_row_count": relation_resolution_counts[
+            "missing"
+        ],
         "main_note_fact_need_count": len(usage_by_fact_need),
         "main_note_fact_need_unresolved_count": fact_need_unresolved,
         "main_note_fact_need_resolution_rate": _ratio(
@@ -231,7 +247,7 @@ def _main_note_metrics(
         ],
         "main_note_check_coverage": _ratio(
             comparison_counts["passed"] + comparison_counts["failed"],
-            usage_counts["resolved"],
+            len(usage),
         ),
         "main_note_pass_rate": _ratio(
             comparison_counts["passed"],
@@ -265,12 +281,14 @@ def _verification_metrics(
             total_counts["passed"],
             total_counts["failed"],
             total_counts["not_verifiable"],
+            candidate_ambiguous=total_counts["candidate_ambiguous"],
         ),
         "table_total_candidate_count": len(table_total_checks),
         "table_total_checked_count": total_counts["passed"] + total_counts["failed"],
         "table_total_passed_count": total_counts["passed"],
         "table_total_failed_count": total_counts["failed"],
         "table_total_not_verifiable_count": total_counts["not_verifiable"],
+        "table_total_candidate_ambiguous_count": total_counts["candidate_ambiguous"],
         "table_total_check_coverage": _ratio(
             total_counts["passed"] + total_counts["failed"],
             len(table_total_checks),
@@ -297,6 +315,7 @@ def _verification_metrics(
             note_counts["passed"],
             note_counts["failed"],
             note_counts["not_verifiable"],
+            candidate_ambiguous=note_counts["candidate_ambiguous"],
         ),
     }
 

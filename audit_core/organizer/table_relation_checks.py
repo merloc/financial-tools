@@ -1,6 +1,7 @@
 """Build table-family sum checks and table verification summaries."""
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from decimal import Decimal
 from typing import Any, Iterable
@@ -10,6 +11,7 @@ from audit_core.facts import MAIN_STATEMENTS, AmountFact
 
 from .table_relation_common import (
     DEFAULT_TOLERANCE,
+    compact as _compact,
     fact_column_index as _column_index,
     decimal_text as _decimal_text,
     fact_evidence as _evidence,
@@ -98,64 +100,185 @@ def component_fact_ids(
     ]
     if declared:
         return declared, ""
-    total_row = _row_index(total)
-    column = fact_column_key(total)
-    candidates = [
+
+    parent_by_table: dict[str, str] = {}
+    for fact in family_facts:
+        table_id = _table_id(fact)
+        parent_table = str(_evidence(fact).get("parent_table_id") or "")
+        if table_id and parent_table and parent_table != table_id:
+            parent_by_table.setdefault(table_id, parent_table)
+    chain = [_table_id(total)]
+    seen = set(chain)
+    while parent_by_table.get(chain[0]) and parent_by_table[chain[0]] not in seen:
+        parent_table = parent_by_table[chain[0]]
+        seen.add(parent_table)
+        chain.insert(0, parent_table)
+    chain_position = {table_id: index for index, table_id in enumerate(chain)}
+    total_table = _table_id(total)
+    total_key = fact_column_key(total)
+    total_position = (
+        chain_position.get(total_table, 0),
+        _row_index(total),
+        total.id,
+    )
+
+    def same_column(fact: AmountFact) -> bool:
+        return fact_column_key(fact) == total_key
+
+    def is_subset_evidence(fact: AmountFact) -> bool:
+        label = _compact(_evidence(fact).get("raw_label") or "")
+        return label.casefold().startswith(("其中", "including", "ofwhich"))
+
+    all_candidates = [
         fact for fact in family_facts
         if fact.id != total.id
-        and _table_id(fact) == _table_id(total)
-        and (
-            _column_index(fact) == _column_index(total)
-            if physical_column_only
-            else fact_column_key(fact) == column
-        )
-        and _row_index(fact) < total_row
+        and _table_id(fact) in chain_position
+        and same_column(fact)
+        and not is_subset_evidence(fact)
     ]
-    if not candidates:
+    if not all_candidates:
         return [], "component_missing"
-    previous_boundary = max(
+
+    def fact_order(fact: AmountFact) -> tuple[Any, ...]:
+        return (
+            chain_position.get(_table_id(fact), 0),
+            _row_index(fact),
+            fact.id,
+        )
+
+    all_candidates.sort(key=fact_order)
+    sequence = sorted([*all_candidates, total], key=fact_order)
+    sequence_positions = {fact.id: index for index, fact in enumerate(sequence)}
+    total_position = sequence_positions[total.id]
+    ordered = [
+        fact for fact in all_candidates
+        if sequence_positions[fact.id] < total_position
+    ]
+    following = [
+        fact for fact in all_candidates
+        if sequence_positions[fact.id] > total_position
+    ]
+    if not ordered:
+        return [], "component_missing"
+
+    parent_keys = set()
+    for fact in all_candidates:
+        parent_row = _evidence(fact).get("parent_row")
+        if parent_row is not None:
+            parent_keys.add((_table_id(fact), _int(parent_row, -1)))
+    leaf = [
+        fact for fact in all_candidates
+        if (_table_id(fact), _row_index(fact)) not in parent_keys
+        and _row_role(fact) not in {"total", "subtotal"}
+    ]
+    leaf_before = [
+        fact for fact in leaf
+        if sequence_positions[fact.id] < total_position
+    ]
+    leaf_after = [
+        fact for fact in leaf
+        if sequence_positions[fact.id] > total_position
+    ]
+    totals_before = [
+        fact for fact in ordered
+        if _row_role(fact) in {"total", "subtotal"}
+    ]
+    previous_total = totals_before[-1] if totals_before else None
+    previous_index = (
+        sequence_positions[previous_total.id] if previous_total is not None else -1
+    )
+    after_previous = [
+        fact for fact in leaf_before
+        if sequence_positions[fact.id] > previous_index
+    ]
+    all_leaves = list(leaf_before)
+    recent_totals = totals_before[-2:]
+    net_totals = [
+        fact for fact in totals_before
+        if (
+            "净额" in _compact(_evidence(fact).get("raw_label") or "")
+            or "netcashflows" in _compact(_evidence(fact).get("raw_label") or "").casefold()
+        )
+        and "小计" not in _compact(_evidence(fact).get("raw_label") or "")
+    ]
+    with_previous = (
+        ([previous_total] if previous_total is not None else []) + after_previous
+    )
+    following_totals = [
+        fact for fact in following
+        if _row_role(fact) in {"total", "subtotal"}
+    ]
+    next_total_position = (
+        sequence_positions[following_totals[0].id]
+        if following_totals else len(sequence)
+    )
+    forward_leaves = [
+        fact for fact in leaf_after
+        if sequence_positions[fact.id] < next_total_position
+    ]
+    section_pattern = re.compile(
+        r"^(?:[一二三四五六七八九十百]+[、.．]|[（(][一二三四五六七八九十\d]+[）)])"
+    )
+    section_positions = [
+        sequence_positions[fact.id]
+        for fact in sequence
+        if section_pattern.match(
+            _compact(_evidence(fact).get("raw_label") or "")
+        )
+    ]
+    current_section_start = max(
+        (position for position in section_positions if position <= total_position),
+        default=-1,
+    )
+    prior_section_start = max(
         (
-            _row_index(fact)
-            for fact in candidates
-            if _row_role(fact) in {"total", "subtotal"}
+            position for position in section_positions
+            if position < current_section_start
         ),
         default=-1,
     )
-    block = [fact for fact in candidates if _row_index(fact) > previous_boundary]
-    if stop_at_row_gaps:
-        expected = total_row - 1
-        contiguous_rows: set[int] = set()
-        for row in sorted({_row_index(fact) for fact in block}, reverse=True):
-            if row != expected:
-                break
-            contiguous_rows.add(row)
-            expected -= 1
-        block = [fact for fact in block if _row_index(fact) in contiguous_rows]
-    if not block:
-        return [], "component_block_empty"
-    block_ids = {fact.id for fact in block}
-    rows = {_row_index(fact): fact for fact in block}
-    parents = build_parent_children(block)
-    parent_rows_with_children = {
-        row for row, children in parents.items()
-        if row in rows and any(child in rows for child in children)
-    }
-    selected = [
-        fact for fact in block
-        if not (
-            fact.id in block_ids
-            and _row_index(fact) in parent_rows_with_children
-        )
+    totals_before_section = [
+        fact for fact in totals_before
+        if sequence_positions[fact.id] < current_section_start
     ]
-    if not selected:
-        return [], "component_missing"
-    non_parent_totals = [
-        fact for fact in selected
-        if _row_role(fact) in {"total", "subtotal"}
+    last_total_before_section = totals_before_section[-1] if totals_before_section else None
+    leaves_in_current_section = [
+        fact for fact in leaf_before
+        if current_section_start <= sequence_positions[fact.id] <= total_position
     ]
-    if len(non_parent_totals) > 1:
-        return [], "component_hierarchy_ambiguous"
-    return [fact.id for fact in sorted(selected, key=lambda item: (_row_index(item), item.id))], ""
+    section_combined = (
+        ([last_total_before_section] if last_total_before_section is not None else [])
+        + leaves_in_current_section
+    )
+    candidates = [
+        after_previous,
+        forward_leaves,
+        recent_totals,
+        with_previous,
+        section_combined,
+        net_totals + after_previous,
+        totals_before,
+        all_leaves,
+    ]
+    allow_single = _row_role(total) == "subtotal"
+    seen_sets = set()
+    for candidate in candidates:
+        if len(candidate) < 2 and not (allow_single and len(candidate) == 1):
+            continue
+        ids = tuple(sorted(
+            {fact.id for fact in candidate},
+            key=lambda fact_id: sequence_positions.get(fact_id, 10**9),
+        ))
+        if ids in seen_sets:
+            continue
+        seen_sets.add(ids)
+        facts = [fact for fact in candidate if fact.id in set(ids)]
+        if total.value is None or any(fact.value is None for fact in facts):
+            continue
+        calculated = sum((fact.value for fact in facts), Decimal(0))
+        if abs(calculated - total.value) <= DEFAULT_TOLERANCE:
+            return list(ids), ""
+    return [], "component_block_unconfirmed"
 
 def build_sum_check_rows(
     facts_by_family: dict[str, list[AmountFact]],
@@ -227,7 +350,11 @@ def build_sum_check_rows(
                 "table_family_id": family_id,
                 "table_id": evidence.get("table_id", ""),
                 "statement_type": _statement(total),
-                "table_role": "note" if _is_note_fact(total) else "main_statement",
+                "table_role": (
+                    "note" if _is_note_fact(total)
+                    else "main_statement" if _statement(total) in MAIN_STATEMENTS
+                    else "other"
+                ),
                 "note_family_id": family_id if _is_note_fact(total) else "",
                 "note_reference": evidence.get("note_reference", ""),
                 "note_child_reference": evidence.get("note_child_reference", ""),

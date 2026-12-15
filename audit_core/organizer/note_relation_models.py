@@ -57,6 +57,8 @@ class NoteTargetValidation:
 class NoteComparisonResult:
     status: str
     difference: Decimal | None
+    source_multiplier: Decimal = Decimal("1")
+    presentation_rule: str = ""
 
 @dataclass(frozen=True)
 class NoteGapResult:

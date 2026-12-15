@@ -45,8 +45,14 @@ def _fact_evidence(fact: AmountFact, role: str) -> dict[str, Any]:
         "method": fact.method,
         "confidence": fact.confidence,
         "table": str(evidence.get("table_title") or evidence.get("table_id") or ""),
+        "table_id": str(evidence.get("table_id") or ""),
         "label": str(evidence.get("raw_label") or fact.concept_id or ""),
         "period": period_label(fact.period),
+        "row_index": evidence.get("row_index"),
+        "source_row": evidence.get("source_row"),
+        "source_column": evidence.get("source_column"),
+        "source_span": evidence.get("source_span"),
+        "note_reference": str(evidence.get("note_reference") or ""),
     }
 
 
@@ -120,8 +126,15 @@ def structural_total_to_check(
             or row.status == "candidate_ambiguous"
         ),
     }
+    display_id = f"{level}-{total.id}"
+    if row.role_basis != "explicit_role":
+        display_id += f"-{row.role_basis}-c{row.column_index}"
     return CheckResult(
-        key=_check_key(source_id, level, total.id),
+        key=_check_key(
+            source_id,
+            level,
+            f"{total.id}:{row.role_basis}:{row.component_source}:{row.column_index}",
+        ),
         kind=NOTE_RECONCILIATION if is_note else NUMERIC_RECONCILIATION,
         source_id=source_id,
         source_name=source_name,
@@ -146,7 +159,7 @@ def structural_total_to_check(
         currency=str(total.currency or ""),
         unit=str(total.unit or ""),
         resolution_status=resolution_status,
-        display_id=f"{level}-{total.id}",
+        display_id=display_id,
         metadata=metadata,
         check_level=level,
         check_domain=CHECK_DOMAIN_DATA_VERIFICATION,
@@ -169,6 +182,13 @@ def structural_total_to_gap(
 
 
 def _source_multiplier(resolution: NoteResolution) -> Decimal:
+    comparison = getattr(resolution, "comparison", None)
+    value = getattr(comparison, "source_multiplier", None)
+    if value is not None:
+        try:
+            return Decimal(str(value))
+        except Exception:
+            pass
     note_fact = resolution.selection.note_fact
     if note_fact is None:
         return Decimal("1")
@@ -209,7 +229,29 @@ def note_resolution_to_check(
     period = period_label(main.period)
     scope = str(main.scope or "unknown")
     candidates = [
-        {"id": fact.id, "page": fact.page, "label": fact.evidence.get("raw_label", "")}
+        {
+            "id": fact.id,
+            "page": fact.page,
+            "label": fact.evidence.get("raw_label", ""),
+            "table": fact.evidence.get("table_title")
+            or fact.evidence.get("table_id") or "",
+            "table_id": fact.evidence.get("table_id") or "",
+            "scope": fact.scope,
+            "period": period_label(fact.period),
+            "currency": fact.currency,
+            "unit": fact.unit,
+            "raw_amount": fact.raw_amount,
+            "column_semantics": " / ".join(
+                str(value) for value in fact.evidence.get("column_headers") or []
+                if str(value or "")
+            ),
+            "headers": list(fact.evidence.get("column_headers") or []),
+            "match_basis": fact.evidence.get("note_reference_source", ""),
+            "rejection": "",
+            "row_index": fact.evidence.get("row_index"),
+            "source_column": fact.evidence.get("source_column"),
+            "source_span": fact.evidence.get("source_span"),
+        }
         for fact in resolution.selection.candidate_facts
     ]
     metadata = {
@@ -229,10 +271,26 @@ def note_resolution_to_check(
         "reference_status": getattr(resolution.reference, "status", ""),
         "main_fact_id": main.id,
         "source_multiplier": _decimal_text(multiplier),
+        "presentation_rule": str(
+            getattr(resolution.comparison, "presentation_rule", "") or ""
+        ),
+        "resolution_status": resolution_status,
+        "reconciliation_status": status,
+        "requested_source": "CITED_NOTE",
+        "actual_source": "CITED_NOTE" if confirmed_target else "",
+        "scope_basis": (
+            "same_scope"
+            if note_fact is not None and note_fact.scope == main.scope
+            else ""
+        ),
         "check_domain": CHECK_DOMAIN_DATA_VERIFICATION,
     }
     return CheckResult(
-        key=_check_key(source_id, "L2", main.id),
+        key=_check_key(
+            source_id,
+            "L2",
+            f"{main.id}:{resolution.note_reference}",
+        ),
         kind=NOTE_RECONCILIATION,
         source_id=source_id,
         source_name=source_name,
@@ -297,13 +355,21 @@ def level_metrics(
 ) -> dict[str, Any]:
     checks = list(checks)
     conclusions = Counter(check.conclusion for check in checks)
+    ambiguous = sum(
+        str(getattr(check, "resolution_status", "") or "") == "candidate_ambiguous"
+        or str((getattr(check, "metadata", None) or {}).get("status") or "")
+        == "candidate_ambiguous"
+        for check in checks
+    )
+    not_verifiable = max(0, conclusions.get("无法核对", 0) - ambiguous)
     metrics: dict[str, Any] = {
         "candidates": candidates,
         "generated": len(checks),
         "passed": conclusions.get("一致", 0),
         "failed": conclusions.get("不一致", 0),
-        "not_verifiable": conclusions.get("无法核对", 0),
+        "not_verifiable": not_verifiable,
         "not_applicable": 0,
+        "candidate_ambiguous": ambiguous,
     }
     if extra:
         metrics.update(extra)

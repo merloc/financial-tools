@@ -65,7 +65,7 @@ class L3NoteTotalProducer:
                         evaluation.structural_diagnostics.get("note", {})
                         .get("numeric_closure_count", 0)
                     ),
-                    "candidate_ambiguous": int(
+                    "candidate_ambiguous_diagnostics": int(
                         evaluation.structural_diagnostics.get("note", {})
                         .get("ambiguous_count", 0)
                     ),

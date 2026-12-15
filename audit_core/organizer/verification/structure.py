@@ -1,12 +1,14 @@
 """Build typed structural facts used by L1/L2/L3 producers."""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.facts import AmountFact, fact_readiness
+from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_readiness
+from audit_core.note_refs import parse_reference
 
 from ..fact_book import FactBook
 from ..gap_taxonomy import DEFAULT_GAP_TAXONOMY_POLICY, GapTaxonomyPolicy
@@ -215,6 +217,217 @@ def _numeric_closure_rows(
     return checks, gaps, ambiguous_count, not_found_count
 
 
+_TOTAL_COLUMN_LEAF = re.compile(
+    r"(?:合计|合計|总计|總計|总额|總額)$"
+)
+_SUBTOTAL_COLUMN_LEAF = re.compile(
+    r"(?:小计|小計|subtotal|sub-total)$"
+)
+_PERCENT_COLUMN = re.compile(
+    r"比例|占比|%|percent|percentage|rate",
+    re.IGNORECASE,
+)
+_PERIOD_LIKE_HEADER = re.compile(
+    r"(?:19|20)\d{2}|年度|year|january|december|"
+    r"期初|期末|年初|年末",
+    re.IGNORECASE,
+)
+
+
+def _header_path(fact: AmountFact) -> tuple[str, ...]:
+    return tuple(
+        re.sub(r"\s+", "", str(value or "")).casefold()
+        for value in _evidence(fact).get("column_headers") or []
+        if str(value or "").strip()
+    )
+
+
+def _is_total_column_header(value: str) -> bool:
+    compact = re.sub(r"\s+", "", str(value or "")).casefold()
+    return bool(
+        compact
+        and not _SUBTOTAL_COLUMN_LEAF.search(compact)
+        and (
+            _TOTAL_COLUMN_LEAF.search(compact)
+            or compact == "total"
+        )
+    )
+
+
+def _is_subtotal_column_header(value: str) -> bool:
+    compact = re.sub(r"\s+", "", str(value or "")).casefold()
+    return bool(compact and _SUBTOTAL_COLUMN_LEAF.search(compact))
+
+
+def _horizontal_total_checks(
+    family_id: str,
+    family_facts: list[AmountFact],
+    *,
+    policy: VerificationPolicy,
+) -> tuple[list[StructuralTotalCheck], int]:
+    """Verify note columns whose header declares a total across siblings."""
+
+    checks: list[StructuralTotalCheck] = []
+    ambiguous = 0
+    by_table: dict[str, list[AmountFact]] = defaultdict(list)
+    for fact in family_facts:
+        by_table[_table_id(fact)].append(fact)
+    for table_id, table_facts in by_table.items():
+        paths: dict[int, tuple[str, ...]] = {}
+        for fact in table_facts:
+            column = _column_index(fact)
+            path = _header_path(fact)
+            if path and (
+                column not in paths or len(path) > len(paths[column])
+            ):
+                paths[column] = path
+        if len(paths) < policy.min_components + 1:
+            continue
+        rows: dict[int, list[AmountFact]] = defaultdict(list)
+        for fact in table_facts:
+            rows[_row_index(fact)].append(fact)
+
+        for total_column, total_path in sorted(paths.items()):
+            if not total_path or not _is_total_column_header(total_path[-1]):
+                continue
+            if any(_PERCENT_COLUMN.search(item) for item in total_path):
+                continue
+            prefix = total_path[:-1]
+            group_is_period = bool(prefix) and any(
+                _PERIOD_LIKE_HEADER.search(item) for item in prefix
+            )
+            before_columns = [
+                column for column in paths
+                if column < total_column
+                and column != total_column
+            ]
+            candidate_side = (
+                before_columns
+                if len(before_columns) >= policy.min_components
+                else [column for column in paths if column > total_column]
+            )
+            component_columns = sorted({
+                column for column in candidate_side
+                if not any(
+                    _is_total_column_header(item)
+                    or _is_subtotal_column_header(item)
+                    for item in paths[column]
+                )
+                and not any(
+                    _PERCENT_COLUMN.search(item) for item in paths[column]
+                )
+                and (
+                    not prefix
+                    or paths[column][:len(prefix)] == prefix
+                    or (
+                        group_is_period
+                        and
+                        len(paths[column]) == 1
+                        and not any(
+                            _PERIOD_LIKE_HEADER.search(item)
+                            for item in paths[column]
+                        )
+                    )
+                )
+            })
+            if len(component_columns) < policy.min_components:
+                continue
+            component_set = set(component_columns)
+            for row_index, row_facts in sorted(rows.items()):
+                totals = [
+                    fact for fact in row_facts
+                    if _column_index(fact) == total_column
+                ]
+                if not totals:
+                    continue
+                if len(totals) > 1:
+                    ambiguous += 1
+                    status = "candidate_ambiguous"
+                    missing_reasons = ("candidate_ambiguous",)
+                    total = totals[0]
+                    components: list[AmountFact] = []
+                    calculated = None
+                    difference = None
+                    dimension_status, dimension_unknown = "unknown", ()
+                else:
+                    total = totals[0]
+                    components = sorted(
+                        (
+                            fact for fact in row_facts
+                            if _column_index(fact) in component_set
+                        ),
+                        key=lambda item: (
+                            _column_index(item),
+                            item.id,
+                        ),
+                    )
+                    if len(components) < policy.min_components:
+                        continue
+                    dimension_status, dimension_unknown = fact_dimension_state(
+                        [total, *components],
+                    )
+                    calculated = sum(
+                        (fact.value for fact in components), Decimal(0),
+                    )
+                    difference = calculated - total.value
+                    aligned = len(components) == len(component_columns)
+                    if dimension_status == "conflict":
+                        status = "not_verifiable"
+                        missing_reasons = ("dimension_conflict",)
+                    elif abs(difference) <= policy.default_tolerance:
+                        status = "passed"
+                        missing_reasons = (
+                            ("dimension_unknown",)
+                            if dimension_status == "unknown" else ()
+                        )
+                    elif not aligned:
+                        status = "not_verifiable"
+                        missing_reasons = ("component_missing",)
+                    else:
+                        status = "failed"
+                        missing_reasons = (
+                            ("dimension_unknown",)
+                            if dimension_status == "unknown" else ()
+                        )
+                checks.append(StructuralTotalCheck(
+                    family_id=family_id,
+                    table_id=table_id,
+                    total=total,
+                    components=tuple(components),
+                    component_source="inferred",
+                    inference_reason="horizontal_total_column",
+                    calculated=calculated,
+                    difference=difference,
+                    status=status,
+                    missing_reasons=missing_reasons,
+                    evidence_pages=tuple(sorted({
+                        int(fact.page) for fact in (total, *components)
+                        if fact.page is not None
+                    })),
+                    total_label=str(
+                        _evidence(total).get("raw_label")
+                        or total.concept_id or ""
+                    ),
+                    note_reference=str(
+                        _evidence(total).get("note_reference") or ""
+                    ),
+                    column_index=total_column,
+                    tolerance=policy.default_tolerance,
+                    role_basis="column_total_header",
+                    candidate_confidence=(
+                        0.82 if status == "passed"
+                        else 0.65 if status == "not_verifiable"
+                        else 0.9 if status == "failed" else 0.0
+                    ),
+                    block_start_row=row_index,
+                    block_end_row=row_index,
+                    total_row=row_index,
+                    dimension_status=dimension_status,
+                    dimension_unknown=dimension_unknown,
+                ))
+    return checks, ambiguous
+
+
 def _compact_structural_checks(
     checks: list[StructuralTotalCheck],
 ) -> list[StructuralTotalCheck]:
@@ -329,8 +542,15 @@ def _build_structural_total_analysis(
             continue
         scoped_facts = [
             fact for fact in family_facts
-            if (not main_only or not _is_note_fact(fact))
-            and (not note_only or _is_note_fact(fact))
+            if (
+                (note_only and _is_note_fact(fact))
+                or (
+                    main_only
+                    and not _is_note_fact(fact)
+                    and _statement(fact) in MAIN_STATEMENTS
+                )
+                or (not main_only and not note_only)
+            )
         ]
         incomplete = [
             fact for fact in scoped_facts
@@ -372,7 +592,7 @@ def _build_structural_total_analysis(
                     total,
                     structure_facts,
                     physical_column_only=policy.require_physical_column,
-                    stop_at_row_gaps=True,
+                    stop_at_row_gaps=False,
                 )
                 component_source = "inferred"
             else:
@@ -491,6 +711,14 @@ def _build_structural_total_analysis(
             numeric_closure_count += len(closure_checks)
             ambiguous_count += closure_ambiguous
             candidate_not_found_count += closure_not_found
+        if note_only and allow_inference:
+            horizontal_checks, horizontal_ambiguous = _horizontal_total_checks(
+                family_id,
+                structure_facts,
+                policy=policy,
+            )
+            rows.extend(horizontal_checks)
+            ambiguous_count += horizontal_ambiguous
     return _StructuralTotalAnalysis(
         checks=_compact_structural_checks(rows),
         gaps=gaps,
@@ -551,6 +779,19 @@ def _build_note_resolutions(
         ),
     ):
         main = need.main
+        if need.note_reference:
+            evidence = dict(_evidence(main))
+            parent_reference, child_reference = parse_reference(
+                need.note_reference,
+            )
+            evidence.update({
+                "note_reference": need.note_reference,
+                "note_references": [need.note_reference],
+                "note_reference_parent": parent_reference,
+                "note_reference_child": child_reference,
+                "note_child_reference": child_reference,
+            })
+            main = replace(main, evidence=evidence)
         reference = resolve_note_reference(main, references, family_titles)
         selection = select_note_target(
             main, reference, exact, loose, parent_loose, linked,
@@ -754,7 +995,11 @@ def structural_total_to_row(row: StructuralTotalCheck) -> dict[str, Any]:
         "table_family_id": row.family_id,
         "table_id": row.table_id,
         "statement_type": _statement(row.total),
-        "table_role": "note" if is_note else "main_statement",
+        "table_role": (
+            "note" if is_note
+            else "main_statement" if _statement(row.total) in MAIN_STATEMENTS
+            else "other"
+        ),
         "note_family_id": row.family_id if is_note else "",
         "note_reference": evidence.get("note_reference", ""),
         "note_child_reference": evidence.get("note_child_reference", ""),

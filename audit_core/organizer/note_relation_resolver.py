@@ -1,12 +1,13 @@
 """Resolve main-statement note paths, targets and gap classifications."""
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
-from audit_core.note_refs import combine_reference, parse_reference
+from audit_core.note_refs import combine_reference, identity_label, parse_reference
 
 from .fact_book import normalize_raw_label, period_key
 from .gap_taxonomy import (
@@ -29,6 +30,7 @@ from .note_reference_index import (
     has_specific_note_title,
     main_label_matches_title,
     note_specific_titles,
+    normalized_title,
     reference_parts,
 )
 from .note_relation_models import (
@@ -42,8 +44,57 @@ from .note_relation_models import (
 from .note_relation_rows import build_check_row, build_usage_row
 from .table_relation_common import (
     DEFAULT_TOLERANCE,
+    compact as _compact,
     fact_evidence as _evidence,
 )
+
+
+_GENERIC_NOTE_LABELS = {
+    "合计", "合計", "小计", "小計", "总计", "總計", "总额", "總額",
+    "total", "subtotal", "sub-total", "net", "净额", "淨額",
+}
+_STOP_WORDS = {
+    "a", "an", "and", "as", "at", "by", "for", "from", "in", "of",
+    "on", "or", "the", "to", "with",
+}
+
+
+def _semantic_tokens(value: Any) -> set[str]:
+    text = re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold())
+    return {
+        token for token in text.split()
+        if len(token) >= 2 and token not in _STOP_WORDS
+    }
+
+
+def _column_header_bonus(main_label: str, headers: Iterable[Any]) -> int:
+    main_tokens = _semantic_tokens(main_label)
+    if len(main_tokens) < 2:
+        return 0
+    best = 0
+    for header in headers:
+        header_tokens = _semantic_tokens(header)
+        if len(header_tokens) < 2:
+            continue
+        overlap = len(main_tokens & header_tokens) / len(header_tokens)
+        if overlap >= 0.6:
+            best = max(best, round(overlap * 6))
+    return best
+
+
+def _adjustment_group_mismatch(main: AmountFact, note: AmountFact) -> bool:
+    evidence = _evidence(note)
+    if note.measure_role != "note_detail" or not evidence.get("row_group_has_adjustments"):
+        return False
+    main_compact = _compact(identity_label(_raw_label(main))).casefold()
+    note_compact = _compact(identity_label(_raw_label(note))).casefold()
+    return bool(
+        main_compact
+        and note_compact
+        and main_compact != note_compact
+        and main_compact in note_compact
+        and not note_compact.startswith(main_compact)
+    )
 
 
 def resolve_note_reference(
@@ -107,18 +158,173 @@ def resolve_note_reference(
         basis=basis,
     )
 
-def _preferred_role_candidates(
-    facts: list[AmountFact],
-) -> list[AmountFact]:
-    for role in ("note_total", "note_subtotal", "note_detail"):
-        candidates = [fact for fact in facts if fact.measure_role == role]
-        if candidates:
-            return candidates
-    return facts
-
-
 def _raw_label(fact: AmountFact) -> str:
     return normalize_raw_label(_evidence(fact).get("raw_label"))
+
+
+def _label_relation(main_label: str, note_label: str) -> str:
+    left = _compact(identity_label(main_label)).casefold()
+    right = _compact(identity_label(note_label)).casefold()
+    if not left or not right:
+        return ""
+    if left in _GENERIC_NOTE_LABELS or right in _GENERIC_NOTE_LABELS:
+        return ""
+    if left == right:
+        return "exact"
+    if len(left) >= 4 and left in right:
+        return "contains"
+    if (
+        len(right) >= 4
+        and right in left
+        and left.startswith(right)
+    ):
+        return "contains"
+    return ""
+
+
+def _title_identity_basis(
+    main: AmountFact,
+    specific_titles: tuple[str, ...],
+) -> str:
+    main_label = _compact(identity_label(_raw_label(main))).casefold()
+    if not main_label:
+        return ""
+    exact = any(
+        main_label_matches_title(main, title)
+        for title in specific_titles
+    )
+    if exact:
+        return "title_exact"
+    if len(main_label) >= 4:
+        for title in specific_titles:
+            normalized = _compact(normalized_title(title)).casefold()
+            components = {
+                part.strip()
+                for part in re.split(r"及|和|与|、|/", normalized)
+                if part.strip()
+            }
+            if main_label in components:
+                return "title_contains"
+            if (
+                normalized
+                and main_label in normalized
+                and len(normalized) - len(main_label) <= 4
+            ):
+                return "title_contains"
+    return ""
+
+
+def _candidate_score(
+    main: AmountFact,
+    note: AmountFact,
+    validation: NoteTargetValidation,
+) -> tuple[int, int, int]:
+    evidence = _evidence(note)
+    relation = _label_relation(_raw_label(main), _raw_label(note))
+    label_score = {"exact": 6, "contains": 4}.get(relation, 0)
+    title_score = {
+        "title_exact": 3,
+        "title_contains": 2,
+    }.get(validation.identity_basis, 0)
+    main_concept = str(main.concept_id or "")
+    note_concept = str(note.concept_id or "")
+    concept_score = (
+        2
+        if main_concept
+        and main_concept == note_concept
+        and not main_concept.startswith(("note_raw:", "note-context-"))
+        else 0
+    )
+    role_score = {
+        "note_total": 3,
+        "note_subtotal": 2,
+        "note_detail": 1,
+    }.get(str(note.measure_role or ""), 0)
+    column_bonus = 0
+    column_text = _compact(" ".join(
+        str(value or "") for value in evidence.get("column_headers") or []
+    )).casefold()
+    column_header_bonus = _column_header_bonus(
+        str(_evidence(main).get("raw_label") or main.concept_id or ""),
+        evidence.get("column_headers") or [],
+    )
+    if main.period.kind == "as_of":
+        if re.search(
+            r"净额|账面价值|账面净值|carryingamount|netbook",
+            column_text,
+        ):
+            column_bonus += 2
+        if re.search(
+            r"账面余额|坏账准备|比例|占比|%|percent|gross|fairvalue|公允价值",
+            column_text,
+        ):
+            column_bonus -= 2
+    closing_score = 0
+    if main.period.kind == "as_of":
+        context_text = " ".join((
+            _compact(evidence.get("parent_label")),
+            _compact(evidence.get("raw_label")),
+        )).casefold()
+        row_text = _compact(evidence.get("raw_label")).casefold()
+        parent_text = _compact(evidence.get("parent_label")).casefold()
+        period_end = bool(re.search(
+            r"12月31日|31december|年末|期末|账面价值|账面净值|"
+            r"endofyear|yearend|closing|ending",
+            context_text,
+        ))
+        if period_end:
+            closing_score = 2
+        is_net = bool(
+            re.search(
+                r"列示净额|净额|账面价值|账面净值|"
+                r"carryingamount|netbook|netamount|netcarrying",
+                context_text,
+            )
+            or re.search(
+                r"^(?:net|netdeferred|netbook|netamount|netcarrying|"
+                r"carryingamount)",
+                row_text,
+            )
+            or re.search(
+                r"^(?:net|netbook|carryingamount)",
+                parent_text,
+            )
+        )
+        if is_net:
+            closing_score = 6 if period_end else 5
+        elif re.search(
+            r"1月1日|1january|年初|期初|opening|beginning|"
+            r"累计折旧|accumulateddepreciation",
+            context_text,
+        ):
+            closing_score = -2
+    primary_score = (
+        1 if int(evidence.get("note_heading_level") or 1) <= 1 else 0
+    )
+    table_title = _compact(evidence.get("table_title") or "").casefold()
+    is_nested_or_continuation = bool(
+        str(evidence.get("note_subtitle") or "").strip()
+        or evidence.get("table_continuation")
+        or table_title.endswith(("(续)", "（续）", "continued"))
+    )
+    primary_table_score = -3 if is_nested_or_continuation else 2
+    total = (
+        label_score + title_score + concept_score + role_score
+        + closing_score + primary_score + column_bonus + primary_table_score
+        + column_header_bonus
+    )
+    return (
+        total,
+        role_score,
+        closing_score,
+        column_bonus,
+        primary_table_score,
+        column_header_bonus,
+        label_score,
+        title_score,
+        concept_score,
+        primary_score,
+    )
 
 
 def _reference_values(main: AmountFact, note: AmountFact) -> tuple[str, str, str, str]:
@@ -309,11 +515,21 @@ def _validate_note_target(
 
     main_label = _raw_label(main)
     note_label = _raw_label(note)
-    specific_titles = note_specific_titles(note)
-    title_match = has_specific_note_title(note) and any(
-        main_label_matches_title(main, title) for title in specific_titles
+    note_evidence = _evidence(note)
+    column_header_identity = bool(
+        _column_header_bonus(
+            str(_evidence(main).get("raw_label") or main.concept_id or ""),
+            note_evidence.get("column_headers") or [],
+        ) >= 3
     )
-    label_match = bool(main_label and note_label and main_label == note_label)
+    specific_titles = note_specific_titles(note)
+    title_identity_basis = (
+        _title_identity_basis(main, specific_titles)
+        if has_specific_note_title(note) else ""
+    )
+    label_relation = _label_relation(main_label, note_label)
+    label_match = label_relation == "exact"
+    adjustment_group_mismatch = _adjustment_group_mismatch(main, note)
     main_concept = str(main.concept_id or "").strip()
     note_concept = str(note.concept_id or "").strip()
     concept_match = bool(
@@ -321,12 +537,48 @@ def _validate_note_target(
         and main_concept not in {"unknown", "note_raw"}
         and main_concept == note_concept
     )
-    if specific_titles:
-        identity_status = "matched" if title_match else "conflict"
-        identity_basis = "title_exact" if title_match else ""
+    main_compact_label = _compact(main_label).casefold()
+    note_compact_label = _compact(note_label).casefold()
+    total_prefixed_label = bool(
+        note_compact_label.startswith(("total", "grandtotal", "nettotal"))
+        or main_compact_label.startswith(("total", "grandtotal"))
+    )
+    allow_row_identity = (
+        note.measure_role in {"note_detail", "note_subtotal"}
+        or (
+            note.measure_role == "note_total"
+            and label_relation == "contains"
+            and total_prefixed_label
+        )
+    )
+    if adjustment_group_mismatch:
+        identity_status = "conflict"
+        identity_basis = ""
+    elif specific_titles:
+        if title_identity_basis:
+            identity_status = "matched"
+            identity_basis = title_identity_basis
+        elif allow_row_identity and label_match:
+            identity_status = "matched"
+            identity_basis = "raw_label_exact"
+        elif allow_row_identity and label_relation == "contains":
+            identity_status = "matched"
+            identity_basis = "raw_label_contains"
+        elif column_header_identity:
+            identity_status = "matched"
+            identity_basis = "column_header_match"
+        else:
+            identity_status = "conflict"
+            identity_basis = ""
     elif label_match:
         identity_status = "matched"
         identity_basis = "raw_label_exact"
+    elif label_relation == "contains":
+        identity_status = "matched"
+        identity_basis = "raw_label_contains"
+    elif column_header_identity:
+        identity_status = "matched"
+        identity_basis = "column_header_match"
     elif concept_match:
         identity_status = "matched"
         identity_basis = "concept_exact"
@@ -433,8 +685,16 @@ def _selection_from_tier(
     invalid = [(fact, validation) for fact, validation in validations if not validation.valid]
     if not valid:
         return None, invalid
-    preferred = _preferred_role_candidates(valid)
     by_id = {fact.id: validation for fact, validation in validations}
+    scored = [
+        (_candidate_score(main, fact, by_id[fact.id]), fact)
+        for fact in valid
+    ]
+    best_score = max(score for score, _fact in scored)
+    preferred = [
+        fact for score, fact in scored
+        if score == best_score
+    ]
     if len(preferred) == 1:
         fact = preferred[0]
         validation = by_id[fact.id]
@@ -455,6 +715,57 @@ def _selection_from_tier(
     ), invalid
 
 
+def _selection_across_tiers(
+    main: AmountFact,
+    tiers: list[tuple[str, list[AmountFact]]],
+) -> tuple[NoteTargetSelection | None, list[tuple[AmountFact, NoteTargetValidation]]]:
+    validations: dict[str, NoteTargetValidation] = {}
+    valid_by_id: dict[str, tuple[int, str, AmountFact, NoteTargetValidation]] = {}
+    invalid_by_id: dict[str, tuple[AmountFact, NoteTargetValidation]] = {}
+    for rank, (tier, candidates) in enumerate(tiers):
+        for fact in candidates:
+            validation = validations.get(fact.id)
+            if validation is None:
+                validation = _validate_note_target(main, fact)
+                validations[fact.id] = validation
+            if validation.valid:
+                current = valid_by_id.get(fact.id)
+                if current is None or rank < current[0]:
+                    valid_by_id[fact.id] = (rank, tier, fact, validation)
+            else:
+                invalid_by_id.setdefault(fact.id, (fact, validation))
+    if not valid_by_id:
+        return None, list(invalid_by_id.values())
+
+    scored = [
+        (_candidate_score(main, fact, validation), rank, tier, fact, validation)
+        for rank, tier, fact, validation in valid_by_id.values()
+    ]
+    best_score = max(item[0] for item in scored)
+    preferred = [item for item in scored if item[0] == best_score]
+    best_rank = min(item[1] for item in preferred)
+    preferred = [item for item in preferred if item[1] == best_rank]
+    if len(preferred) == 1:
+        _, _, tier, fact, validation = preferred[0]
+        return NoteTargetSelection(
+            note_fact=fact,
+            candidate_facts=(fact,),
+            basis=_selection_basis(tier, validation, main, fact),
+            evidence=validation.evidence,
+            missing_reasons=validation.missing_reasons,
+        ), list(invalid_by_id.values())
+    tier = preferred[0][2]
+    candidates = tuple(item[3] for item in preferred)
+    return NoteTargetSelection(
+        note_fact=None,
+        candidate_facts=candidates,
+        basis=tier,
+        reason_code=MULTIPLE_TARGETS,
+        evidence=preferred[0][4].evidence,
+        missing_reasons=("multiple_note_candidates",),
+    ), list(invalid_by_id.values())
+
+
 def select_note_target(
     main: AmountFact,
     reference: NoteReferenceResolution,
@@ -471,6 +782,7 @@ def select_note_target(
     )
     invalid: list[tuple[AmountFact, NoteTargetValidation]] = []
     linked_invalid: list[tuple[AmountFact, NoteTargetValidation]] = []
+    path_candidates: list[AmountFact] = []
     if reference_index is not None and reference.parent_reference:
         path_key = (reference.parent_reference, reference.child_reference)
         path_candidates = list(reference_index.get(path_key, ()))
@@ -523,10 +835,12 @@ def select_note_target(
         str(main.currency or ""),
         str(main.unit or ""),
     )
-    tiers: list[tuple[str, list[AmountFact]]] = [
-        ("exact_key", list(exact.get(exact_key, [])) if concept_known else []),
-        ("loose_key", list(loose.get(loose_key, [])) if concept_known else []),
-    ]
+    tiers: list[tuple[str, list[AmountFact]]] = []
+    if concept_known:
+        tiers.extend((
+            ("exact_key", list(exact.get(exact_key, []))),
+            ("loose_key", list(loose.get(loose_key, []))),
+        ))
     if not reference.child_reference:
         parent_key = (
             reference.parent_reference,
@@ -538,38 +852,23 @@ def select_note_target(
         )
         tiers.append(("parent_loose_key", list(parent_loose.get(parent_key, []))))
 
+    normalized_tiers: list[tuple[str, list[AmountFact]]] = []
     for tier, candidates in tiers:
         filtered = _family_candidates(
             candidates, family_by_fact_id, target_families,
         )
-        selection, tier_invalid = _selection_from_tier(main, filtered, tier=tier)
-        invalid.extend(tier_invalid)
-        if selection is not None:
-            return selection
+        normalized_tiers.append((tier, filtered))
 
     if reference_index is not None and reference.parent_reference:
-        path_key = (
-            reference.parent_reference,
-            reference.child_reference,
-        )
-        path_candidates = [
-            fact for fact in reference_index.get(path_key, ())
-        ]
-        if not reference.child_reference:
-            path_candidates = [
-                fact for fact in reference_index.get(
-                    (reference.parent_reference, ""), (),
-                )
-            ]
         filtered = _family_candidates(
             path_candidates, family_by_fact_id, target_families,
         )
-        selection, tier_invalid = _selection_from_tier(
-            main, filtered, tier="reference_path",
-        )
-        invalid.extend(tier_invalid)
-        if selection is not None:
-            return selection
+        normalized_tiers.append(("reference_path", filtered))
+
+    selection, tier_invalid = _selection_across_tiers(main, normalized_tiers)
+    invalid.extend(tier_invalid)
+    if selection is not None:
+        return selection
 
     diagnostic_rows = list(linked_invalid) + list(invalid)
     diagnostics = _dedupe_facts([fact for fact, _ in diagnostic_rows])
@@ -622,13 +921,25 @@ def compare_note_target(
     if note_fact is None or not _validate_note_target(main, note_fact).valid:
         return NoteComparisonResult("not_verifiable", None)
     multiplier = Decimal("1")
+    presentation_rule = ""
+    matched_link = False
     for link in _evidence(note_fact).get("note_links") or []:
         if str(link.get("main_fact_id") or "") == main.id:
             multiplier = Decimal(str(link.get("source_multiplier") or "1"))
+            presentation_rule = str(link.get("presentation_rule") or "")
+            matched_link = True
             break
+    if not matched_link and main.value * note_fact.value < 0:
+        multiplier = Decimal("-1")
+        presentation_rule = "generic_opposite_sign"
     difference = note_fact.value * multiplier - main.value
     status = "passed" if abs(difference) <= DEFAULT_TOLERANCE else "failed"
-    return NoteComparisonResult(status, difference)
+    return NoteComparisonResult(
+        status,
+        difference,
+        source_multiplier=multiplier,
+        presentation_rule=presentation_rule,
+    )
 
 
 def _binding_gap(subreason: str, details: list[str]) -> NoteGapResult:

@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
-from audit_core.note_refs import parse_reference
+from audit_core.note_refs import identity_label, parse_reference
 
 
 TARGET_MOVEMENT_MARKERS = (
@@ -16,10 +16,30 @@ TERMINAL_LABELS = {
     "净额", "账面价值", "账面净值", "期末余额", "年末余额",
     "合计", "小计", "本期合计", "本年合计",
 }
+_STOP_WORDS = {
+    "a", "an", "and", "as", "at", "by", "for", "from", "in", "of",
+    "on", "or", "the", "to", "with",
+}
 
 
 def _compact(value) -> str:
     return re.sub(r"[\s\u1160\uffa0\ufff0\u200b]+", "", str(value or ""))
+
+
+def _normalized_identity_title(value) -> str:
+    text = _compact(identity_label(value))
+    text = re.sub(
+        r"^(?:附注|附註)?(?:\d{1,3}(?:\.\d+)*|[一二三四五六七八九十百]+)[.．、]?",
+        "",
+        text,
+    )
+    text = re.sub(
+        r"(?:[（(](?:续|續|continued)[）)]|-?continued)$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return text.strip(":：-—_")
 
 
 def _period_key(fact) -> tuple[str, str, str, str, str]:
@@ -33,15 +53,51 @@ def _period_key(fact) -> tuple[str, str, str, str, str]:
     )
 
 
+def _semantic_tokens(value) -> set[str]:
+    text = re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold())
+    return {
+        token for token in text.split()
+        if len(token) >= 2 and token not in _STOP_WORDS
+    }
+
+
+def _column_header_bonus(main_label: str, headers) -> int:
+    main_tokens = _semantic_tokens(main_label)
+    if len(main_tokens) < 2:
+        return 0
+    best = 0
+    for header in headers or []:
+        header_tokens = _semantic_tokens(header)
+        if len(header_tokens) < 2:
+            continue
+        overlap = len(main_tokens & header_tokens) / len(header_tokens)
+        if overlap >= 0.6:
+            best = max(best, round(overlap * 6))
+    return best
+
+
+def _embedded_detail_in_adjustment_group(main_label: str, note_label: str, fact) -> bool:
+    evidence = dict(fact.evidence or {})
+    if fact.measure_role != "note_detail" or not evidence.get("row_group_has_adjustments"):
+        return False
+    if not main_label or not note_label or main_label == note_label:
+        return False
+    return main_label in note_label and not note_label.startswith(main_label)
+
+
 def target_label_matches(main, fact) -> bool:
     main_evidence = dict(main.evidence or {})
     note_evidence = dict(fact.evidence or {})
-    main_label = _compact(main_evidence.get("raw_label") or main.concept_id)
+    main_label = _compact(identity_label(
+        main_evidence.get("raw_label") or main.concept_id
+    )).casefold()
     note_label = _compact(
         note_evidence.get("raw_label")
         or note_evidence.get("standard_label")
         or fact.concept_id
-    )
+    ).casefold()
+    if _embedded_detail_in_adjustment_group(main_label, note_label, fact):
+        return False
     if not main_label or not note_label:
         return False
     if main_label == note_label:
@@ -61,35 +117,120 @@ def target_label_matches(main, fact) -> bool:
 
 def target_score(main, fact) -> int:
     evidence = dict(fact.evidence or {})
-    main_label = _compact((main.evidence or {}).get("raw_label") or main.concept_id)
-    table_title = _compact(evidence.get("table_title") or "")
+    main_label = _compact(identity_label(
+        (main.evidence or {}).get("raw_label") or main.concept_id
+    )).casefold()
+    table_title = _compact(evidence.get("table_title") or "").casefold()
+    normalized_table_title = _normalized_identity_title(table_title)
     note_label = _compact(
         evidence.get("raw_label")
         or evidence.get("standard_label")
         or fact.concept_id
+    ).casefold()
+    if _embedded_detail_in_adjustment_group(main_label, note_label, fact):
+        return 0
+    column_text = _compact(" ".join(
+        str(value or "") for value in evidence.get("column_headers") or []
+    )).casefold()
+    column_header_bonus = _column_header_bonus(
+        str((main.evidence or {}).get("raw_label") or main.concept_id or ""),
+        evidence.get("column_headers") or [],
     )
     score = 0
     if fact.measure_role == "note_total":
-        score += 100
-    if str(evidence.get("role_basis") or "") == "single_row_note_table":
-        score += 90
-    if fact.concept_id == main.concept_id:
         score += 60
-    if target_label_matches(main, fact):
+    if str(evidence.get("role_basis") or "") == "single_row_note_table":
+        score += 80
+    if fact.concept_id == main.concept_id:
         score += 50
-    if main_label and table_title and main_label == table_title:
-        score += 30
     if note_label == main_label:
-        score += 20
-    if note_label in TERMINAL_LABELS:
+        score += 180
+    elif main_label and main_label in note_label:
+        score += 130
+    elif (
+        note_label
+        and note_label in main_label
+        and main_label.startswith(note_label)
+    ):
+        score += 100
+    elif target_label_matches(main, fact):
+        score += 50
+    title_exact = bool(
+        main_label and normalized_table_title
+        and main_label == normalized_table_title
+    )
+    title_contains = bool(
+        main_label and normalized_table_title
+        and main_label in normalized_table_title
+    )
+    if title_exact:
+        score += 100
+    elif title_contains:
         score += 40
+    if title_exact and fact.measure_role == "note_total":
+        score += 150
+    if note_label in TERMINAL_LABELS:
+        score += 20
     elif note_label == "公允价值":
-        score += 10
+        score += 5
+    is_nested_or_continuation = bool(
+        str(evidence.get("note_subtitle") or "").strip()
+        or evidence.get("table_continuation")
+        or table_title.casefold().endswith(("(续)", "（续）", "continued"))
+    )
+    score += -50 if is_nested_or_continuation else 20
+    score += column_header_bonus
+    if re.search(
+        r"净额|账面价值|账面净值|carryingamount|netbook",
+        column_text,
+    ):
+        score += 30
+    if re.search(
+        r"账面余额|坏账准备|比例|占比|%|percent|gross|公允价值|fairvalue",
+        column_text,
+    ):
+        score -= 20
     if any(
         marker in note_label and marker not in main_label
         for marker in TARGET_MOVEMENT_MARKERS
     ):
         score -= 100
+    if getattr(main.period, "kind", "") == "as_of":
+        context_text = _compact(
+            f"{evidence.get('parent_label') or ''}"
+            f"{evidence.get('raw_label') or ''}"
+        ).casefold()
+        row_text = _compact(evidence.get("raw_label")).casefold()
+        parent_text = _compact(evidence.get("parent_label")).casefold()
+        period_end = bool(re.search(
+            r"12月31日|31december|年末|期末|endofyear|yearend|"
+            r"closing|ending",
+            context_text,
+        ))
+        is_net = bool(
+            re.search(
+            r"列示净额|净额|账面价值|账面净值|"
+            r"carryingamount|netbook|netamount|netcarrying",
+            context_text,
+        ) or re.search(
+            r"^(?:net|netdeferred|netbook|netamount|netcarrying|"
+            r"carryingamount)",
+            row_text,
+        ) or re.search(
+            r"^(?:net|netbook|carryingamount)",
+            parent_text,
+        ))
+        if is_net and period_end:
+            score += 220
+        elif is_net:
+            score += 200
+        elif period_end:
+            score += 80
+        elif re.search(
+            r"1月1日|1january|年初|期初|opening|beginning|累计折旧",
+            context_text,
+        ):
+            score -= 50
     return score
 
 
