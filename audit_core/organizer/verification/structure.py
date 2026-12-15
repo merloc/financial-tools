@@ -28,7 +28,6 @@ from ..table_family_index import build_families as _build_families
 from ..table_relation_checks import (
     build_parent_children,
     component_fact_ids,
-    fact_column_key,
     fact_dimension_state,
     fact_physical_column_key,
 )
@@ -142,14 +141,38 @@ def _same_formula_column(
     facts: list[AmountFact],
 ) -> list[AmountFact]:
     physical = fact_physical_column_key(total)
-    key = fact_column_key(total)
     return [
         fact for fact in facts
         if fact.id != total.id
         and fact_readiness(fact).structure_ready
         and fact_physical_column_key(fact) == physical
-        and fact_column_key(fact) == key
+        and str(fact.scope or "unknown") == str(total.scope or "unknown")
+        and str(fact.currency or "") == str(total.currency or "")
+        and str(fact.unit or "") == str(total.unit or "")
     ]
+
+
+def _formula_dimension_state(
+    facts: list[AmountFact],
+) -> tuple[str, tuple[str, ...]]:
+    missing: list[str] = []
+    for name in ("scope", "currency", "unit"):
+        values = {
+            str(getattr(fact, name) or "")
+            for fact in facts
+            if str(getattr(fact, name) or "")
+        }
+        if len(values) > 1:
+            return "conflict", tuple(missing)
+        if any(
+            not str(getattr(fact, name) or "")
+            or (name == "scope" and fact.scope == "unknown")
+            for fact in facts
+        ):
+            missing.append(name)
+    if missing:
+        return "unknown", tuple(dict.fromkeys(missing))
+    return "matched", ()
 
 
 def _find_exact_fact(
@@ -876,9 +899,14 @@ def _build_structural_total_analysis(
                 component_coefficients = tuple(
                     Decimal("1") for _fact in components
                 )
-            dimension_status, dimension_unknown = fact_dimension_state(
-                [total, *components]
-            )
+            if component_source == "formula":
+                dimension_status, dimension_unknown = (
+                    _formula_dimension_state([total, *components])
+                )
+            else:
+                dimension_status, dimension_unknown = fact_dimension_state(
+                    [total, *components]
+                )
             if dimension_status == "conflict":
                 component_ids = []
                 components = ()

@@ -174,6 +174,36 @@ class StructuralEvaluationTests(unittest.TestCase):
         self.assertEqual("passed", check.status)
         self.assertEqual(Decimal("40"), check.calculated)
 
+    def test_cash_ending_balance_formula_allows_flow_and_as_of_components(self):
+        net = fact(
+            "net", "现金及现金等价物净增加额", 20,
+            statement="现金流量表", row=1,
+        )
+        opening = replace(
+            fact(
+                "opening", "加：期初现金及现金等价物余额", 80,
+                statement="现金流量表", row=2,
+            ),
+            period=Period("as_of", as_of="2024-12-31"),
+        )
+        ending = replace(
+            fact(
+                "ending", "期末现金及现金等价物余额", 100,
+                statement="现金流量表", row=3, role="total",
+            ),
+            period=Period("as_of", as_of="2025-12-31"),
+        )
+
+        evaluation = build_structural_evaluation(
+            FactBook(FactCollection([net, opening, ending])),
+        )
+        check = evaluation.main_total_checks[0]
+
+        self.assertEqual("formula", check.component_source)
+        self.assertEqual("ending_cash_balance", check.inference_reason)
+        self.assertEqual("passed", check.status)
+        self.assertEqual(Decimal("100"), check.calculated)
+
     def test_equity_statement_is_not_forced_into_vertical_sum_checks(self):
         facts = [
             fact(
