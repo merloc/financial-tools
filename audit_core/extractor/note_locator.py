@@ -26,8 +26,10 @@ NOTE_CHAPTER = re.compile(
 NOTE_CHAPTER_MARKERS = (
     "财务报表附注", "財務報表附註", "财务报表项目附注",
 )
-CHAPTER_STOP_MARKERS = (
-    "财务报表补充资料", "財務報表補充資料", "补充资料", "補充資料",
+NOTE_SUPPLEMENT_CHAPTER = re.compile(
+    r"^(?:(?:19|20)\d{2}年度)?"
+    r"(?:(?:[一二三四五六七八九十百]+|\d{1,3})[、.．])?"
+    r"(?:财务报表补充资料|財務報表補充資料|补充资料|補充資料)$"
 )
 
 
@@ -105,9 +107,8 @@ def _is_chapter_start(page: Any) -> bool:
 def _is_chapter_stop(page: Any) -> bool:
     lines = _page_lines(page)[:30]
     return any(
-        marker in normalize_text(line)
+        NOTE_SUPPLEMENT_CHAPTER.fullmatch(normalize_text(line))
         for line in lines
-        for marker in CHAPTER_STOP_MARKERS
     )
 
 

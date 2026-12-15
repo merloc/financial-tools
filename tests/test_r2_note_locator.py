@@ -50,6 +50,37 @@ def _main(note_reference):
 
 
 class R2NoteLocatorTests(unittest.TestCase):
+    def test_note_heading_cash_flow_supplement_does_not_end_note_chapter(self):
+        pages = [
+            _page(
+                100,
+                "2024年度财务报表附注\n"
+                "十一、 合并财务报表项目附注\n"
+                "1. 货币资金",
+            ),
+            _page(
+                101,
+                "2024年度财务报表附注（续）\n"
+                "52. 现金流量表补充资料\n"
+                "将净利润调节为经营活动现金流量",
+            ),
+            _page(
+                102,
+                "2024年度财务报表附注（续）\n"
+                "十七、 主要外币货币性项目",
+            ),
+            _page(103, "2024年度补充资料\n一、 扣除非经常性损益后的净利润"),
+        ]
+
+        discovery = resolve_note_pages(
+            pages=pages,
+            main_facts=[],
+            navigation={"targets": []},
+        )
+
+        self.assertEqual([100, 101, 102], discovery.pages)
+        self.assertEqual("explicit_note_chapter", discovery.range_source)
+
     def test_numbered_note_chapter_excludes_preceding_main_statement_pages(self):
         pages = [
             _page(
