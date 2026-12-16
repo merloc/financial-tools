@@ -415,6 +415,7 @@ def render(run_dir: Path) -> str:
         ((manifest.get("run_parameters") or {}).get("execution") or {})
     )
     ocr_enabled = execution.get("ocr_enabled")
+    execution_note = str(manifest.get("execution_note") or "").strip()
     ocr_runtime = dict(manifest.get("ocr_runtime") or {})
     ocr_version = str(ocr_runtime.get("version") or "未知")
     ocr_languages = "、".join(
@@ -474,6 +475,7 @@ def render(run_dir: Path) -> str:
         f"- 输入目录：`{report.get('input_root', '')}`",
         f"- 运行耗时：{report.get('duration_seconds', 0):.1f} 秒",
         f"- 产物目录：`{run_dir}`",
+        *([f"- 执行说明：{execution_note}"] if execution_note else []),
         f"- 回归方式：{ocr_description}。",
         "",
         "统计口径：",

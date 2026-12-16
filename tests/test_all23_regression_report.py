@@ -16,6 +16,7 @@ def _write_run(
     reports = run_dir / "reports"
     reports.mkdir(parents=True)
     manifest = {
+        "execution_note": "分段串行执行",
         "run_parameters": {
             "execution": {"ocr_enabled": ocr_enabled},
         },
@@ -100,6 +101,7 @@ class All23RegressionReportTests(unittest.TestCase):
 
         self.assertIn("L1/L2/L3 OCR 回归统计", text)
         self.assertIn("启用 OCR（`ocr_enabled=true`；Tesseract 4.1.1", text)
+        self.assertIn("- 执行说明：分段串行执行", text)
         self.assertIn("1/2 完成，1 未完成", text)
         self.assertIn("## 三、OCR 执行情况", text)
         self.assertIn("计划 OCR 7 页，实际 OCR 5 页，接受 4 页，新增数字 12 个", text)
