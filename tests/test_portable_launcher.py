@@ -59,6 +59,8 @@ class PortableLauncherTests(unittest.TestCase):
         text = assembly.decode("ascii")
         self.assertIn('copy /Y /B "Pkg.zip.part.001"+"Pkg.zip.part.002"', text)
         self.assertIn(r"%STAGE%\runtime\python.exe", text)
+        self.assertIn(r"%STAGE%\runtime\python311.dll", text)
+        self.assertIn(r"%APP%\runtime\python311._pth", text)
         self.assertIn("Expand-Archive", text)
         self.assertNotIn("System.IO.File]::OpenRead", text)
         start_text = start.decode("ascii")

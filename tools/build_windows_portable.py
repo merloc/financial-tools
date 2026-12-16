@@ -258,8 +258,14 @@ if errorlevel 1 goto :failed
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath '%ZIP%' -Algorithm SHA256).Hash.ToLower(); if ($actual -ne '__ARCHIVE_SHA__') { Write-Host 'Package checksum mismatch.'; exit 1 }"
 if errorlevel 1 goto :failed
 
-if exist "%APP%\\runtime\\python.exe" if exist "%APP%\\portable_start.py" goto :start_app
+if not exist "%APP%\\runtime\\python.exe" goto :extract
+if not exist "%APP%\\runtime\\python311.dll" goto :extract
+if not exist "%APP%\\runtime\\python311.zip" goto :extract
+if not exist "%APP%\\runtime\\python311._pth" goto :extract
+if not exist "%APP%\\portable_start.py" goto :extract
+goto :start_app
 
+:extract
 echo Extracting package...
 if exist "%STAGE%" rmdir /S /Q "%STAGE%"
 mkdir "%STAGE%"
@@ -269,21 +275,35 @@ if exist "%SystemRoot%\\System32\\tar.exe" (
 ) else (
   powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
 )
-if not exist "%STAGE%\\runtime\\python.exe" (
-  echo Retrying extraction with PowerShell...
-  rmdir /S /Q "%STAGE%"
-  mkdir "%STAGE%"
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
-)
+if not exist "%STAGE%\\runtime\\python.exe" goto :powershell_extract
+if not exist "%STAGE%\\runtime\\python311.dll" goto :powershell_extract
+if not exist "%STAGE%\\runtime\\python311.zip" goto :powershell_extract
+if not exist "%STAGE%\\runtime\\python311._pth" goto :powershell_extract
+if not exist "%STAGE%\\portable_start.py" goto :failed
+goto :stage_ready
+
+:powershell_extract
+echo Retrying extraction with PowerShell...
+if exist "%STAGE%" rmdir /S /Q "%STAGE%"
+mkdir "%STAGE%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
+if errorlevel 1 goto :failed
 if not exist "%STAGE%\\runtime\\python.exe" goto :failed
+if not exist "%STAGE%\\runtime\\python311.dll" goto :failed
+if not exist "%STAGE%\\runtime\\python311.zip" goto :failed
+if not exist "%STAGE%\\runtime\\python311._pth" goto :failed
 if not exist "%STAGE%\\portable_start.py" goto :failed
 
+:stage_ready
 if exist "%APP%" rmdir /S /Q "%APP%"
 move "%STAGE%" "%APP%" >nul
 if errorlevel 1 goto :failed
 
 :start_app
 if not exist "%APP%\\runtime\\python.exe" goto :failed
+if not exist "%APP%\\runtime\\python311.dll" goto :failed
+if not exist "%APP%\\runtime\\python311.zip" goto :failed
+if not exist "%APP%\\runtime\\python311._pth" goto :failed
 if not exist "%APP%\\portable_start.py" goto :failed
 call "%APP%\\Start.bat"
 exit /b %errorlevel%
