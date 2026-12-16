@@ -216,7 +216,13 @@ def _split_archive(
     return parts
 
 
-def _write_assembly(output: Path, package_name: str, archive_sha: str) -> None:
+def _write_assembly(
+    output: Path,
+    package_name: str,
+    archive_sha: str,
+    part_names: list[str],
+) -> None:
+    part_args = "+".join(f'"{name}"' for name in part_names)
     assembly = """@echo off
 setlocal
 chcp 65001 >nul
@@ -226,15 +232,15 @@ set "ZIP=%BASE%.zip"
 set "APP=%BASE%"
 
 echo Joining package parts...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$base='%BASE%'; $parts=@(Get-ChildItem -LiteralPath '%~dp0' -Filter ($base+'.zip.part.*') -File | Sort-Object Name); if($parts.Count -lt 1){throw 'Package parts not found.'}; for($i=0;$i -lt $parts.Count;$i++){$expected=$base+'.zip.part.'+('{0:D3}' -f ($i+1)); if($parts[$i].Name -ne $expected){throw 'Package part numbering is incomplete.'}}; $out=[IO.File]::Create((Join-Path '%~dp0' ($base+'.zip'))); try{foreach($part in $parts){$input=[IO.File]::OpenRead($part.FullName); try{$input.CopyTo($out)} finally{$input.Dispose()}}} finally{$out.Dispose()}}"
+copy /Y /B __PART_ARGS__ "%ZIP%" >nul
 if errorlevel 1 goto :failed
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath (Join-Path '%~dp0' ('%BASE%.zip')) -Algorithm SHA256).Hash.ToLower(); if($actual -ne '__ARCHIVE_SHA__'){throw 'Package checksum mismatch.'}"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath '%ZIP%' -Algorithm SHA256).Hash.ToLower(); if ($actual -ne '__ARCHIVE_SHA__') { Write-Host 'Package checksum mismatch.'; exit 1 }"
 if errorlevel 1 goto :failed
 
 if not exist "%APP%\\Start.bat" (
   echo Extracting package...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath (Join-Path '%~dp0' ('%BASE%.zip')) -DestinationPath (Join-Path '%~dp0' '%APP%') -Force"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%APP%' -Force"
   if errorlevel 1 goto :failed
 )
 
@@ -249,6 +255,7 @@ exit /b 1
 """
     assembly = assembly.replace("__PACKAGE_NAME__", package_name)
     assembly = assembly.replace("__ARCHIVE_SHA__", archive_sha.lower())
+    assembly = assembly.replace("__PART_ARGS__", part_args)
     (output / "AssembleAndStart.bat").write_text(assembly, encoding="ascii")
 
 
@@ -286,7 +293,12 @@ def main() -> int:
         archive_sha = _sha256(archive)
         parts = _split_archive(archive, output, package_name, args.part_size)
 
-    _write_assembly(output, package_name, archive_sha)
+    _write_assembly(
+        output,
+        package_name,
+        archive_sha,
+        [part.name for part in sorted(parts)],
+    )
     (output / f"{package_name}.zip.sha256").write_text(
         archive_sha + "\n", encoding="ascii",
     )
