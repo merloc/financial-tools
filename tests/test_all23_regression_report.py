@@ -70,7 +70,7 @@ def _write_run(
     artifact.mkdir(parents=True)
     (artifact / "r2_summary.json").write_text(
         json.dumps({
-            "source_name": "pdf/a.pdf",
+            "source_name": "a.pdf",
             "main_table_count": 1,
             "verified_main_table_count": 1,
             "total_fact_count": 3,
@@ -103,6 +103,10 @@ class All23RegressionReportTests(unittest.TestCase):
         self.assertIn("启用 OCR（`ocr_enabled=true`；Tesseract 4.1.1", text)
         self.assertIn("- 执行说明：分段串行执行", text)
         self.assertIn("1/2 完成，1 未完成", text)
+        self.assertIn(
+            "| L1 主表内部 | 2 | 1 | 1 | 0 | 1 | 0 | 0 | 50.0% | 100.0% |",
+            text,
+        )
         self.assertIn("## 三、OCR 执行情况", text)
         self.assertIn("计划 OCR 7 页，实际 OCR 5 页，接受 4 页，新增数字 12 个", text)
         self.assertIn("| pdf/a.pdf | done | 10 | 7 | 5 | 4 | 12 | 1 | 5.0 |", text)

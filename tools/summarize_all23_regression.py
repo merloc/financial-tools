@@ -149,6 +149,17 @@ def _record(run_dir: Path) -> list[dict[str, Any]]:
     for item in file_results:
         name = str(item.get("relative_path") or "")
         record = by_path.get(name)
+        if record is None and name:
+            matches = [
+                key for key in by_path
+                if key == name
+                or key.endswith("/" + name)
+                or name.endswith("/" + key)
+            ]
+            if len(matches) == 1:
+                record = by_path.pop(matches[0])
+                record["file"] = name
+                by_path[name] = record
         if record is None:
             record = {
                 "file": name,
