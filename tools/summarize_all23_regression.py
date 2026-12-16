@@ -27,6 +27,22 @@ def _rate(numerator: int, denominator: int) -> str:
     return f"{numerator / denominator:.1%}"
 
 
+def _empty_levels() -> dict[str, dict[str, int]]:
+    return {
+        level: {
+            "candidate": 0,
+            "executed": 0,
+            "passed": 0,
+            "failed": 0,
+            "not_verifiable": 0,
+            "ambiguous": 0,
+            "not_applicable": 0,
+            "conserved": 0,
+        }
+        for level, _domain, _label in LEVELS
+    }
+
+
 def _level_metrics(summary: dict[str, Any], domain: str) -> dict[str, int]:
     raw = dict((summary.get("state_domains") or {}).get(domain) or {})
     candidate = _integer(raw.get("candidate"))
@@ -134,12 +150,23 @@ def _record(run_dir: Path) -> list[dict[str, Any]]:
         name = str(item.get("relative_path") or "")
         record = by_path.get(name)
         if record is None:
-            continue
+            record = {
+                "file": name,
+                "main_table_count": 0,
+                "verified_main_table_count": 0,
+                "fact_count": 0,
+                "levels": _empty_levels(),
+            }
+            by_path[name] = record
         metrics = dict(item.get("metrics") or {})
         record["pages"] = _integer(item.get("page_count"))
         record["status"] = str(item.get("status") or "")
+        record["duration_seconds"] = float(item.get("duration_seconds") or 0.0)
         record["check_count"] = _integer(metrics.get("check_count"))
+        record["ocr_pages"] = _integer(metrics.get("ocr_pages"))
         record["ocr_attempted_pages"] = _integer(metrics.get("ocr_attempted_pages"))
+        record["ocr_accepted_pages"] = _integer(metrics.get("ocr_accepted_pages"))
+        record["ocr_numeric_gain"] = _integer(metrics.get("ocr_numeric_gain"))
         record["unreadable_pages"] = _integer(metrics.get("unreadable_pages"))
     return sorted(by_path.values(), key=lambda item: item["file"])
 
@@ -304,22 +331,150 @@ def _attention(records: list[dict[str, Any]]) -> list[str]:
     return zero_candidates, failures
 
 
+def _ocr_table(records: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "| 年报 | 状态 | 页数 | OCR 计划页 | 实际 OCR 页 | OCR 接受页 | OCR 数字增量 | 不可读页 | 处理耗时（秒） |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    total = {
+        "pages": 0,
+        "planned": 0,
+        "actual": 0,
+        "accepted": 0,
+        "gain": 0,
+        "unreadable": 0,
+        "duration": 0.0,
+    }
+    for item in records:
+        values = (
+            item.get("pages", 0),
+            item.get("ocr_attempted_pages", 0),
+            item.get("ocr_pages", 0),
+            item.get("ocr_accepted_pages", 0),
+            item.get("ocr_numeric_gain", 0),
+            item.get("unreadable_pages", 0),
+        )
+        total["pages"] += values[0]
+        total["planned"] += values[1]
+        total["actual"] += values[2]
+        total["accepted"] += values[3]
+        total["gain"] += values[4]
+        total["unreadable"] += values[5]
+        total["duration"] += float(item.get("duration_seconds") or 0.0)
+        lines.append(
+            "| "
+            + " | ".join((
+                item["file"],
+                str(item.get("status") or ""),
+                str(values[0]),
+                str(values[1]),
+                str(values[2]),
+                str(values[3]),
+                str(values[4]),
+                str(values[5]),
+                f"{float(item.get('duration_seconds') or 0.0):.1f}",
+            ))
+            + " |"
+        )
+    lines.append(
+        "| "
+        + " | ".join((
+            "合计",
+            "",
+            str(total["pages"]),
+            str(total["planned"]),
+            str(total["actual"]),
+            str(total["accepted"]),
+            str(total["gain"]),
+            str(total["unreadable"]),
+            f"{total['duration']:.1f}",
+        ))
+        + " |"
+    )
+    return lines
+
+
+def _manifest(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "manifest.json"
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def render(run_dir: Path) -> str:
     batch = json.loads(
         (run_dir / "reports" / "batch_summary.json").read_text(encoding="utf-8")
     )
     report = dict(batch.get("report") or {})
+    manifest = _manifest(run_dir)
+    execution = dict(
+        ((manifest.get("run_parameters") or {}).get("execution") or {})
+    )
+    ocr_enabled = execution.get("ocr_enabled")
+    ocr_runtime = dict(manifest.get("ocr_runtime") or {})
+    ocr_version = str(ocr_runtime.get("version") or "未知")
+    ocr_languages = "、".join(
+        str(item) for item in (ocr_runtime.get("languages") or ())
+    ) or "未检测"
     records = _record(run_dir)
     zero_lines, failure_lines = _attention(records)
+    completed = sum(item.get("status") == "done" for item in records)
+    incomplete = len(records) - completed
+    if ocr_enabled is True:
+        ocr_description = (
+            f"启用 OCR（`ocr_enabled=true`；Tesseract {ocr_version}；"
+            f"语言 {ocr_languages}）"
+        )
+        title = "# 全 23 份年报 L1/L2/L3 OCR 回归统计"
+        ocr_boundary = [
+            "- 本次按当前生产配置启用 OCR，扫描版 PDF 和缺数区域按 OCR 计划执行。",
+            "- OCR 未命中、低置信或超过预算的区域仍可能保留为不可核对。",
+            "- 该结果代表启用 OCR 补证后的全量生产链表现。",
+        ]
+    elif ocr_enabled is False:
+        ocr_description = "文本层回归，显式禁用 OCR（`ocr_enabled=false`）"
+        title = "# 全 23 份年报 L1/L2/L3 回归统计"
+        ocr_boundary = [
+            "- 本次明确禁用 OCR，因此扫描版 PDF、纯图片表格或无法从文本层恢复的报表可能表现为候选为 0 或完成率偏低。",
+            "- 该结果只衡量文本层生产链，不代表启用 OCR 后的业务结果。",
+        ]
+    else:
+        ocr_description = "未在 manifest 中记录 OCR 开关"
+        title = "# 全 23 份年报 L1/L2/L3 回归统计"
+        ocr_boundary = [
+            "- 批次清单未记录 `ocr_enabled`，无法确认本次是否启用了 OCR。",
+        ]
+    planned = sum(item.get("ocr_attempted_pages", 0) for item in records)
+    actual = sum(item.get("ocr_pages", 0) for item in records)
+    accepted = sum(item.get("ocr_accepted_pages", 0) for item in records)
+    numeric_gain = sum(item.get("ocr_numeric_gain", 0) for item in records)
+    unreadable = sum(item.get("unreadable_pages", 0) for item in records)
+    if ocr_enabled is True:
+        ocr_summary = (
+            f"本次计划 OCR {planned} 页，实际 OCR {actual} 页，"
+            f"接受 {accepted} 页，新增数字 {numeric_gain} 个，"
+            f"不可读 {unreadable} 页。"
+        )
+    elif ocr_enabled is False:
+        ocr_summary = (
+            f"本次禁用 OCR；计划标记 {planned} 页，实际 OCR {actual} 页，"
+            f"不可读 {unreadable} 页。"
+        )
+    else:
+        ocr_summary = "批次清单未记录 OCR 开关，无法判断 OCR 的执行状态。"
     lines = [
-        "# 全 23 份年报 L1/L2/L3 回归统计",
+        title,
         "",
         f"- 批次：`{report.get('run_id', '')}`",
-        f"- 状态：{report.get('status', '')}，{len(records)}/23 完成，0 失败",
+        f"- 状态：{report.get('status', '')}，{completed}/{len(records)} 完成，{incomplete} 未完成",
         f"- 输入目录：`{report.get('input_root', '')}`",
         f"- 运行耗时：{report.get('duration_seconds', 0):.1f} 秒",
         f"- 产物目录：`{run_dir}`",
-        "- 回归方式：文本层回归，显式禁用 OCR（`--no-ocr` + 无 Tesseract 运行环境）。",
+        f"- 回归方式：{ocr_description}。",
         "",
         "统计口径：",
         "",
@@ -337,19 +492,25 @@ def render(run_dir: Path) -> str:
         "",
         *_aggregate_table(records),
         "",
-        "## 三、L1 主表内部明细",
+        "## 三、OCR 执行情况",
+        "",
+        ocr_summary,
+        "",
+        *_ocr_table(records),
+        "",
+        "## 四、L1 主表内部明细",
         "",
         *_level_table(records, "L1"),
         "",
-        "## 四、L2 主表到附注明细",
+        "## 五、L2 主表到附注明细",
         "",
         *_level_table(records, "L2"),
         "",
-        "## 五、L3 附注内部明细",
+        "## 六、L3 附注内部明细",
         "",
         *_level_table(records, "L3"),
         "",
-        "## 六、重点说明",
+        "## 七、重点说明",
         "",
         "### 无候选或部分层级无候选",
         "",
@@ -359,10 +520,9 @@ def render(run_dir: Path) -> str:
         "",
         *(failure_lines or ["- 无"]),
         "",
-        "### 文本层回归边界",
+        "### OCR 回归边界",
         "",
-        "- 本次明确禁用 OCR，因此扫描版 PDF、纯图片表格或无法从文本层恢复的报表可能表现为候选为 0 或完成率偏低。",
-        "- 该结果用于衡量当前文本层生产链的 L1/L2/L3 完成情况，不代表已进行 OCR 补证后的上限。",
+        *ocr_boundary,
         "",
     ]
     return "\n".join(lines)
