@@ -344,7 +344,7 @@ def _attention(records: list[dict[str, Any]]) -> list[str]:
 
 def _ocr_table(records: list[dict[str, Any]]) -> list[str]:
     lines = [
-        "| 年报 | 状态 | 页数 | OCR 计划页 | 实际 OCR 页 | OCR 接受页 | OCR 数字增量 | 不可读页 | 处理耗时（秒） |",
+        "| 年报 | 状态 | 页数 | OCR 计划页 | 实际 OCR 页 | OCR 接受目标 | OCR 数字增量 | 不可读页 | 处理耗时（秒） |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     total = {
@@ -429,6 +429,12 @@ def render(run_dir: Path) -> str:
     execution_note = str(manifest.get("execution_note") or "").strip()
     ocr_runtime = dict(manifest.get("ocr_runtime") or {})
     ocr_version = str(ocr_runtime.get("version") or "未知")
+    if ocr_version.lower() == "未知":
+        ocr_version_label = "Tesseract 版本未知"
+    elif ocr_version.lower().startswith("tesseract "):
+        ocr_version_label = "Tesseract " + ocr_version.split(maxsplit=1)[1]
+    else:
+        ocr_version_label = f"Tesseract {ocr_version}"
     ocr_languages = "、".join(
         str(item) for item in (ocr_runtime.get("languages") or ())
     ) or "未检测"
@@ -438,12 +444,13 @@ def render(run_dir: Path) -> str:
     incomplete = len(records) - completed
     if ocr_enabled is True:
         ocr_description = (
-            f"启用 OCR（`ocr_enabled=true`；Tesseract {ocr_version}；"
+            f"启用 OCR（`ocr_enabled=true`；{ocr_version_label}；"
             f"语言 {ocr_languages}）"
         )
         title = "# 全 23 份年报 L1/L2/L3 OCR 回归统计"
         ocr_boundary = [
             "- 本次按当前生产配置启用 OCR，扫描版 PDF 和缺数区域按 OCR 计划执行。",
+            "- “OCR 接受目标”按已接受尝试/目标计数，同一页可能产生多个目标，因此可能高于实际 OCR 页数。",
             "- OCR 未命中、低置信或超过预算的区域仍可能保留为不可核对。",
             "- 该结果代表启用 OCR 补证后的全量生产链表现。",
         ]
@@ -468,7 +475,7 @@ def render(run_dir: Path) -> str:
     if ocr_enabled is True:
         ocr_summary = (
             f"本次计划 OCR {planned} 页，实际 OCR {actual} 页，"
-            f"接受 {accepted} 页，新增数字 {numeric_gain} 个，"
+            f"接受 {accepted} 个目标，新增数字 {numeric_gain} 个，"
             f"不可读 {unreadable} 页。"
         )
     elif ocr_enabled is False:

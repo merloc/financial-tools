@@ -108,7 +108,9 @@ class All23RegressionReportTests(unittest.TestCase):
             text,
         )
         self.assertIn("## 三、OCR 执行情况", text)
-        self.assertIn("计划 OCR 7 页，实际 OCR 5 页，接受 4 页，新增数字 12 个", text)
+        self.assertIn("计划 OCR 7 页，实际 OCR 5 页，接受 4 个目标，新增数字 12 个", text)
+        self.assertIn("OCR 接受目标", text)
+        self.assertIn("同一页可能产生多个目标", text)
         self.assertIn("| pdf/a.pdf | done | 10 | 7 | 5 | 4 | 12 | 1 | 5.0 |", text)
         self.assertIn("| word/b.docx | failed |", text)
 
