@@ -22,6 +22,7 @@ WINDOWS_REQUIREMENTS = (
     "PyMuPDF==1.28.2",
     "python-docx==1.2.0",
     "openpyxl==3.1.5",
+    "Pillow==13.0.0",
 )
 SOURCE_FILES = (
     "VERSION",
@@ -38,6 +39,7 @@ SOURCE_DIRECTORIES = (
     "application",
     "audit_core",
     "config",
+    "observability",
     "presentation",
     "web",
 )
@@ -155,22 +157,28 @@ def _copy_application(package_root: Path) -> None:
 
 def _write_launchers(package_root: Path, version: str) -> None:
     start = """@echo off
+setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONPATH="
 title Annual Report Check
-if not exist "%~dp0runtime\\python.exe" goto :missing_runtime
-if not exist "%~dp0runtime\\python311.dll" goto :missing_runtime
-if not exist "%~dp0runtime\\python311.zip" goto :missing_runtime
-if not exist "%~dp0runtime\\python311._pth" goto :missing_runtime
+set "MISSING="
+if not exist "%~dp0runtime\\python.exe" set "MISSING=%MISSING%runtime\\python.exe "
+if not exist "%~dp0runtime\\python311.dll" set "MISSING=%MISSING%runtime\\python311.dll "
+if not exist "%~dp0runtime\\python311.zip" set "MISSING=%MISSING%runtime\\python311.zip "
+if not exist "%~dp0runtime\\python311._pth" set "MISSING=%MISSING%runtime\\python311._pth "
+if not exist "%~dp0portable_start.py" set "MISSING=%MISSING%portable_start.py"
+if defined MISSING goto :missing_runtime
 echo Starting Annual Report Check...
 "%~dp0runtime\\python.exe" "%~dp0portable_start.py"
-if errorlevel 1 pause
-exit /b %errorlevel%
+set "EXIT_CODE=%errorlevel%"
+if not "%EXIT_CODE%"=="0" pause
+exit /b %EXIT_CODE%
 
 :missing_runtime
 echo Portable Python runtime is incomplete under: "%~dp0runtime"
+echo Missing files: %MISSING%
 pause
 exit /b 1
 """
@@ -179,7 +187,7 @@ exit /b 1
 
 1. 将所有 part 文件和 AssembleAndStart.bat 放在同一个文件夹。
 2. 双击 AssembleAndStart.bat，脚本会自动合并、校验、解压并启动。
-3. 首次启动如缺少 Tesseract，会先弹窗询问；确认后才联网下载并安装固定版本。
+3. 已安装 Tesseract 时直接启动；未安装时会先弹窗询问，确认后才下载并安装固定版本。
 4. 拒绝 OCR 安装不会阻止程序启动，文本型 PDF 和 DOCX 仍可正常处理。
 5. 本工具不需要客户机器预装 Python。
 
@@ -242,80 +250,94 @@ def _write_assembly(
     part_names: list[str],
 ) -> None:
     part_args = "+".join(f'"{name}"' for name in part_names)
-    assembly = """@echo off
-setlocal
+    assembly = r"""@echo off
+setlocal EnableExtensions
 chcp 65001 >nul
-cd /d "%~dp0"
+set "ROOT=%~dp0"
+cd /d "%ROOT%"
 set "BASE=__PACKAGE_NAME__"
-set "ZIP=%BASE%.zip"
-set "APP=%BASE%"
-set "STAGE=%APP%_extract"
+set "ZIP_PATH=%ROOT%%BASE%.zip"
+set "APP=%ROOT%%BASE%-__ARCHIVE_PREFIX__"
+set "STAGE=%APP%_extracting"
+set "PACKAGE_ZIP=%ZIP_PATH%"
+set "PACKAGE_STAGE=%STAGE%"
 
 echo Joining package parts...
-copy /Y /B __PART_ARGS__ "%ZIP%" >nul
+copy /Y /B __PART_ARGS__ "%ZIP_PATH%" >nul
 if errorlevel 1 goto :failed
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath '%ZIP%' -Algorithm SHA256).Hash.ToLower(); if ($actual -ne '__ARCHIVE_SHA__') { Write-Host 'Package checksum mismatch.'; exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath $env:PACKAGE_ZIP -Algorithm SHA256).Hash.ToLower(); if ($actual -ne '__ARCHIVE_SHA__') { Write-Host 'Package checksum mismatch.'; exit 1 }"
 if errorlevel 1 goto :failed
 
-if not exist "%APP%\\runtime\\python.exe" goto :extract
-if not exist "%APP%\\runtime\\python311.dll" goto :extract
-if not exist "%APP%\\runtime\\python311.zip" goto :extract
-if not exist "%APP%\\runtime\\python311._pth" goto :extract
-if not exist "%APP%\\portable_start.py" goto :extract
+if not exist "%APP%\runtime\python.exe" goto :extract
+if not exist "%APP%\runtime\python311.dll" goto :extract
+if not exist "%APP%\runtime\python311.zip" goto :extract
+if not exist "%APP%\runtime\python311._pth" goto :extract
+if not exist "%APP%\portable_start.py" goto :extract
 goto :start_app
 
 :extract
 echo Extracting package...
 if exist "%STAGE%" rmdir /S /Q "%STAGE%"
+if exist "%STAGE%" goto :failed_locked
 mkdir "%STAGE%"
 if errorlevel 1 goto :failed
-if exist "%SystemRoot%\\System32\\tar.exe" (
-  "%SystemRoot%\\System32\\tar.exe" -xf "%ZIP%" -C "%STAGE%"
+if exist "%SystemRoot%\System32\tar.exe" (
+  "%SystemRoot%\System32\tar.exe" -xf "%ZIP_PATH%" -C "%STAGE%"
 ) else (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:PACKAGE_ZIP -DestinationPath $env:PACKAGE_STAGE -Force"
 )
-if not exist "%STAGE%\\runtime\\python.exe" goto :powershell_extract
-if not exist "%STAGE%\\runtime\\python311.dll" goto :powershell_extract
-if not exist "%STAGE%\\runtime\\python311.zip" goto :powershell_extract
-if not exist "%STAGE%\\runtime\\python311._pth" goto :powershell_extract
-if not exist "%STAGE%\\portable_start.py" goto :failed
+if not exist "%STAGE%\runtime\python.exe" goto :powershell_extract
+if not exist "%STAGE%\runtime\python311.dll" goto :powershell_extract
+if not exist "%STAGE%\runtime\python311.zip" goto :powershell_extract
+if not exist "%STAGE%\runtime\python311._pth" goto :powershell_extract
+if not exist "%STAGE%\portable_start.py" goto :failed
 goto :stage_ready
 
 :powershell_extract
 echo Retrying extraction with PowerShell...
 if exist "%STAGE%" rmdir /S /Q "%STAGE%"
+if exist "%STAGE%" goto :failed_locked
 mkdir "%STAGE%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:PACKAGE_ZIP -DestinationPath $env:PACKAGE_STAGE -Force"
 if errorlevel 1 goto :failed
-if not exist "%STAGE%\\runtime\\python.exe" goto :failed
-if not exist "%STAGE%\\runtime\\python311.dll" goto :failed
-if not exist "%STAGE%\\runtime\\python311.zip" goto :failed
-if not exist "%STAGE%\\runtime\\python311._pth" goto :failed
-if not exist "%STAGE%\\portable_start.py" goto :failed
+if not exist "%STAGE%\runtime\python.exe" goto :failed
+if not exist "%STAGE%\runtime\python311.dll" goto :failed
+if not exist "%STAGE%\runtime\python311.zip" goto :failed
+if not exist "%STAGE%\runtime\python311._pth" goto :failed
+if not exist "%STAGE%\portable_start.py" goto :failed
 
 :stage_ready
 if exist "%APP%" rmdir /S /Q "%APP%"
+if exist "%APP%" goto :failed_locked
 move "%STAGE%" "%APP%" >nul
 if errorlevel 1 goto :failed
 
 :start_app
-if not exist "%APP%\\runtime\\python.exe" goto :failed
-if not exist "%APP%\\runtime\\python311.dll" goto :failed
-if not exist "%APP%\\runtime\\python311.zip" goto :failed
-if not exist "%APP%\\runtime\\python311._pth" goto :failed
-if not exist "%APP%\\portable_start.py" goto :failed
-call "%APP%\\Start.bat"
+if not exist "%APP%\runtime\python.exe" goto :failed
+if not exist "%APP%\runtime\python311.dll" goto :failed
+if not exist "%APP%\runtime\python311.zip" goto :failed
+if not exist "%APP%\runtime\python311._pth" goto :failed
+if not exist "%APP%\portable_start.py" goto :failed
+call "%APP%\Start.bat"
 exit /b %errorlevel%
+
+:failed_locked
+echo Cannot replace the existing application folder:
+echo "%APP%"
+echo Close any running Annual Report Check window and try again.
+pause
+exit /b 1
 
 :failed
 echo Assembly or startup failed.
-echo Verify every part is present and the extracted runtime contains runtime\\python.exe.
+echo Verify every part is present and the extracted runtime is complete.
 pause
 exit /b 1
 """
     assembly = assembly.replace("__PACKAGE_NAME__", package_name)
     assembly = assembly.replace("__ARCHIVE_SHA__", archive_sha.lower())
+    assembly = assembly.replace("__ARCHIVE_PREFIX__", archive_sha.lower()[:12])
     assembly = assembly.replace("__PART_ARGS__", part_args)
     _write_batch(output / "AssembleAndStart.bat", assembly)
 

@@ -50,23 +50,22 @@ def _message_box(message: str, title: str) -> bool:
 
 def prepare_ocr() -> dict:
     from audit_core.extraction.tesseract_setup import (
-        REQUIRED_LANGUAGES,
         ProvisionError,
         ensure_tesseract,
-        probe_runtime,
+        find_executable,
     )
 
-    executable, data_dir, languages = probe_runtime()
-    if (
-        executable
-        and data_dir
-        and set(REQUIRED_LANGUAGES).issubset(languages)
-    ):
-        print("OCR runtime is ready.", flush=True)
-        return {"status": "ready", "source": "existing"}
+    executable = find_executable()
+    if executable:
+        print("Tesseract OCR is installed; opening the workbench.", flush=True)
+        return {
+            "status": "ready",
+            "source": "existing",
+            "executable": str(executable),
+        }
 
     confirmed = _message_box(
-        "未检测到完整的中英文 Tesseract OCR 组件。\n\n"
+        "未检测到 Tesseract OCR 组件。\n\n"
         "是否现在下载并安装到当前用户的本地工具目录？\n"
         "安装需要联网，不需要管理员权限；拒绝后仍可正常处理文本型 PDF 和 DOCX，"
         "但扫描版 PDF 的 OCR 将不可用。",

@@ -4,12 +4,16 @@ from __future__ import annotations
 import argparse
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 import webbrowser
 
 from app import APP_VERSION, DATA, Handler
 from launcher import existing_workbench
-from audit_core.extraction.tesseract_setup import ProvisionError, ensure_tesseract
+from audit_core.extraction.tesseract_setup import (
+    ProvisionError,
+    ensure_tesseract,
+    find_executable,
+)
 from local_server import LocalHTTPServer, save_port, saved_port
 
 
@@ -49,9 +53,25 @@ class DesktopApp:
             self.url = f"http://127.0.0.1:{self.preferred_port}"
             self.status.set("已连接运行中的服务：" + self.url)
             self.finish_startup()
+        elif find_executable():
+            self.ocr_warning = ""
+            self.start_server()
         else:
             self.status.set("正在检查本地 OCR 组件...")
-            threading.Thread(target=self.prepare_runtime, daemon=True).start()
+            confirmed = messagebox.askyesno(
+                "年报勾稽工作台 - OCR 组件",
+                "未检测到 Tesseract OCR 组件。\n\n"
+                "是否现在下载并安装到当前用户的本地工具目录？\n"
+                "安装需要联网，不需要管理员权限；拒绝后仍可正常处理文本型 PDF 和 DOCX，"
+                "但扫描版 PDF 的 OCR 将不可用。",
+                parent=self.root,
+            )
+            if not confirmed:
+                self.ocr_warning = "OCR组件未安装"
+                self.start_server()
+            else:
+                self.status.set("正在准备本地 OCR 组件...")
+                threading.Thread(target=self.prepare_runtime, daemon=True).start()
 
     def update_status(self, message):
         self.root.after(0, self.status.set, message)

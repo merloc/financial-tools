@@ -7,9 +7,10 @@
 
 OCR：
 普通文字版 PDF 和 DOCX 不需要 OCR。客户程序已随包携带固定版本的
-Tesseract 及简体中文、繁体中文、英文语言模型，首次启动会在
-%LOCALAPPDATA%\AnnualCheckWorkbench 下自动准备，无需管理员权限，
-也不需要手工安装 Tesseract。
+Tesseract 及简体中文、繁体中文、英文语言模型。首次启动会先检查本机
+Tesseract：已安装时直接打开工具；未安装时会弹窗询问，确认后在
+%LOCALAPPDATA%\AnnualCheckWorkbench 下准备，无需管理员权限，也不需要
+手工安装 Tesseract。
 
 数据处理与隐私：
 文件只在本机处理，服务仅监听 127.0.0.1。任务数据和 OCR 运行时保存在
