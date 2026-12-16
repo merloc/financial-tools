@@ -127,6 +127,11 @@ def _prepare_runtime(
         ],
         check=True,
     )
+    shutil.rmtree(site_packages / "pymupdf" / "mupdf-devel", ignore_errors=True)
+    for cache in list(site_packages.rglob("__pycache__")):
+        shutil.rmtree(cache, ignore_errors=True)
+    for compiled in site_packages.rglob("*.py[co]"):
+        compiled.unlink(missing_ok=True)
 
 
 def _copy_application(package_root: Path) -> None:
@@ -152,15 +157,24 @@ def _write_launchers(package_root: Path, version: str) -> None:
     start = """@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-set "PYTHONHOME=%~dp0runtime"
 set "PYTHONUTF8=1"
 set "PYTHONPATH="
 title Annual Report Check
+if not exist "%~dp0runtime\\python.exe" goto :missing_runtime
+if not exist "%~dp0runtime\\python311.dll" goto :missing_runtime
+if not exist "%~dp0runtime\\python311.zip" goto :missing_runtime
+if not exist "%~dp0runtime\\python311._pth" goto :missing_runtime
 echo Starting Annual Report Check...
 "%~dp0runtime\\python.exe" "%~dp0portable_start.py"
 if errorlevel 1 pause
+exit /b %errorlevel%
+
+:missing_runtime
+echo Portable Python runtime is incomplete under: "%~dp0runtime"
+pause
+exit /b 1
 """
-    (package_root / "Start.bat").write_text(start, encoding="ascii")
+    _write_batch(package_root / "Start.bat", start)
     readme = f"""年报勾稽工作台便携版 {version}
 
 1. 将所有 part 文件和 AssembleAndStart.bat 放在同一个文件夹。
@@ -172,6 +186,11 @@ if errorlevel 1 pause
 数据只保存在本机，不上传到外部服务。
 """
     (package_root / "README.txt").write_text(readme, encoding="utf-8")
+
+
+def _write_batch(path: Path, text: str) -> None:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    path.write_bytes(normalized.replace("\n", "\r\n").encode("ascii"))
 
 
 def _build_archive(package_root: Path, archive: Path) -> None:
@@ -230,6 +249,7 @@ cd /d "%~dp0"
 set "BASE=__PACKAGE_NAME__"
 set "ZIP=%BASE%.zip"
 set "APP=%BASE%"
+set "STAGE=%APP%_extract"
 
 echo Joining package parts...
 copy /Y /B __PART_ARGS__ "%ZIP%" >nul
@@ -238,25 +258,46 @@ if errorlevel 1 goto :failed
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$actual=(Get-FileHash -LiteralPath '%ZIP%' -Algorithm SHA256).Hash.ToLower(); if ($actual -ne '__ARCHIVE_SHA__') { Write-Host 'Package checksum mismatch.'; exit 1 }"
 if errorlevel 1 goto :failed
 
-if not exist "%APP%\\Start.bat" (
-  echo Extracting package...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%APP%' -Force"
-  if errorlevel 1 goto :failed
-)
+if exist "%APP%\\runtime\\python.exe" if exist "%APP%\\portable_start.py" goto :start_app
 
-if not exist "%APP%\\Start.bat" goto :failed
+echo Extracting package...
+if exist "%STAGE%" rmdir /S /Q "%STAGE%"
+mkdir "%STAGE%"
+if errorlevel 1 goto :failed
+if exist "%SystemRoot%\\System32\\tar.exe" (
+  "%SystemRoot%\\System32\\tar.exe" -xf "%ZIP%" -C "%STAGE%"
+) else (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
+)
+if not exist "%STAGE%\\runtime\\python.exe" (
+  echo Retrying extraction with PowerShell...
+  rmdir /S /Q "%STAGE%"
+  mkdir "%STAGE%"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%STAGE%' -Force"
+)
+if not exist "%STAGE%\\runtime\\python.exe" goto :failed
+if not exist "%STAGE%\\portable_start.py" goto :failed
+
+if exist "%APP%" rmdir /S /Q "%APP%"
+move "%STAGE%" "%APP%" >nul
+if errorlevel 1 goto :failed
+
+:start_app
+if not exist "%APP%\\runtime\\python.exe" goto :failed
+if not exist "%APP%\\portable_start.py" goto :failed
 call "%APP%\\Start.bat"
 exit /b %errorlevel%
 
 :failed
-echo Assembly or startup failed. Verify every part is present.
+echo Assembly or startup failed.
+echo Verify every part is present and the extracted runtime contains runtime\\python.exe.
 pause
 exit /b 1
 """
     assembly = assembly.replace("__PACKAGE_NAME__", package_name)
     assembly = assembly.replace("__ARCHIVE_SHA__", archive_sha.lower())
     assembly = assembly.replace("__PART_ARGS__", part_args)
-    (output / "AssembleAndStart.bat").write_text(assembly, encoding="ascii")
+    _write_batch(output / "AssembleAndStart.bat", assembly)
 
 
 def main() -> int:
