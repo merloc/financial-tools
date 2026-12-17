@@ -290,6 +290,8 @@ class P2NoteTargetTests(unittest.TestCase):
         main = _main(label="货币资金", concept="bs-cash")
         first = _note("note-a", concept="bs-cash", title="货币资金")
         second = _note("note-b", concept="bs-cash", title="货币资金")
+        first.evidence["column_headers"] = ["2025年12月31日", "2025年12月31日"]
+        second.evidence["column_headers"] = ["2025年", "12月31日"]
 
         check = _run([main, first, second]).checks[0]
 

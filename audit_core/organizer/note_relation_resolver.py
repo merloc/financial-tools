@@ -66,6 +66,29 @@ _STOP_WORDS = {
 }
 
 
+def _column_semantic_key(evidence: dict[str, Any]) -> str:
+    text = _compact(" ".join(
+        str(value or "") for value in evidence.get("column_headers") or []
+    )).casefold()
+    if re.search(
+        r"净额|净值|账面价值|账面净值|净敞口|"
+        r"carryingamount|netbook|netamount|netcarrying|netvalue",
+        text,
+    ):
+        return "net"
+    if re.search(
+        r"坏账准备|减值准备|跌价准备|准备|provision|allowance",
+        text,
+    ):
+        return "provision"
+    if re.search(
+        r"账面余额|原值|成本|gross|公允价值|fairvalue",
+        text,
+    ):
+        return "gross_or_fair_value"
+    return "default"
+
+
 def _semantic_tokens(value: Any) -> set[str]:
     text = re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold())
     return {
@@ -739,11 +762,7 @@ def _equivalent_total_group(facts: list[AmountFact]) -> bool:
             str(fact.unit or ""),
             _compact(_evidence(fact).get("parent_label")).casefold(),
             str(_evidence(fact).get("column_role") or ""),
-            "|".join(
-                _compact(value).casefold()
-                for value in _evidence(fact).get("column_headers") or []
-                if _compact(value)
-            ),
+            _column_semantic_key(_evidence(fact)),
             fact.value,
         )
         for fact in facts
