@@ -190,6 +190,28 @@ class P2NoteTargetTests(unittest.TestCase):
                     for item in check.metadata["dimension_evidence"]
                 ))
 
+    def test_unknown_restatement_does_not_block_same_report_period(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        note = _note(
+            "note-restated",
+            concept="bs-cash",
+            title="货币资金",
+            main_fact_id=main.id,
+        )
+        note = replace(
+            note,
+            period=replace(note.period, restatement="restated"),
+        )
+
+        check = _run([main, note]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        period_evidence = next(
+            item for item in check.metadata["dimension_evidence"]
+            if item["dimension"] == "period"
+        )
+        self.assertEqual("matched", period_evidence["status"])
+
     def test_unique_title_fallback_succeeds_without_concept_match(self):
         main = _main(label="货币资金", concept="bs-cash")
         note = _note(

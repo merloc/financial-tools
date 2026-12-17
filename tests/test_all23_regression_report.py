@@ -104,7 +104,7 @@ class All23RegressionReportTests(unittest.TestCase):
         self.assertIn("- 执行说明：分段串行执行", text)
         self.assertIn("1/2 完成，1 未完成", text)
         self.assertIn(
-            "| L1 主表内部 | 2 | 1 | 1 | 0 | 1 | 0 | 0 | 50.0% | 100.0% |",
+            "| L1 主表内部 | 2 | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 50.0% | 50.0% | 100.0% |",
             text,
         )
         self.assertIn("## 三、OCR 执行情况", text)

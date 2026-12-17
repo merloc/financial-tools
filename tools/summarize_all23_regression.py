@@ -37,6 +37,9 @@ def _empty_levels() -> dict[str, dict[str, int]]:
             "not_verifiable": 0,
             "ambiguous": 0,
             "not_applicable": 0,
+            "reference_not_applicable": 0,
+            "source_not_disclosed": 0,
+            "deterministic": 0,
             "conserved": 0,
         }
         for level, _domain, _label in LEVELS
@@ -54,6 +57,8 @@ def _level_metrics(summary: dict[str, Any], domain: str) -> dict[str, int]:
     not_verifiable = _integer(raw.get("not_verifiable"))
     ambiguous = _integer(raw.get("candidate_ambiguous"))
     not_applicable = _integer(raw.get("not_applicable"))
+    reference_not_applicable = _integer(raw.get("reference_not_applicable"))
+    source_not_disclosed = _integer(raw.get("source_not_disclosed"))
     return {
         "candidate": candidate,
         "executed": executed,
@@ -62,9 +67,15 @@ def _level_metrics(summary: dict[str, Any], domain: str) -> dict[str, int]:
         "not_verifiable": not_verifiable,
         "ambiguous": ambiguous,
         "not_applicable": not_applicable,
+        "reference_not_applicable": reference_not_applicable,
+        "source_not_disclosed": source_not_disclosed,
+        "deterministic": (
+            executed + reference_not_applicable + source_not_disclosed
+        ),
         "conserved": int(
             candidate
             == passed + failed + not_verifiable + ambiguous
+            + reference_not_applicable + source_not_disclosed
         ),
     }
 
@@ -79,6 +90,8 @@ def _verification_metrics(raw: dict[str, Any]) -> dict[str, int]:
     not_verifiable = _integer(raw.get("not_verifiable"))
     ambiguous = _integer(raw.get("candidate_ambiguous"))
     not_applicable = _integer(raw.get("not_applicable"))
+    reference_not_applicable = _integer(raw.get("reference_not_applicable"))
+    source_not_disclosed = _integer(raw.get("source_not_disclosed"))
     return {
         "candidate": candidate,
         "executed": executed,
@@ -87,9 +100,15 @@ def _verification_metrics(raw: dict[str, Any]) -> dict[str, int]:
         "not_verifiable": not_verifiable,
         "ambiguous": ambiguous,
         "not_applicable": not_applicable,
+        "reference_not_applicable": reference_not_applicable,
+        "source_not_disclosed": source_not_disclosed,
+        "deterministic": (
+            executed + reference_not_applicable + source_not_disclosed
+        ),
         "conserved": int(
             candidate
             == passed + failed + not_verifiable + ambiguous
+            + reference_not_applicable + source_not_disclosed
         ),
     }
 
@@ -184,8 +203,8 @@ def _record(run_dir: Path) -> list[dict[str, Any]]:
 
 def _overview_table(records: list[dict[str, Any]]) -> list[str]:
     lines = [
-        "| 年报 | 页数 | 主表族（已验证） | 事实 | 检查项 | L1 完成率 | L2 完成率 | L3 完成率 | L1 一致率 | L2 一致率 | L3 一致率 | 失败合计 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 年报 | 页数 | 主表族（已验证） | 事实 | 检查项 | L1 完成率 | L2 完成率 | L2 执行完成率 | L3 完成率 | L1 一致率 | L2 一致率 | L3 一致率 | 失败合计 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in records:
         levels = item["levels"]
@@ -204,6 +223,10 @@ def _overview_table(records: list[dict[str, Any]]) -> list[str]:
                 ),
                 _rate(
                     levels["L2"]["executed"],
+                    levels["L2"]["candidate"],
+                ),
+                _rate(
+                    levels["L2"]["deterministic"],
                     levels["L2"]["candidate"],
                 ),
                 _rate(
@@ -234,8 +257,8 @@ def _level_table(
     level: str,
 ) -> list[str]:
     lines = [
-        "| 年报 | 候选 | 已计算 | 一致 | 失败 | 不可核对 | 候选歧义 | 不适用 | 完成率 | 一致率 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 年报 | 候选 | 已计算 | 一致 | 失败 | 不可核对 | 候选歧义 | 注号不适用 | 源文未披露 | 执行完成率 | 完成率 | 一致率 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in records:
         values = item["levels"][level]
@@ -249,7 +272,9 @@ def _level_table(
                 str(values["failed"]),
                 str(values["not_verifiable"]),
                 str(values["ambiguous"]),
-                str(values["not_applicable"]),
+                str(values["reference_not_applicable"]),
+                str(values["source_not_disclosed"]),
+                _rate(values["deterministic"], values["candidate"]),
                 _rate(values["executed"], values["candidate"]),
                 _rate(values["passed"], values["executed"]),
             ))
@@ -260,8 +285,8 @@ def _level_table(
 
 def _aggregate_table(records: list[dict[str, Any]]) -> list[str]:
     lines = [
-        "| 层级 | 候选 | 已计算 | 一致 | 失败 | 不可核对 | 候选歧义 | 不适用 | 完成率 | 一致率 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 层级 | 候选 | 已计算 | 一致 | 失败 | 不可核对 | 候选歧义 | 注号不适用 | 源文未披露 | 执行完成率 | 完成率 | 一致率 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for level, _domain, label in LEVELS:
         values = [item["levels"][level] for item in records]
@@ -272,6 +297,13 @@ def _aggregate_table(records: list[dict[str, Any]]) -> list[str]:
         not_verifiable = sum(item["not_verifiable"] for item in values)
         ambiguous = sum(item["ambiguous"] for item in values)
         not_applicable = sum(item["not_applicable"] for item in values)
+        reference_not_applicable = sum(
+            item["reference_not_applicable"] for item in values
+        )
+        source_not_disclosed = sum(
+            item["source_not_disclosed"] for item in values
+        )
+        deterministic = executed + reference_not_applicable + source_not_disclosed
         lines.append(
             "| "
             + " | ".join((
@@ -282,7 +314,9 @@ def _aggregate_table(records: list[dict[str, Any]]) -> list[str]:
                 str(failed),
                 str(not_verifiable),
                 str(ambiguous),
-                str(not_applicable),
+                str(reference_not_applicable),
+                str(source_not_disclosed),
+                _rate(deterministic, candidate),
                 _rate(executed, candidate),
                 _rate(passed, executed),
             ))
@@ -297,8 +331,14 @@ def _aggregate_table(records: list[dict[str, Any]]) -> list[str]:
         for key in (
             "candidate", "executed", "passed", "failed",
             "not_verifiable", "ambiguous", "not_applicable",
+            "reference_not_applicable", "source_not_disclosed",
         )
     }
+    totals["deterministic"] = (
+        totals["executed"]
+        + totals["reference_not_applicable"]
+        + totals["source_not_disclosed"]
+    )
     lines.append(
         "| "
         + " | ".join((
@@ -309,7 +349,9 @@ def _aggregate_table(records: list[dict[str, Any]]) -> list[str]:
             str(totals["failed"]),
             str(totals["not_verifiable"]),
             str(totals["ambiguous"]),
-            str(totals["not_applicable"]),
+            str(totals["reference_not_applicable"]),
+            str(totals["source_not_disclosed"]),
+            _rate(totals["deterministic"], totals["candidate"]),
             _rate(totals["executed"], totals["candidate"]),
             _rate(totals["passed"], totals["executed"]),
         ))
@@ -499,10 +541,12 @@ def render(run_dir: Path) -> str:
         "统计口径：",
         "",
         "- 完成率 = 已计算 / 候选；已计算 = 一致 + 失败。",
+        "- 执行完成率 = (已计算 + 注号不适用 + 源文未披露) / 候选。",
         "- 一致率 = 一致 / 已计算；候选为 0 或没有已计算结果时显示 `—`。",
         "- 不可核对为无法判断的检查；候选歧义单独列出，不并入不可核对。",
-        "- 单小项不适用属于跳过域，单独列出，不计入候选守恒等式。",
-        "- 状态守恒校验：候选 = 一致 + 失败 + 不可核对 + 候选歧义。",
+        "- 注号不适用与源文未披露都是确定结论，不计入一致，也不从候选删除。",
+        "- 单小项不适用属于跳过域，不计入候选守恒等式。",
+        "- 状态守恒：候选 = 一致 + 失败 + 注号不适用 + 源文未披露 + 不可核对 + 候选歧义。",
         "",
         "## 一、逐文件总览",
         "",

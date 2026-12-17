@@ -409,8 +409,6 @@ def _period_status(main: AmountFact, note: AmountFact) -> str:
         and left_restatement != right_restatement
     ):
         return "conflict"
-    if (left_restatement == "unknown") != (right_restatement == "unknown"):
-        missing = True
     return "unknown" if missing else "matched"
 
 
