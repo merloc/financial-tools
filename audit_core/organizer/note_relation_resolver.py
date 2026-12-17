@@ -72,6 +72,7 @@ def _column_semantic_key(evidence: dict[str, Any]) -> str:
     )).casefold()
     if re.search(
         r"净额|净值|账面价值|账面净值|净敞口|"
+        r"摊余成本|amortizedcost|"
         r"carryingamount|netbook|netamount|netcarrying|netvalue",
         text,
     ):
@@ -82,7 +83,8 @@ def _column_semantic_key(evidence: dict[str, Any]) -> str:
     ):
         return "provision"
     if re.search(
-        r"账面余额|原值|成本|gross|公允价值|fairvalue",
+        r"账面余额|原值|历史成本|初始成本|成本模式|"
+        r"gross|公允价值|fairvalue",
         text,
     ):
         return "gross_or_fair_value"
@@ -293,12 +295,14 @@ def _candidate_score(
     if main.period.kind == "as_of":
         if re.search(
             r"净额|净值|账面价值|账面净值|净敞口|"
+            r"摊余成本|amortizedcost|"
             r"carryingamount|netbook|netamount|netcarrying|netvalue",
             column_text,
         ):
             column_bonus += 2
         if re.search(
-            r"账面余额|原值|成本|坏账准备|减值准备|跌价准备|"
+            r"账面余额|原值|历史成本|初始成本|成本模式|"
+            r"坏账准备|减值准备|跌价准备|"
             r"比例|占比|%|percent|gross|fairvalue|公允价值",
             column_text,
         ):

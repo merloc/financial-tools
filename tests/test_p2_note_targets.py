@@ -322,6 +322,26 @@ class P2NoteTargetTests(unittest.TestCase):
         self.assertEqual("一致", check.conclusion)
         self.assertEqual(net.id, check.metadata["target_fact_id"])
 
+    def test_amortized_cost_column_wins_over_fair_value(self):
+        main = _main(
+            label="持有至到期投资",
+            concept="bs-held-to-maturity-investments",
+        )
+        amortized = _note("amortized", label="合计", title="持有至到期投资")
+        fair_value = _note("fair-value", label="合计", title="持有至到期投资")
+        amortized.evidence["column_headers"] = ["2023年12月31日", "摊余成本"]
+        fair_value.evidence["column_headers"] = ["2023年12月31日", "公允价值"]
+        fair_value = replace(
+            fair_value,
+            raw_amount="101",
+            value=Decimal("101"),
+        )
+
+        check = _run([main, amortized, fair_value]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(amortized.id, check.metadata["target_fact_id"])
+
     def test_unique_family_uses_note_row_identity_when_project_title_is_broader(self):
         main = _main(
             label="分出保费的分摊",
