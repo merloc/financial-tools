@@ -13,6 +13,10 @@ from audit_core.contracts.results import (
 from audit_core.facts import AmountFact
 
 from ..fact_book import period_label
+from ..gap_taxonomy import (
+    NOTE_PERIOD_NOT_PROVIDED,
+    SOURCE_NOT_DISCLOSED,
+)
 from ..table_relation_common import decimal_text as _decimal_text, stable_id
 from .models import (
     CHECK_DOMAIN_DATA_VERIFICATION,
@@ -221,13 +225,23 @@ def note_resolution_to_check(
     main = resolution.main
     note_fact = resolution.selection.note_fact
     status = str(resolution.comparison.status or "not_verifiable")
-    conclusion = CONCLUSION_BY_STATUS.get(status, "无法核对")
+    gap_reason = str(getattr(resolution.gap, "reason", "") or "")
+    effective_status = (
+        "source_not_disclosed"
+        if status == "not_verifiable"
+        and gap_reason in {
+            NOTE_PERIOD_NOT_PROVIDED,
+            SOURCE_NOT_DISCLOSED,
+        }
+        else status
+    )
+    conclusion = CONCLUSION_BY_STATUS.get(effective_status, "无法核对")
     multiplier = _source_multiplier(resolution)
     calculated = note_fact.value * multiplier if note_fact is not None else None
     difference = resolution.comparison.difference
     reason_code = (
         "" if status in {"passed", "failed"}
-        else str(getattr(resolution.gap, "reason", "") or "not_verifiable")
+        else (gap_reason or "not_verifiable")
     )
     confirmed_target = status in {"passed", "failed"} and note_fact is not None
     resolution_status = "CONFIRMED" if confirmed_target else reason_code
@@ -286,7 +300,7 @@ def note_resolution_to_check(
             getattr(resolution.comparison, "presentation_rule", "") or ""
         ),
         "resolution_status": resolution_status,
-        "reconciliation_status": status,
+        "reconciliation_status": effective_status,
         "requested_source": "CITED_NOTE",
         "actual_source": "CITED_NOTE" if confirmed_target else "",
         "scope_basis": (

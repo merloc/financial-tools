@@ -104,6 +104,8 @@ class R613RelationStateTests(unittest.TestCase):
             "failed": 0,
             "not_verifiable": 0,
             "not_applicable": 0,
+            "reference_not_applicable": 0,
+            "source_not_disclosed": 0,
             "status": "invalid",
             "conclusion_counts": {},
         }, _formal_check_metrics([]))

@@ -154,7 +154,7 @@ class DegradedL2VerificationTests(unittest.TestCase):
             _note("n", 100, label="保险服务收入", period_year="2024"),
         ])
 
-        self.assertEqual("无法核对", run.checks[0].conclusion)
+        self.assertEqual("源文未披露", run.checks[0].conclusion)
         self.assertEqual("NOTE_PERIOD_NOT_PROVIDED", run.checks[0].resolution_status)
 
     def test_amount_like_row_suffix_does_not_create_l2_candidate(self):

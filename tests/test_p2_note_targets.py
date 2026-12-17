@@ -174,7 +174,14 @@ class P2NoteTargetTests(unittest.TestCase):
                     "NOTE_PERIOD_NOT_PROVIDED"
                     if name == "period" else "TARGET_NOT_FOUND"
                 )
-                self.assertEqual("无法核对", check.conclusion)
+                self.assertEqual(
+                    "源文未披露"
+                    if name in {"period", "scope"}
+                    else "无法核对",
+                    check.conclusion,
+                )
+                if name == "scope":
+                    expected_status = "SOURCE_NOT_DISCLOSED"
                 self.assertEqual(expected_status, check.resolution_status)
                 self.assertEqual("", check.metadata["target_fact_id"])
                 self.assertIsNone(check.difference)
@@ -234,18 +241,18 @@ class P2NoteTargetTests(unittest.TestCase):
 
         check = _run([main, note]).checks[0]
 
-        self.assertEqual("无法核对", check.conclusion)
-        self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+        self.assertEqual("源文未披露", check.conclusion)
+        self.assertEqual("SOURCE_NOT_DISCLOSED", check.resolution_status)
         self.assertEqual("", check.metadata["target_fact_id"])
 
     def test_multiple_title_candidates_are_explicitly_ambiguous(self):
         main = _main(label="货币资金", concept="bs-cash")
         first = _note(
-            "note-a", concept="bs-cash", title="货币资金",
+            "note-a", 100, concept="bs-cash", title="货币资金",
             main_fact_id=main.id,
         )
         second = _note(
-            "note-b", concept="bs-cash", title="货币资金",
+            "note-b", 101, concept="bs-cash", title="货币资金",
             main_fact_id="",
         )
 
@@ -256,6 +263,58 @@ class P2NoteTargetTests(unittest.TestCase):
         self.assertEqual("MULTIPLE_TARGETS", check.resolution_status)
         self.assertEqual("", check.metadata["target_fact_id"])
         self.assertEqual({first.id, second.id}, set(check.metadata["candidate_fact_ids"]))
+
+    def test_same_value_duplicate_targets_are_merged_with_provenance(self):
+        main = _main(label="货币资金", concept="bs-cash")
+        first = _note("note-a", concept="bs-cash", title="货币资金")
+        second = _note("note-b", concept="bs-cash", title="货币资金")
+
+        check = _run([main, first, second]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(
+            {first.id, second.id},
+            set(check.metadata["candidate_fact_ids"]),
+        )
+        self.assertIn(
+            check.metadata["target_fact_id"],
+            {first.id, second.id},
+        )
+
+    def test_unique_family_uses_note_row_identity_when_project_title_is_broader(self):
+        main = _main(
+            label="分出保费的分摊",
+            concept="income-reinsurance-premium",
+        )
+        main = replace(
+            main,
+            evidence={
+                **main.evidence,
+                "statement_type": "利润表",
+                "note_reference": "26",
+            },
+        )
+        note = _note(
+            "note-reinsurance",
+            -100,
+            label="分出保费的分摊合计",
+            concept="note:reinsurance-premium",
+            title="保险服务收入和费用",
+            note_reference="26",
+        )
+        main = replace(
+            main,
+            raw_amount="-100",
+            value=Decimal("-100"),
+        )
+
+        check = _run([main, note]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(
+            "raw_label_contains",
+            check.metadata["dimension_evidence"][-1]["detail"],
+        )
 
     def test_every_amount_conclusion_has_one_target_and_dimension_evidence(self):
         main_pass = _main("main-pass", label="货币资金", concept="bs-cash")

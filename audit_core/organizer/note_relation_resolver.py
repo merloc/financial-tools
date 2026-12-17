@@ -24,6 +24,7 @@ from .gap_taxonomy import (
     NOTE_HEADING_MISSING,
     NOTE_PERIOD_NOT_PROVIDED,
     NOTE_TABLE_NOT_FOUND,
+    SOURCE_NOT_DISCLOSED,
     TARGET_FACT_NOT_FOUND,
     TARGET_NOT_FOUND,
     TITLE_MISMATCH,
@@ -466,6 +467,23 @@ def _period_lane_missing(
     return True
 
 
+def _scope_lane_missing(
+    main: AmountFact,
+    diagnostic_rows: list[tuple[AmountFact, NoteTargetValidation]],
+) -> bool:
+    """Return true only when every target candidate is a known other scope."""
+    main_scope = str(main.scope or "unknown")
+    if main_scope in {"", "unknown"} or not diagnostic_rows:
+        return False
+    for fact, validation in diagnostic_rows:
+        fact_scope = str(fact.scope or "unknown")
+        if fact_scope in {"", "unknown"} or fact_scope == main_scope:
+            return False
+        if _dimension_statuses(validation).get("scope") != "conflict":
+            return False
+    return True
+
+
 def _period_lane_missing_for_facts(
     main: AmountFact,
     facts: list[AmountFact],
@@ -499,6 +517,8 @@ def _period_lane_missing_for_facts(
 def _validate_note_target(
     main: AmountFact,
     note: AmountFact,
+    *,
+    family_path_unique: bool = False,
 ) -> NoteTargetValidation:
     """Validate one final target without consulting either amount value."""
     main_parent, main_child, note_parent, note_child = _reference_values(main, note)
@@ -574,6 +594,11 @@ def _validate_note_target(
             and total_prefixed_label
         )
     )
+    unique_family_row_identity = (
+        family_path_unique
+        and not note_label_generic
+        and label_relation in {"exact", "contains"}
+    )
     if adjustment_group_mismatch:
         identity_status = "conflict"
         identity_basis = ""
@@ -581,6 +606,12 @@ def _validate_note_target(
         if title_identity_basis:
             identity_status = "matched"
             identity_basis = title_identity_basis
+        elif unique_family_row_identity and label_match:
+            identity_status = "matched"
+            identity_basis = "raw_label_exact"
+        elif unique_family_row_identity and label_relation == "contains":
+            identity_status = "matched"
+            identity_basis = "raw_label_contains"
         elif allow_row_identity and label_match:
             identity_status = "matched"
             identity_basis = "raw_label_exact"
@@ -700,8 +731,6 @@ def _equivalent_total_group(facts: list[AmountFact]) -> bool:
         return False
     signatures = {
         (
-            str(_evidence(fact).get("table_id") or ""),
-            str(_evidence(fact).get("column_index") if _evidence(fact).get("column_index") is not None else ""),
             str(fact.measure_role or ""),
             label,
             period_key(fact.period),
@@ -745,8 +774,17 @@ def _selection_from_tier(
     facts: list[AmountFact],
     *,
     tier: str,
+    family_path_unique: bool = False,
 ) -> tuple[NoteTargetSelection | None, list[tuple[AmountFact, NoteTargetValidation]]]:
-    validations = [(fact, _validate_note_target(main, fact)) for fact in facts]
+    validations = [
+        (
+            fact,
+            _validate_note_target(
+                main, fact, family_path_unique=family_path_unique,
+            ),
+        )
+        for fact in facts
+    ]
     valid = [fact for fact, validation in validations if validation.valid]
     invalid = [(fact, validation) for fact, validation in validations if not validation.valid]
     if not valid:
@@ -770,6 +808,7 @@ def _selection_from_tier(
             basis=_selection_basis(tier, validation, main, fact),
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
+            family_path_unique=family_path_unique,
         ), invalid
     if _equivalent_total_group(preferred):
         representative = sorted(
@@ -786,6 +825,7 @@ def _selection_from_tier(
             basis=_selection_basis(tier, validation, main, representative),
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
+            family_path_unique=family_path_unique,
         ), invalid
     return NoteTargetSelection(
         note_fact=None,
@@ -794,12 +834,15 @@ def _selection_from_tier(
         reason_code=MULTIPLE_TARGETS,
         evidence=by_id[preferred[0].id].evidence,
         missing_reasons=("multiple_note_candidates",),
+        family_path_unique=family_path_unique,
     ), invalid
 
 
 def _selection_across_tiers(
     main: AmountFact,
     tiers: list[tuple[str, list[AmountFact]]],
+    *,
+    family_path_unique: bool = False,
 ) -> tuple[NoteTargetSelection | None, list[tuple[AmountFact, NoteTargetValidation]]]:
     validations: dict[str, NoteTargetValidation] = {}
     valid_by_id: dict[str, tuple[int, str, AmountFact, NoteTargetValidation]] = {}
@@ -808,7 +851,9 @@ def _selection_across_tiers(
         for fact in candidates:
             validation = validations.get(fact.id)
             if validation is None:
-                validation = _validate_note_target(main, fact)
+                validation = _validate_note_target(
+                    main, fact, family_path_unique=family_path_unique,
+                )
                 validations[fact.id] = validation
             if validation.valid:
                 current = valid_by_id.get(fact.id)
@@ -835,6 +880,7 @@ def _selection_across_tiers(
             basis=_selection_basis(tier, validation, main, fact),
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
+            family_path_unique=family_path_unique,
         ), list(invalid_by_id.values())
     preferred_facts = [item[3] for item in preferred]
     if _equivalent_total_group(preferred_facts):
@@ -852,6 +898,7 @@ def _selection_across_tiers(
             basis=_selection_basis(tier, validation, main, fact),
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
+            family_path_unique=family_path_unique,
         ), list(invalid_by_id.values())
     tier = preferred[0][2]
     candidates = tuple(item[3] for item in preferred)
@@ -862,6 +909,7 @@ def _selection_across_tiers(
         reason_code=MULTIPLE_TARGETS,
         evidence=preferred[0][4].evidence,
         missing_reasons=("multiple_note_candidates",),
+        family_path_unique=family_path_unique,
     ), list(invalid_by_id.values())
 
 
@@ -879,6 +927,7 @@ def select_note_target(
     target_families = set(reference.note_family_ids) if reference.note_family_ids else (
         {reference.note_family} if reference.note_family else set()
     )
+    family_path_unique = len(target_families) == 1
     invalid: list[tuple[AmountFact, NoteTargetValidation]] = []
     linked_invalid: list[tuple[AmountFact, NoteTargetValidation]] = []
     path_candidates: list[AmountFact] = []
@@ -895,6 +944,7 @@ def select_note_target(
         path_candidates = exact_path
         path_scope_selection, path_scope_invalid = _selection_from_tier(
             main, path_candidates, tier="reference_path",
+            family_path_unique=family_path_unique,
         )
         path_invalid = list(path_scope_invalid)
         if path_scope_selection is None:
@@ -908,6 +958,7 @@ def select_note_target(
             if descendants:
                 desc_selection, desc_invalid = _selection_from_tier(
                     main, descendants, tier="reference_path",
+                    family_path_unique=family_path_unique,
                 )
                 if desc_selection is not None:
                     path_candidates = descendants
@@ -928,6 +979,7 @@ def select_note_target(
         )
         selection, linked_invalid = _selection_from_tier(
             main, linked_candidates, tier="prebound_link",
+            family_path_unique=family_path_unique,
         )
         if selection is not None and selection.note_fact is not None:
             return selection
@@ -981,7 +1033,11 @@ def select_note_target(
     if reference_index is not None and reference.parent_reference:
         normalized_tiers.append(("reference_path", path_candidates))
 
-    selection, tier_invalid = _selection_across_tiers(main, normalized_tiers)
+    selection, tier_invalid = _selection_across_tiers(
+        main,
+        normalized_tiers,
+        family_path_unique=family_path_unique,
+    )
     invalid.extend(tier_invalid)
     if selection is not None:
         return selection
@@ -993,6 +1049,8 @@ def select_note_target(
     }
     if _period_lane_missing(main, diagnostic_rows):
         reason_code = NOTE_PERIOD_NOT_PROVIDED
+    elif _scope_lane_missing(main, diagnostic_rows):
+        reason_code = SOURCE_NOT_DISCLOSED
     elif TITLE_MISMATCH in reason_codes:
         reason_code = TITLE_MISMATCH
     elif degraded and NOT_VERIFIABLE_AMOUNT_ONLY in reason_codes:
@@ -1012,6 +1070,12 @@ def select_note_target(
              if _known_period_conflict(main, fact)
              and validation.missing_reasons),
             ("period_mismatch",),
+        )
+    elif reason_code == SOURCE_NOT_DISCLOSED:
+        missing_reasons = next(
+            (validation.missing_reasons for _, validation in diagnostic_rows
+             if "scope_mismatch" in validation.missing_reasons),
+            ("scope_mismatch",),
         )
     else:
         missing_reasons = next(
@@ -1034,7 +1098,11 @@ def compare_note_target(
     selection: NoteTargetSelection,
 ) -> NoteComparisonResult:
     note_fact = selection.note_fact
-    if note_fact is None or not _validate_note_target(main, note_fact).valid:
+    if note_fact is None or not _validate_note_target(
+        main,
+        note_fact,
+        family_path_unique=selection.family_path_unique,
+    ).valid:
         return NoteComparisonResult("not_verifiable", None)
     multiplier = Decimal("1")
     presentation_rule = ""
@@ -1165,6 +1233,15 @@ def diagnose_note_gap(
             details,
             tuple(dict.fromkeys((NOTE_PERIOD_NOT_PROVIDED, *details))),
             NOTE_PERIOD_NOT_PROVIDED,
+        )
+    if selection.reason_code == SOURCE_NOT_DISCLOSED:
+        details = selection.missing_reasons or ("scope_not_disclosed",)
+        return NoteGapResult(
+            SOURCE_NOT_DISCLOSED,
+            "scope_not_disclosed",
+            details,
+            tuple(dict.fromkeys((SOURCE_NOT_DISCLOSED, *details))),
+            SOURCE_NOT_DISCLOSED,
         )
     if selection.reason_code == MULTIPLE_TARGETS:
         return NoteGapResult(

@@ -44,8 +44,11 @@ class L2MainNoteProducer:
             for resolution in evaluation.note_resolutions
             if (gap := note_resolution_to_gap(resolution)) is not None
         ]
-        reasons = Counter(check.resolution_status for check in checks
-                          if check.conclusion == "无法核对")
+        reasons = Counter(
+            check.resolution_status
+            for check in checks
+            if check.conclusion in {"无法核对", "源文未披露"}
+        )
         bases = Counter(
             resolution.match_basis
             for resolution in evaluation.note_resolutions

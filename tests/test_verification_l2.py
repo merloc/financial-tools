@@ -102,7 +102,7 @@ class L2ProducerTests(unittest.TestCase):
             "m-title", "货币资金", 50, row=4, note_reference="11",
         )
         note_title = fact(
-            "n-title", "货币资金", 50, statement="附注", row=1,
+            "n-title", "其他项目", 50, statement="附注", row=1,
             measure_role="note_total", note_reference="11",
             table_title="其他应付款", source_type="CITED_NOTE",
         )

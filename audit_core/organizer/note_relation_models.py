@@ -25,6 +25,7 @@ class NoteTargetSelection:
     reason_code: str = ""
     evidence: tuple["NoteTargetEvidence", ...] = ()
     missing_reasons: tuple[str, ...] = ()
+    family_path_unique: bool = False
 
 
 @dataclass(frozen=True)

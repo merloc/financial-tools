@@ -1382,7 +1382,11 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             ):
                 role = column_total_role
                 role_basis = "column_header"
-            if role == "note_detail" and len(numeric_rows) == 1:
+            if (
+                role == "note_detail"
+                and len(numeric_rows) == 1
+                and not str(getattr(row, "parent_label", "") or "").strip()
+            ):
                 role = "note_total"
                 role_basis = "single_row_note_table"
             concept_id, concept_name, basis = cell.concept_id, cell.concept_name, cell.concept_match_basis
