@@ -102,6 +102,50 @@ class NoteReferenceProvenanceTests(unittest.TestCase):
         self.assertEqual("10(2)", reference.resolved_reference)
         self.assertEqual("row_suffix", reference.source)
 
+    def test_parenthetical_row_label_reference_is_explicit(self):
+        table = _table(
+            row_label="联营企业和合营企业其他权益变动(附注六(15))",
+            table_reference="",
+        )
+        reference = row_note_reference(table, 0)
+        self.assertEqual("6(15)", reference.resolved_reference)
+        self.assertEqual("row_suffix", reference.source)
+        self.assertEqual((), reference.rejected_references)
+
+    def test_ordinary_chinese_label_is_not_note_reference(self):
+        table = _table(
+            row_label="一、营业总收入",
+            table_reference="7",
+        )
+        reference = row_note_reference(table, 0)
+        self.assertEqual("", reference.resolved_reference)
+        self.assertEqual(("7(1)",), reference.rejected_references)
+
+        fact = facts_from_cells([_cell()], "hash", tables=[table])[0]
+        self.assertEqual("", fact.evidence["note_reference"])
+        self.assertEqual(
+            ["7(1)"],
+            fact.evidence["rejected_note_references"],
+        )
+
+    def test_general_reserve_label_is_not_note_reference(self):
+        table = _table(
+            row_label="一般风险准备",
+            table_reference="202",
+        )
+        reference = row_note_reference(table, 0)
+        self.assertEqual("", reference.resolved_reference)
+        self.assertEqual(("202(1)",), reference.rejected_references)
+
+    def test_english_date_row_is_not_note_reference(self):
+        table = _table(
+            row_label="31 December 2024",
+            table_reference="",
+        )
+        reference = row_note_reference(table, 0)
+        self.assertEqual("", reference.resolved_reference)
+        self.assertEqual(("31",), reference.rejected_references)
+
     def test_amount_like_prose_is_not_parsed_as_note_reference(self):
         table = _table(
             row_label="2025amountedtoHK$132.894",

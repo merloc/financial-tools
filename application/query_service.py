@@ -129,12 +129,20 @@ def _level_completeness(
     failed = _count(raw.get("failed"))
     not_verifiable = _count(raw.get("not_verifiable"))
     not_applicable = _count(raw.get("not_applicable"))
+    reference_not_applicable = _count(raw.get("reference_not_applicable"))
+    source_not_disclosed = _count(raw.get("source_not_disclosed"))
     candidate_ambiguous = _count(raw.get("candidate_ambiguous"))
     checked = passed + failed
+    deterministically_resolved = (
+        checked + reference_not_applicable + source_not_disclosed
+    )
     # ``not_applicable`` is a skip-domain counter (for example a note total
     # with only one component).  It is not one of the generated check
     # candidates, so conservation is checked within the check domain.
-    accounted = passed + failed + not_verifiable + candidate_ambiguous
+    accounted = (
+        passed + failed + not_verifiable + candidate_ambiguous
+        + reference_not_applicable + source_not_disclosed
+    )
     empty_reason = ""
     if candidates == 0:
         if level == "L1":
@@ -167,8 +175,11 @@ def _level_completeness(
         "failed": failed,
         "not_verifiable": not_verifiable,
         "not_applicable": not_applicable,
+        "reference_not_applicable": reference_not_applicable,
+        "source_not_disclosed": source_not_disclosed,
         "candidate_ambiguous": candidate_ambiguous,
         "check_coverage": _rate(checked, candidates),
+        "execution_coverage": _rate(deterministically_resolved, candidates),
         "pass_rate": _rate(passed, checked),
         "state_conserved": candidates == accounted,
         "accounted_total": accounted,

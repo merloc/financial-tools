@@ -173,6 +173,53 @@ class DegradedL2VerificationTests(unittest.TestCase):
         self.assertEqual([], run.checks)
         self.assertEqual(0, run.level_metrics["L2"]["reference_needs"])
 
+    def test_rejected_label_reference_is_retained_as_not_applicable(self):
+        main = _fact("m", 100, label="一、营业总收入", note_reference="")
+        main = replace(
+            main,
+            evidence={
+                **main.evidence,
+                "note_reference": "",
+                "note_reference_source": "table_header",
+                "rejected_note_references": ["7(1)"],
+            },
+        )
+
+        run = _run([main])
+
+        self.assertEqual(1, len(run.checks))
+        check = run.checks[0]
+        self.assertEqual("不适用", check.conclusion)
+        self.assertEqual("REFERENCE_NOT_APPLICABLE", check.resolution_status)
+        self.assertEqual("7(1)", check.metadata["note_reference"])
+        self.assertEqual(1, run.level_metrics["L2"]["generated"])
+        self.assertEqual(1, run.level_metrics["L2"]["reference_needs"])
+        self.assertEqual(
+            1,
+            run.level_metrics["L2"]["reference_not_applicable"],
+        )
+        self.assertEqual(0, run.level_metrics["L2"]["not_verifiable"])
+
+    def test_legacy_label_suffix_false_reference_is_reclassified(self):
+        main = _fact("m", 100, label="一般风险准备")
+        main = replace(
+            main,
+            evidence={
+                **main.evidence,
+                "note_reference": "202(1)",
+                "note_reference_source": "row_suffix",
+            },
+        )
+
+        run = _run([main])
+
+        self.assertEqual(1, len(run.checks))
+        self.assertEqual("不适用", run.checks[0].conclusion)
+        self.assertEqual(
+            "REFERENCE_NOT_APPLICABLE",
+            run.checks[0].resolution_status,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

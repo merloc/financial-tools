@@ -235,10 +235,12 @@ class NoteReferenceEvidence:
     references: tuple[str, ...] = ()
     source_text: str = ""
     parse_basis: str = ""
+    rejected_references: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
         result["references"] = list(self.references)
+        result["rejected_references"] = list(self.rejected_references)
         return result
 
 

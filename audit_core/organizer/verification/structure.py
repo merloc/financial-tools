@@ -11,7 +11,11 @@ from audit_core.facts import MAIN_STATEMENTS, AmountFact, fact_readiness
 from audit_core.note_refs import identity_label, parse_reference
 
 from ..fact_book import FactBook
-from ..gap_taxonomy import DEFAULT_GAP_TAXONOMY_POLICY, GapTaxonomyPolicy
+from ..gap_taxonomy import (
+    DEFAULT_GAP_TAXONOMY_POLICY,
+    REFERENCE_NOT_APPLICABLE,
+    GapTaxonomyPolicy,
+)
 from ..note_pending_index import (
     build_note_heading_reference_index,
     build_note_pending_index,
@@ -24,6 +28,12 @@ from ..note_relation_resolver import (
     select_note_target,
 )
 from ..note_relation_rows import build_usage_row
+from ..note_relation_models import (
+    NoteComparisonResult,
+    NoteGapResult,
+    NoteReferenceResolution,
+    NoteTargetSelection,
+)
 from ..table_family_index import build_families as _build_families
 from ..table_relation_checks import (
     build_parent_children,
@@ -1073,6 +1083,53 @@ def _build_note_resolutions(
         ),
     ):
         main = need.main
+        if need.deterministic_status:
+            parent_reference, child_reference = parse_reference(
+                need.note_reference,
+            )
+            reference = NoteReferenceResolution(
+                parent_reference=parent_reference,
+                full_reference=need.note_reference,
+                child_reference=child_reference,
+                note_family="",
+                note_family_ids=(),
+                status="not_applicable",
+                basis=need.deterministic_reason,
+            )
+            selection = NoteTargetSelection(
+                note_fact=None,
+                candidate_facts=(),
+                basis="reference_validation",
+                reason_code=need.deterministic_status,
+                missing_reasons=(need.deterministic_reason,),
+            )
+            comparison = NoteComparisonResult("not_applicable", None)
+            gap = NoteGapResult(
+                need.deterministic_status,
+                need.deterministic_reason,
+                (need.deterministic_reason,),
+                (need.deterministic_reason,),
+                REFERENCE_NOT_APPLICABLE,
+            )
+            main_family = family_by_fact_id.get(main.id, "")
+            note_family = ""
+            match_basis = "reference_validation"
+            resolutions.append(NoteResolution(
+                main=main,
+                note_reference=need.note_reference,
+                reference=reference,
+                selection=selection,
+                comparison=comparison,
+                gap=gap,
+                main_family_id=main_family,
+                note_family_id=note_family,
+                match_basis=match_basis,
+            ))
+            usage_rows.append(build_usage_row(
+                main, need.note_reference, reference, selection, comparison, gap,
+                main_family, note_family, families, family_titles,
+            ))
+            continue
         if need.note_reference:
             evidence = dict(_evidence(main))
             parent_reference, child_reference = parse_reference(

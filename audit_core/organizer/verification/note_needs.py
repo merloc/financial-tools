@@ -16,6 +16,7 @@ from audit_core.note_refs import (
 )
 
 from ..fact_book import FactBook
+from ..gap_taxonomy import REFERENCE_NOT_APPLICABLE
 from ..table_relation_common import (
     fact_evidence as _evidence,
     is_note_fact as _is_note_fact,
@@ -26,6 +27,8 @@ class NoteNeed:
     main: AmountFact
     note_reference: str
     prebound_note: AmountFact | None = None
+    deterministic_status: str = ""
+    deterministic_reason: str = ""
 
 
 def is_main_statement_fact(fact: AmountFact) -> bool:
@@ -58,6 +61,8 @@ def _usable_row_note_reference(
     if str(evidence.get("note_reference_source") or "") != "row_suffix":
         return True
     label = str(evidence.get("raw_label") or "")
+    if not has_explicit_reference_marker(label):
+        return False
     if not allow_inline_note_markers and is_inline_adjustment_note_reference(label):
         return False
     if not allow_inline_note_markers and looks_like_inline_note_text(label):
@@ -94,6 +99,30 @@ def _normalized_references(main: AmountFact) -> list[str]:
             )
             candidates = [combine_reference(parent, effective_child)]
         references.extend(item for item in candidates if item)
+    return list(dict.fromkeys(references))
+
+
+def _rejected_references(main: AmountFact) -> list[str]:
+    evidence = _evidence(main)
+    values = evidence.get("rejected_note_references")
+    if not isinstance(values, (list, tuple)):
+        values = ()
+    references = [
+        str(value or "").strip()
+        for value in values
+        if str(value or "").strip()
+    ]
+    # Older persisted facts did not carry the rejected list.  Recover the
+    # legacy false-positive reference so it can be retained as not-applicable.
+    legacy_reference = str(evidence.get("note_reference") or "").strip()
+    label = str(evidence.get("raw_label") or "")
+    if (
+        legacy_reference
+        and str(evidence.get("note_reference_source") or "") == "row_suffix"
+        and not has_explicit_reference_marker(label)
+        and not looks_like_non_reference_amount_text(label)
+    ):
+        references.append(legacy_reference)
     return list(dict.fromkeys(references))
 
 
@@ -210,6 +239,20 @@ def iter_note_needs(
             needs.setdefault(
                 (main.id, reference),
                 NoteNeed(main=main, note_reference=reference),
+            )
+
+    for main in book.structure_ready_facts():
+        if not is_main_statement_fact(main):
+            continue
+        for reference in _rejected_references(main):
+            needs.setdefault(
+                (main.id, reference),
+                NoteNeed(
+                    main=main,
+                    note_reference=reference,
+                    deterministic_status=REFERENCE_NOT_APPLICABLE,
+                    deterministic_reason="numeric_label_prefix",
+                ),
             )
 
     return list(needs.values())

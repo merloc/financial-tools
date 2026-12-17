@@ -98,16 +98,17 @@ def _row_reference_list(value: object, *, label_suffix: bool = False) -> list[st
     text = str(value or "").strip()
     if not text:
         return []
-    if re.fullmatch(r"\d{1,2}", text):
+    if not label_suffix and re.fullmatch(r"\d{1,2}", text):
         return [text]
-    if (
-        not has_explicit_reference_marker(text)
-        and looks_like_non_reference_amount_text(text)
-    ):
-        return []
-    if label_suffix and looks_like_inline_note_text(text):
+    explicit_marker = has_explicit_reference_marker(text)
+    if not explicit_marker and looks_like_non_reference_amount_text(text):
         return []
     if label_suffix:
+        # A business label such as "一、营业总收入", "一般风险准备" or
+        # "31 December 2024" is not a note reference.  Only explicit prose
+        # markers may turn a row label into a note reference.
+        if not explicit_marker or looks_like_inline_note_text(text):
+            return []
         label_match = re.search(
             r"(?:附注|附註|注|註|Notes?)\s*([一二三四五六七八九十\d]{1,3})"
             r"\s*[、.．]\s*([一二三四五六七八九十\dA-Za-z]{1,4})",
@@ -125,7 +126,7 @@ def _row_reference_list(value: object, *, label_suffix: bool = False) -> list[st
         combined = combine_reference(parent, child)
         if combined:
             references.append(combined)
-    if not references and not has_explicit_reference_marker(text):
+    if not references and not explicit_marker:
         separator = re.search(
             r"([一二三四五六七八九十\d]{1,3})"
             r"\s*[、.．]\s*([一二三四五六七八九十\dA-Za-z]{1,4})",
@@ -133,6 +134,37 @@ def _row_reference_list(value: object, *, label_suffix: bool = False) -> list[st
         )
         if separator:
             references.append(combine_reference(separator.group(1), separator.group(2)))
+    return list(dict.fromkeys(item for item in references if item))
+
+
+def _rejected_label_reference_list(value: object) -> list[str]:
+    """Return legacy false-positive references from ordinary row labels.
+
+    The values are retained only so an old check can be reclassified as
+    ``REFERENCE_NOT_APPLICABLE`` instead of silently disappearing.
+    """
+    text = str(value or "").strip()
+    if (
+        not text
+        or has_explicit_reference_marker(text)
+        or looks_like_non_reference_amount_text(text)
+    ):
+        return []
+    references: list[str] = []
+    for parent, child in parse_references(text):
+        combined = combine_reference(parent, child)
+        if combined:
+            references.append(combined)
+    if not references:
+        separator = re.search(
+            r"([一二三四五六七八九十\d]{1,3})"
+            r"\s*[、.．]\s*([一二三四五六七八九十\dA-Za-z]{1,4})",
+            text,
+        )
+        if separator:
+            references.append(
+                combine_reference(separator.group(1), separator.group(2))
+            )
     return list(dict.fromkeys(item for item in references if item))
 
 
@@ -150,6 +182,7 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
     row_confidence = "none"
     source_text = ""
     parse_basis = ""
+    rejected_references: list[str] = []
     for row in table.rows:
         if row.index != row_index:
             continue
@@ -175,6 +208,8 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
                 row_confidence = "explicit"
                 source_text = str(row.label or "")
                 parse_basis = "label_suffix"
+        if not row_references and table.statement_type in MAIN_STATEMENTS:
+            rejected_references = _rejected_label_reference_list(row.label)
         break
     if row_references:
         resolved = []
@@ -198,6 +233,17 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
             source_text=source_text,
             parse_basis=parse_basis,
         )
+    resolved_rejected: list[str] = []
+    for rejected_reference in rejected_references:
+        resolved_reference = rejected_reference
+        if table_reference and not table_child:
+            resolved_reference = combine_reference(
+                table_parent or table_reference,
+                rejected_reference,
+            )
+        if resolved_reference:
+            resolved_rejected.append(resolved_reference)
+    resolved_rejected = list(dict.fromkeys(resolved_rejected))
     if table_reference:
         if (
             table.context_kind in {"note", "note_continuation"}
@@ -216,10 +262,37 @@ def row_note_reference(table: TableGrid, row_index: int) -> NoteReferenceEvidenc
             table_reference=table_reference,
             source="table_header",
             confidence="context_only",
-            source_text="",
-            parse_basis="",
+            source_text=(
+                str(next(
+                    (
+                        row.label for row in table.rows
+                        if row.index == row_index
+                    ),
+                    "",
+                ))
+                if resolved_rejected else ""
+            ),
+            parse_basis=(
+                "numeric_label_prefix_rejected" if resolved_rejected else ""
+            ),
+            rejected_references=tuple(resolved_rejected),
         )
-    return NoteReferenceEvidence()
+    return NoteReferenceEvidence(
+        source_text=(
+            str(next(
+                (
+                    row.label for row in table.rows
+                    if row.index == row_index
+                ),
+                "",
+            ))
+            if resolved_rejected else ""
+        ),
+        parse_basis=(
+            "numeric_label_prefix_rejected" if resolved_rejected else ""
+        ),
+        rejected_references=tuple(resolved_rejected),
+    )
 
 
 def _normalize_label(value):
@@ -844,6 +917,9 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
                 "note_reference_confidence": reference.confidence,
                 "note_reference_source_text": reference.source_text,
                 "note_reference_parse_basis": reference.parse_basis,
+                "rejected_note_references": list(
+                    reference.rejected_references
+                ),
                 "note_reference_parent": reference_parent,
                 "note_reference_child": reference_child,
                 "note_child_reference": reference_child,

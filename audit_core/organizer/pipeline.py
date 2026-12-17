@@ -46,11 +46,14 @@ def _formal_check_metrics(checks: list[Any]) -> dict[str, Any]:
     )
     passed = conclusions.get("一致", 0)
     failed = conclusions.get("不一致", 0)
+    reference_not_applicable = conclusions.get("不适用", 0)
+    source_not_disclosed = conclusions.get("源文未披露", 0)
     generated = len(checks)
     executed = passed + failed
+    not_verifiable = conclusions.get("无法核对", 0)
     if generated == 0:
         status = "invalid"
-    elif executed == 0:
+    elif executed + reference_not_applicable + source_not_disclosed == 0:
         status = "incomplete"
     else:
         status = "ok"
@@ -61,8 +64,10 @@ def _formal_check_metrics(checks: list[Any]) -> dict[str, Any]:
         "executed": executed,
         "passed": passed,
         "failed": failed,
-        "not_verifiable": generated - executed,
+        "not_verifiable": not_verifiable,
         "not_applicable": 0,
+        "reference_not_applicable": reference_not_applicable,
+        "source_not_disclosed": source_not_disclosed,
         "status": status,
         "conclusion_counts": dict(conclusions.most_common()),
     }

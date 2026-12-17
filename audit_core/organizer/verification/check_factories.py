@@ -27,6 +27,8 @@ CONCLUSION_BY_STATUS = {
     "failed": "不一致",
     "not_verifiable": "无法核对",
     "candidate_ambiguous": "无法核对",
+    "not_applicable": "不适用",
+    "source_not_disclosed": "源文未披露",
 }
 
 
@@ -378,6 +380,8 @@ def level_metrics(
         "failed": conclusions.get("不一致", 0),
         "not_verifiable": not_verifiable,
         "not_applicable": 0,
+        "reference_not_applicable": conclusions.get("不适用", 0),
+        "source_not_disclosed": conclusions.get("源文未披露", 0),
         "candidate_ambiguous": ambiguous,
     }
     if extra:
