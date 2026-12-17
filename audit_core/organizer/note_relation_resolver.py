@@ -269,12 +269,14 @@ def _candidate_score(
     )
     if main.period.kind == "as_of":
         if re.search(
-            r"净额|账面价值|账面净值|carryingamount|netbook",
+            r"净额|净值|账面价值|账面净值|净敞口|"
+            r"carryingamount|netbook|netamount|netcarrying|netvalue",
             column_text,
         ):
             column_bonus += 2
         if re.search(
-            r"账面余额|坏账准备|比例|占比|%|percent|gross|fairvalue|公允价值",
+            r"账面余额|原值|成本|坏账准备|减值准备|跌价准备|"
+            r"比例|占比|%|percent|gross|fairvalue|公允价值",
             column_text,
         ):
             column_bonus -= 2
@@ -735,6 +737,13 @@ def _equivalent_total_group(facts: list[AmountFact]) -> bool:
             str(fact.scope or "unknown"),
             str(fact.currency or ""),
             str(fact.unit or ""),
+            _compact(_evidence(fact).get("parent_label")).casefold(),
+            str(_evidence(fact).get("column_role") or ""),
+            "|".join(
+                _compact(value).casefold()
+                for value in _evidence(fact).get("column_headers") or []
+                if _compact(value)
+            ),
             fact.value,
         )
         for fact in facts

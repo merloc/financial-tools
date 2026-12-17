@@ -1385,7 +1385,7 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
             if (
                 role == "note_detail"
                 and len(numeric_rows) == 1
-                and not str(getattr(row, "parent_label", "") or "").strip()
+                and not str(getattr(cell, "parent_label", "") or "").strip()
             ):
                 role = "note_total"
                 role_basis = "single_row_note_table"

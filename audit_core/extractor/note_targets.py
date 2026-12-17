@@ -181,12 +181,14 @@ def target_score(main, fact) -> int:
     score += -50 if is_nested_or_continuation else 20
     score += column_header_bonus
     if re.search(
-        r"净额|账面价值|账面净值|carryingamount|netbook",
+        r"净额|净值|账面价值|账面净值|净敞口|"
+        r"carryingamount|netbook|netamount|netcarrying|netvalue",
         column_text,
     ):
         score += 30
     if re.search(
-        r"账面余额|坏账准备|比例|占比|%|percent|gross|公允价值|fairvalue",
+        r"账面余额|原值|成本|坏账准备|减值准备|跌价准备|"
+        r"比例|占比|%|percent|gross|公允价值|fairvalue",
         column_text,
     ):
         score -= 20

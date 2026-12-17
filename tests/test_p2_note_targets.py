@@ -303,6 +303,23 @@ class P2NoteTargetTests(unittest.TestCase):
             {first.id, second.id},
         )
 
+    def test_net_column_wins_without_using_amount(self):
+        main = _main(label="其他应收款", concept="bs-other-receivables")
+        gross = _note("gross", label="合计", title="其他应收款")
+        provision = _note("provision", label="合计", title="其他应收款")
+        net = _note("net", label="合计", title="其他应收款")
+        for item, headers in (
+            (gross, ["2025年12月31日", "账面余额"]),
+            (provision, ["2025年12月31日", "减值准备"]),
+            (net, ["2025年12月31日", "净值"]),
+        ):
+            item.evidence["column_headers"] = headers
+
+        check = _run([main, gross, provision, net]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(net.id, check.metadata["target_fact_id"])
+
     def test_unique_family_uses_note_row_identity_when_project_title_is_broader(self):
         main = _main(
             label="分出保费的分摊",
