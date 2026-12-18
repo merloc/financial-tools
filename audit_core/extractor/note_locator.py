@@ -18,13 +18,18 @@ NOTE_CHAPTER = re.compile(
     r"^(?:(?:19|20)\d{2}年度)?"
     r"(?:(?:[一二三四五六七八九十百]+|\d{1,3})[、.．])?"
     r"(?:(?:合并|合併|公司|母公司|本公司))?"
-    r"(?:财务报表项目附注|财务报表附注|財務報表項目附註|財務報表附註)"
+    r"(?:财务报表(?:项目)?(?:附注|注释)|财务资料附注|"
+    r"財務報表(?:項目)?(?:附註|註釋)|財務資料附註)"
     r"(?:及重大会计政策(?:资料)?|及重大會計政策(?:資料)?)?"
-    r"(?:[（(](?:续|續|continued)[）)]|-?continued)?$",
+    r"(?:\s*(?:[（(](?:续|續|continued)[）)]|[-—–]\s*(?:续|續|continued)))?$",
     re.IGNORECASE,
 )
 NOTE_CHAPTER_MARKERS = (
     "财务报表附注", "財務報表附註", "财务报表项目附注",
+    "財務報表項目附註", "财务资料附注", "財務資料附註",
+)
+CONTENTS_MARKERS = (
+    "目录", "目錄", "目録", "contents", "已审财务报表", "已審財務報表",
 )
 NOTE_SUPPLEMENT_CHAPTER = re.compile(
     r"^(?:(?:19|20)\d{2}年度)?"
@@ -97,7 +102,7 @@ def _page_lines(page: Any) -> list[str]:
 def _is_chapter_start(page: Any) -> bool:
     lines = _page_lines(page)[:30]
     compact = normalize_text(_page_text(page))
-    if any(marker in compact for marker in ("目录", "contents", "已审财务报表")):
+    if any(marker in compact.casefold() for marker in CONTENTS_MARKERS):
         return False
     if _page_text(page).count("\ufffd") >= 3:
         return False
@@ -156,6 +161,9 @@ def _marker_pages(pages: list[Any]) -> list[int]:
     for page in pages:
         number = _page_number(page)
         if number is None:
+            continue
+        compact_page = normalize_text(_page_text(page))
+        if any(marker in compact_page.casefold() for marker in CONTENTS_MARKERS):
             continue
         lines = _page_lines(page)[:30]
         for line in lines:

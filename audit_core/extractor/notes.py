@@ -61,6 +61,8 @@ CHINESE_NUMERALS = {
 GENERIC_NOTE_TITLES = {
     "财务报表附注", "財務報表附註", "财务报表附注续", "財務報表附註續",
     "财务报表项目附注", "财务报表项目注释", "财务报表附注及重要会计政策",
+    "财务资料附注", "財務資料附註", "合并财务资料附注", "合併財務資料附註",
+    "财务报表附注及重大会计政策资料", "財務報表附註及重大會計政策資料",
 }
 _ROW_GROUP_ADJUSTMENT_RE = re.compile(
     r"reclassification|reclass(?:ified|ification)|"
@@ -366,7 +368,7 @@ def _main_scopes(main_facts):
     return {
         str(fact.scope) for fact in main_facts
         if str(fact.evidence.get("statement_type") or "") in MAIN_STATEMENTS
-        and str(fact.scope or "unknown") != "unknown"
+        and str(fact.scope or "unknown") in {"合并", "母公司", "公司"}
     }
 
 
@@ -682,7 +684,12 @@ def _relaxed_note_grammar(grammar):
 def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", default_unit=""):
     relaxed = _relaxed_note_grammar(grammar)
     page_text = page.raw or page.text or ""
-    context = "\n".join([page_text[:220], head.title])
+    context = "\n".join([
+        page_text,
+        head.title,
+        head.parent_title,
+        head.section_title,
+    ])
     table, reason = _make_grid(
         head.lines, head.page, head.source_method or page.method, relaxed,
         supplied_title=head.title, supplied_statement=NOTE_STATEMENT,
@@ -704,7 +711,12 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
             cell.region_id = region_id
     table.title = head.title
     table.statement_type = NOTE_STATEMENT
-    table.scope = head.scope if head.scope != "unknown" else table.scope
+    table_scope = (
+        head.scope if head.scope in {"合并", "母公司", "公司"}
+        else table.scope if table.scope in {"合并", "母公司", "公司"}
+        else "unknown"
+    )
+    table.scope = table_scope
     context_currency, context_unit = detect_currency_unit(context)
     table.currency = table.currency or context_currency or default_currency
     table.unit = table.unit or context_unit or default_unit
@@ -1618,10 +1630,26 @@ def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | 
     first_scope_page = _first_scope_page(pages)
     scope_candidates = _main_scopes(main_facts)
     fallback_scope = next(iter(scope_candidates)) if len(scope_candidates) == 1 else "unknown"
+    main_currencies = {
+        str(fact.currency or "").strip()
+        for fact in main_facts
+        if str(fact.currency or "").strip()
+    }
+    main_units = {
+        str(fact.unit or "").strip()
+        for fact in main_facts
+        if str(fact.unit or "").strip()
+    }
+    inheritance_currency = next(iter(main_currencies)) if len(main_currencies) == 1 else ""
+    inheritance_unit = next(iter(main_units)) if len(main_units) == 1 else ""
     tables, heads, table_diagnostics = extract_note_tables(
         pages, note_page_numbers, fallback_scope=fallback_scope,
-        default_currency=str(meta.get("profile_currency") or source.get("currency") or ""),
-        default_unit=str(meta.get("profile_unit") or source.get("unit") or ""),
+        default_currency=str(
+            meta.get("profile_currency") or source.get("currency") or inheritance_currency
+        ),
+        default_unit=str(
+            meta.get("profile_unit") or source.get("unit") or inheritance_unit
+        ),
         document_structure=document_structure,
     )
     entity = str(meta.get("company") or source.get("company") or "unknown")

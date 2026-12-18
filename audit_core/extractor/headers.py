@@ -391,7 +391,11 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
 
     table.currency = currency
     table.unit = unit
-    scopes = [column.scope for column in table.columns if column.scope != "unknown"]
+    scopes = [
+        column.scope for column in table.columns
+        if column.role != "note_reference"
+        and column.scope not in {"", "unknown", "reference"}
+    ]
     table.scope = Counter(scopes).most_common(1)[0][0] if scopes else "unknown"
     table.evidence[0]["header_signature"] = normalize_text(" | ".join(
         text for line in header_lines for text in [line.text]

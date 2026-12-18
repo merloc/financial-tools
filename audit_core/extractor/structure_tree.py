@@ -67,9 +67,10 @@ def _detected_note_pages(pages: list[Any]) -> list[int]:
     start = None
     marker = re.compile(
         r"^(?:(?:合并|合併|公司|母公司|本公司))?"
-        r"(?:财务报表附注|財務報表附註)"
+        r"(?:财务报表(?:项目)?(?:附注|注释)|财务资料附注|"
+        r"財務報表(?:項目)?(?:附註|註釋)|財務資料附註)"
         r"(?:及重大会计政策|及重大會計政策資料)?"
-        r"(?:[（(]续[）)]|[（(]續[）)])?$"
+        r"(?:\s*(?:[（(](?:续|續)[）)]|[-—–]\s*(?:续|續)))?$"
     )
     for page in pages:
         lines = _page_lines(page)[:30]
@@ -81,7 +82,8 @@ def _detected_note_pages(pages: list[Any]) -> list[int]:
         )
         if (
             any(marker in compact for marker in (
-                "目录", "contents", "已审财务报表", "附录:财务报表补充资料",
+                "目录", "目錄", "目録", "contents", "已审财务报表",
+                "已審財務報表", "附录:财务报表补充资料",
             ))
             or trailing_references >= 3
             or text.count("\ufffd") >= 3
