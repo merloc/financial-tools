@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 
-from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.facts import AmountFact, FactCollection, Period, SHARED_SCOPE
 from audit_core.extractor.note_targets import link_main_facts
 from audit_core.extractor.notes import _note_role
 from audit_core.organizer.fact_book import FactBook
@@ -367,6 +367,42 @@ class P2NoteTargetTests(unittest.TestCase):
         check = _run([main, total, net]).checks[0]
         self.assertEqual("一致", check.conclusion)
         self.assertEqual(net.id, check.metadata["target_fact_id"])
+
+    def test_shared_scope_note_fact_matches_both_disclosed_scopes(self):
+        main = _main(
+            "main-consolidated",
+            100,
+            label="保险服务收入",
+            concept="pl-insurance-revenue",
+        )
+        parent = replace(main, id="main-parent", scope="母公司")
+        note = _note(
+            "note-shared",
+            100,
+            label="合计",
+            concept="pl-insurance-revenue",
+            title="保险服务收入",
+        )
+        note = replace(
+            note,
+            scope=SHARED_SCOPE,
+            evidence={
+                **note.evidence,
+                "applicable_scopes": ["合并", "母公司"],
+            },
+        )
+
+        run = _run([main, parent, note])
+
+        self.assertEqual(2, len(run.checks))
+        for check in run.checks:
+            self.assertEqual("一致", check.conclusion)
+            self.assertEqual(note.id, check.metadata["target_fact_id"])
+            scope = next(
+                item for item in check.metadata["dimension_evidence"]
+                if item["dimension"] == "scope"
+            )
+            self.assertEqual("matched", scope["status"])
 
     def test_amortized_cost_column_wins_over_fair_value(self):
         main = _main(

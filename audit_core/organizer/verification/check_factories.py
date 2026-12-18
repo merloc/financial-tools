@@ -305,7 +305,14 @@ def note_resolution_to_check(
         "actual_source": "CITED_NOTE" if confirmed_target else "",
         "scope_basis": (
             "same_scope"
-            if note_fact is not None and note_fact.scope == main.scope
+            if note_fact is not None
+            and (
+                note_fact.scope == main.scope
+                or str(main.scope or "") in {
+                    str(value)
+                    for value in (note_fact.evidence or {}).get("applicable_scopes") or []
+                }
+            )
             else ""
         ),
         "check_domain": CHECK_DOMAIN_DATA_VERIFICATION,

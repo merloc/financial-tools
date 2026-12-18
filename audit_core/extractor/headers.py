@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import date
 
 from audit_core.extraction.amounts import detect_currency_unit
+from audit_core.facts import SHARED_SCOPE
 
 from .grammar import load_grammar
 from audit_core.note_refs import parse_reference
@@ -28,6 +29,20 @@ SCOPE_MAP = {
     "母公司": "母公司", "本公司": "母公司", "公司": "母公司",
     "consolidated": "合并", "group": "合并",
     "company": "母公司", "parentcompany": "母公司",
+}
+MONTH_NUMBERS = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
 }
 
 
@@ -230,11 +245,30 @@ def period_from_header_text(value, kind="unknown"):
         compact,
     )
     if date_match:
+        year_value = int(date_match.group(1))
+        month_value = int(date_match.group(2))
+        day_value = int(date_match.group(3))
+    else:
+        english_date = re.search(
+            r"(\d{1,2})\s+([A-Za-z]{3,9})\s*,?\s*((?:19|20)\d{2})",
+            str(value or ""),
+            re.IGNORECASE,
+        )
+        month_value = (
+            MONTH_NUMBERS.get(english_date.group(2).casefold())
+            if english_date else None
+        )
+        if english_date and month_value:
+            year_value = int(english_date.group(3))
+            day_value = int(english_date.group(1))
+        else:
+            year_value = month_value = day_value = None
+    if year_value and month_value and day_value:
         try:
             exact = date(
-                int(date_match.group(1)),
-                int(date_match.group(2)),
-                int(date_match.group(3)),
+                year_value,
+                month_value,
+                day_value,
             ).isoformat()
         except ValueError:
             exact = ""
@@ -242,7 +276,7 @@ def period_from_header_text(value, kind="unknown"):
             if resolved_kind == "as_of":
                 result["as_of"] = exact
             else:
-                result["start_date"] = f"{date_match.group(1)}-01-01"
+                result["start_date"] = f"{year_value:04d}-01-01"
                 result["end_date"] = exact
     return result
 
@@ -620,16 +654,22 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
         half = len(data_columns) // 2
         for index, column in enumerate(data_columns):
             column.scope = title_scopes[0] if index < half else title_scopes[1]
-    elif len(data_columns) >= 4 and len(data_columns) % 2 == 0:
-        header_scopes = scope_from_text(" ".join(
-            line.text for line in semantic_lines
-        ))
-        if len(header_scopes) == 2:
-            half = len(data_columns) // 2
-            for index, column in enumerate(data_columns):
-                column.scope = (
-                    header_scopes[0] if index < half else header_scopes[1]
-                )
+    else:
+        header_scopes = scope_from_text(header_text)
+        if len(header_scopes) == 2 and data_columns:
+            if len(data_columns) >= 4 and len(data_columns) % 2 == 0:
+                half = len(data_columns) // 2
+                for index, column in enumerate(data_columns):
+                    column.scope = (
+                        header_scopes[0] if index < half else header_scopes[1]
+                    )
+            elif all(
+                column.scope in {"", "unknown"}
+                for column in data_columns
+            ):
+                table.evidence[0]["applicable_scopes"] = list(header_scopes)
+                for column in data_columns:
+                    column.scope = SHARED_SCOPE
     if (
         data_columns
         and all(not column.period.get("year") for column in data_columns)

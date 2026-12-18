@@ -4,7 +4,9 @@ from decimal import Decimal
 from audit_core.contracts.document import (
     DocumentPage,
     TableGrid,
+    TableGridCell,
     TableGridColumn,
+    TableGridRow,
 )
 from audit_core.extraction.amounts import detect_currency_unit
 from audit_core.extractor.facts import row_note_reference
@@ -17,11 +19,17 @@ from audit_core.extractor.notes import (
     _main_scopes,
     extract_note_facts,
     extract_note_tables,
+    facts_from_note_tables,
 )
 from audit_core.extractor.pipeline import GenericExtractionPipeline
 from audit_core.extractor.grid import _inherit_continuation_headers
 from audit_core.extractor.structure_tree import build_document_structure
-from audit_core.facts import AmountFact, Period, SINGLE_ENTITY_SCOPE
+from audit_core.facts import (
+    AmountFact,
+    Period,
+    SHARED_SCOPE,
+    SINGLE_ENTITY_SCOPE,
+)
 
 
 def _word(text, x0, y0, width=100, height=14):
@@ -351,6 +359,61 @@ class L2NoteRecoveryTests(unittest.TestCase):
         self.assertEqual(
             ["8", "56(1)"],
             list(row_note_reference(table, 0).references),
+        )
+
+    def test_shared_scope_is_projected_to_note_fact_evidence(self):
+        table = TableGrid(
+            id="GNOTE-SHARED",
+            page=10,
+            title="保险服务收入",
+            statement_type="附注",
+            scope=SHARED_SCOPE,
+            currency="人民币",
+            unit="元",
+            note_reference="36",
+            evidence=[{
+                "note_reference": "36",
+                "applicable_scopes": ["合并", "母公司"],
+            }],
+            columns=[TableGridColumn(
+                index=0,
+                header_texts=["2025年度"],
+                period={"year": "2025", "kind": "flow"},
+                scope=SHARED_SCOPE,
+                role="flow",
+                currency="人民币",
+                unit="元",
+                status="header_bound",
+            )],
+            rows=[TableGridRow(
+                index=0,
+                label="合计",
+                cells=[TableGridCell(
+                    row=0,
+                    column=0,
+                    raw_text="100",
+                    normalized_value=Decimal("100"),
+                    amount_kind="explicit",
+                    method="pdf-text",
+                    confidence=0.94,
+                )],
+            )],
+        )
+
+        facts, _, _ = facts_from_note_tables(
+            [table],
+            [],
+            terminology=None,
+            entity="issuer",
+            document_sha256="hash",
+            default_year="2025",
+        )
+
+        self.assertEqual(1, len(facts))
+        self.assertEqual(SHARED_SCOPE, facts[0].scope)
+        self.assertEqual(
+            ["合并", "母公司"],
+            facts[0].evidence["applicable_scopes"],
         )
 
     def test_single_entity_document_infers_one_explicit_scope_for_notes(self):

@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from audit_core.contracts.table_relations import TableFamily
-from audit_core.facts import AmountFact
+from audit_core.facts import AmountFact, SHARED_SCOPE
 from audit_core.note_refs import (
     accounting_label_key,
     combine_reference,
@@ -464,6 +464,41 @@ def _value_status(left: object, right: object) -> str:
     return "matched" if left_value == right_value else "conflict"
 
 
+_KNOWN_SCOPES = {"合并", "母公司", "公司", "单一主体"}
+
+
+def _fact_scope_values(fact: AmountFact) -> set[str]:
+    evidence = _evidence(fact)
+    values = {
+        str(value).strip()
+        for value in evidence.get("applicable_scopes") or []
+        if str(value).strip() in _KNOWN_SCOPES
+    }
+    scope = str(fact.scope or "unknown").strip()
+    if scope == SHARED_SCOPE:
+        values.update({"合并", "母公司"})
+    elif scope in _KNOWN_SCOPES:
+        values.add(scope)
+    return values
+
+
+def _scope_dimension(
+    main: AmountFact,
+    note: AmountFact,
+) -> tuple[str, str, str]:
+    left = _fact_scope_values(main)
+    right = _fact_scope_values(note)
+    left_text = "|".join(sorted(left))
+    right_text = "|".join(sorted(right))
+    if not left or not right:
+        return "unknown", left_text, right_text
+    return (
+        "matched" if left & right else "conflict",
+        left_text,
+        right_text,
+    )
+
+
 def _period_status(main: AmountFact, note: AmountFact) -> str:
     left = main.period
     right = note.period
@@ -551,13 +586,9 @@ def _scope_lane_missing(
     diagnostic_rows: list[tuple[AmountFact, NoteTargetValidation]],
 ) -> bool:
     """Return true only when every target candidate is a known other scope."""
-    main_scope = str(main.scope or "unknown")
-    if main_scope in {"", "unknown"} or not diagnostic_rows:
+    if not _fact_scope_values(main) or not diagnostic_rows:
         return False
-    for fact, validation in diagnostic_rows:
-        fact_scope = str(fact.scope or "unknown")
-        if fact_scope in {"", "unknown"} or fact_scope == main_scope:
-            return False
+    for _fact, validation in diagnostic_rows:
         if _dimension_statuses(validation).get("scope") != "conflict":
             return False
     return True
@@ -584,7 +615,7 @@ def _period_lane_missing_for_facts(
     for fact in relevant:
         if not _known_period_conflict(main, fact):
             return False
-        if str(fact.scope or "unknown") != str(main.scope or "unknown"):
+        if not (_fact_scope_values(main) & _fact_scope_values(fact)):
             return False
         if str(fact.currency or "") != str(main.currency or ""):
             return False
@@ -603,6 +634,7 @@ def _validate_note_target(
     """Validate one final target without consulting either amount value."""
     main_parent, main_child, note_parent, note_child = _reference_values(main, note)
     path_status = _reference_status(main_parent, main_child, note_parent, note_child)
+    scope_status, main_scope_text, note_scope_text = _scope_dimension(main, note)
     dimension_rows = [
         NoteTargetEvidence(
             "note_path",
@@ -616,8 +648,9 @@ def _validate_note_target(
             period_key(main.period),
             period_key(note.period),
         ),
-        NoteTargetEvidence("scope", _value_status(main.scope, note.scope),
-                           str(main.scope or ""), str(note.scope or "")),
+        NoteTargetEvidence(
+            "scope", scope_status, main_scope_text, note_scope_text,
+        ),
         NoteTargetEvidence("currency", _value_status(main.currency, note.currency),
                            str(main.currency or ""), str(note.currency or "")),
         NoteTargetEvidence("unit", _value_status(main.unit, note.unit),

@@ -906,6 +906,9 @@ def facts_from_cells(cells, document_sha256, entity="", tables=None):
             evidence={
                 "raw_label": cell.label,
                 "standard_label": cell.concept_name,
+                "applicable_scopes": list(
+                    table.evidence[0].get("applicable_scopes") or []
+                ) if table and table.evidence else [],
                 "statement_type": statement_type,
                 "table_id": cell.table_id,
                 "table_title": table.title if table else "",

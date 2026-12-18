@@ -16,7 +16,13 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period, SINGLE_ENTITY_SCOPE
+from audit_core.facts import (
+    AmountFact,
+    MAIN_STATEMENTS,
+    Period,
+    SHARED_SCOPE,
+    SINGLE_ENTITY_SCOPE,
+)
 from audit_core.extraction.amounts import amount_tokens, detect_currency_unit
 from audit_core.extraction.coverage import load_extraction_policy
 from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
@@ -735,11 +741,15 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
             cell.region_id = region_id
     table.title = head.title
     table.statement_type = NOTE_STATEMENT
-    table_scope = (
-        head.scope if head.scope in {"合并", "母公司", "公司", SINGLE_ENTITY_SCOPE}
-        else table.scope if table.scope in {"合并", "母公司", "公司", SINGLE_ENTITY_SCOPE}
-        else "unknown"
-    )
+    known_scopes = {
+        "合并", "母公司", "公司", SINGLE_ENTITY_SCOPE, SHARED_SCOPE,
+    }
+    if table.scope in known_scopes:
+        table_scope = table.scope
+    elif head.scope in known_scopes:
+        table_scope = head.scope
+    else:
+        table_scope = "unknown"
     table.scope = table_scope
     context_currency, context_unit = detect_currency_unit(context)
     table.currency = table.currency or context_currency or default_currency
@@ -1135,6 +1145,9 @@ def _pending_from_cell(table, cell, reasons):
             "region_id": getattr(cell, "region_id", ""),
             "period": dict(cell.period),
             "scope": cell.scope,
+            "applicable_scopes": list(
+                table.evidence[0].get("applicable_scopes") or []
+            ),
             "currency": cell.currency,
             "unit": cell.unit,
             "concept_id": cell.concept_id,
@@ -1542,6 +1555,9 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                 evidence={
                     "raw_label": cell.label,
                     "standard_label": concept_name,
+                    "applicable_scopes": list(
+                        table.evidence[0].get("applicable_scopes") or []
+                    ),
                     "statement_type": NOTE_STATEMENT,
                     "table_id": table.id,
                     "table_title": table.title,
@@ -1702,14 +1718,16 @@ def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | 
     inheritance_unit = _dominant_unit_or_currency(
         fact.unit for fact in main_facts
     )
+    inherited_default_currency = str(
+        meta.get("profile_currency") or source.get("currency") or inheritance_currency
+    )
+    inherited_default_unit = str(
+        meta.get("profile_unit") or source.get("unit") or inheritance_unit
+    )
     tables, heads, table_diagnostics = extract_note_tables(
         pages, note_page_numbers, fallback_scope=fallback_scope,
-        default_currency=str(
-            meta.get("profile_currency") or source.get("currency") or inheritance_currency
-        ),
-        default_unit=str(
-            meta.get("profile_unit") or source.get("unit") or inheritance_unit
-        ),
+        default_currency=inherited_default_currency,
+        default_unit=inherited_default_unit,
         document_structure=document_structure,
     )
     entity = str(meta.get("company") or source.get("company") or "unknown")
@@ -1735,8 +1753,8 @@ def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | 
         terminology,
         entity=entity,
         document_sha256=document_sha256,
-        default_currency=inheritance_currency,
-        default_unit=inheritance_unit,
+        default_currency=inherited_default_currency,
+        default_unit=inherited_default_unit,
     )
     narrative_linked = link_main_facts(narrative_facts, list(main_facts))
     facts.extend(narrative_facts)

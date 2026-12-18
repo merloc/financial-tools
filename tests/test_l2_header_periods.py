@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+from audit_core.facts import SHARED_SCOPE
 from audit_core.contracts.document import (
     DocumentPage,
     GridLine,
@@ -50,6 +51,13 @@ class L2HeaderPeriodTests(unittest.TestCase):
         self.assertEqual("2025", period["year"])
         self.assertEqual("as_of", period["kind"])
 
+    def test_english_header_keeps_exact_opening_date(self):
+        period = period_from_header_text(
+            "As at 1 January 2024",
+            kind="as_of",
+        )
+        self.assertEqual("2024-01-01", period["as_of"])
+
     def test_group_scope_header_splits_consolidated_and_company_columns(self):
         table = TableGrid(
             id="NOTE",
@@ -84,6 +92,40 @@ class L2HeaderPeriodTests(unittest.TestCase):
         self.assertEqual(
             ["合并", "合并", "母公司", "母公司"],
             [column.scope for column in table.columns[1:]],
+        )
+
+    def test_shared_scope_header_preserves_both_applicable_scopes(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            title="保险服务收入",
+            statement_type="附注",
+            evidence=[{}],
+            columns=[
+                TableGridColumn(index=0, x_center=360),
+                TableGridColumn(index=1, x_center=620),
+            ],
+        )
+        line = GridLine(
+            index=0,
+            text="本集团及本公司 2025年度 2024年度",
+            tokens=[
+                {"text": "本集团及本公司", "bbox": [300, 60, 680, 76]},
+                {"text": "2025年度", "bbox": [300, 82, 420, 98]},
+                {"text": "2024年度", "bbox": [560, 82, 680, 98]},
+            ],
+        )
+
+        table = bind_header(
+            table,
+            [line],
+            {"title_terms": {}},
+        )
+
+        self.assertEqual(["合并", "母公司"], table.evidence[0]["applicable_scopes"])
+        self.assertEqual(
+            [SHARED_SCOPE, SHARED_SCOPE],
+            [column.scope for column in table.columns],
         )
 
     def test_missing_year_digits_use_exact_context_date_sequence(self):
