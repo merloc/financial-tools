@@ -13,7 +13,9 @@ from audit_core.extractor.note_locator import resolve_note_pages
 from audit_core.extractor.notes import (
     _main_scopes,
     extract_note_facts,
+    extract_note_tables,
 )
+from audit_core.extractor.grid import _inherit_continuation_headers
 from audit_core.extractor.structure_tree import build_document_structure
 from audit_core.facts import AmountFact, Period
 
@@ -183,6 +185,89 @@ class L2NoteRecoveryTests(unittest.TestCase):
             title="财务报表附注",
         )
         self.assertNotEqual("reference", table.scope)
+
+    def test_continuation_page_inherits_parent_column_headers_and_periods(self):
+        first = _page(
+            1,
+            "2025年度财务报表附注\n1.应付债券",
+            words=[
+                _word("2025年度财务报表附注", 230, 20, 280),
+                _word("1.应付债券", 70, 50, 150),
+                _word("2025年12月31日", 470, 85, 120),
+                _word("2024年12月31日", 630, 85, 120),
+                _word("合计", 70, 120, 60),
+                _word("100", 470, 120, 60),
+                _word("90", 630, 120, 60),
+                _word("其他", 70, 150, 60),
+                _word("20", 470, 150, 60),
+                _word("10", 630, 150, 60),
+            ],
+        )
+        first.visual_table_evidence = [{"horizontal": 4, "vertical": 3}]
+        second = _page(
+            2,
+            "2025年度财务报表附注（续）",
+            words=[
+                _word("2025年度财务报表附注（续）", 230, 20, 300),
+                _word("明细", 70, 85, 100),
+                _word("30", 470, 85, 60),
+                _word("15", 630, 85, 60),
+                _word("其他", 70, 120, 60),
+                _word("5", 470, 120, 60),
+                _word("4", 630, 120, 60),
+            ],
+        )
+        second.visual_table_evidence = [{"horizontal": 3, "vertical": 2}]
+
+        tables, _, _ = extract_note_tables(
+            [first, second],
+            [1, 2],
+            fallback_scope="合并",
+            default_currency="人民币",
+            default_unit="百万元",
+        )
+
+        self.assertEqual(2, len(tables))
+        self.assertEqual(tables[0].id, tables[1].continuation_of)
+        self.assertEqual(
+            ["2025", "2024"],
+            [column.period.get("year") for column in tables[1].columns],
+        )
+        self.assertTrue(all(
+            column.header_texts
+            for column in tables[1].columns
+        ))
+
+    def test_continuation_header_inherits_when_note_column_is_omitted(self):
+        parent = TableGrid(
+            id="PARENT",
+            page=1,
+            evidence=[{}],
+            columns=[
+                TableGridColumn(index=0, role="note_reference", scope="reference"),
+                TableGridColumn(
+                    index=1,
+                    period={"year": "2025", "kind": "as_of"},
+                    scope="合并",
+                    currency="人民币",
+                    unit="百万元",
+                    role="as_of",
+                ),
+            ],
+        )
+        child = TableGrid(
+            id="CHILD",
+            page=2,
+            evidence=[{}],
+            columns=[TableGridColumn(index=0)],
+        )
+
+        _inherit_continuation_headers(child, parent)
+
+        self.assertEqual("2025", child.columns[0].period["year"])
+        self.assertEqual("合并", child.columns[0].scope)
+        self.assertEqual("人民币", child.columns[0].currency)
+        self.assertEqual("百万元", child.columns[0].unit)
 
 
 if __name__ == "__main__":

@@ -995,7 +995,25 @@ def _inherit_continuation_headers(table, parent):
     if table.unit and not parent.unit:
         parent.unit = table.unit
     if len(table.columns) == len(parent.columns):
-        for index, (column, source) in enumerate(zip(table.columns, parent.columns)):
+        pairs = list(zip(table.columns, parent.columns))
+    else:
+        table_data = [
+            column for column in table.columns
+            if column.role != "note_reference"
+        ]
+        parent_data = [
+            column for column in parent.columns
+            if column.role != "note_reference"
+        ]
+        pairs = (
+            list(zip(table_data, parent_data))
+            if len(table_data) == len(parent_data)
+            and len(table.columns) != len(parent.columns)
+            else []
+        )
+    if pairs:
+        for column, source in pairs:
+            index = column.index
             changes = {}
             for key in ("period", "scope", "currency", "unit", "role"):
                 value = getattr(column, key)

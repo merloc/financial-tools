@@ -418,6 +418,17 @@ def _column_semantic_role(header_text):
     return ""
 
 
+def _is_note_page_header_line(value):
+    compact = normalize_text(value)
+    return bool(re.search(
+        r"(?:财务报表(?:项目)?(?:附注|注释)|财务资料附注|"
+        r"財務報表(?:項目)?(?:附註|註釋)|財務資料附註|"
+        r"notes?to(?:the)?(?:consolidated)?financialstatements)",
+        compact,
+        re.IGNORECASE,
+    ))
+
+
 def bind_header(table, header_lines, grammar, title="", context_text=""):
     """Bind semantic header facets to geometric data columns.
 
@@ -427,21 +438,26 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
     grammar = grammar or load_grammar()[0]
     tolerance = max(12.0, float(table.evidence[0].get("column_x_tolerance", 18.0)) if table.evidence else 18.0)
     currency, unit = detect_currency_unit("\n".join([title, *(line.text for line in header_lines), context_text]))
-    header_text = "\n".join(line.text for line in header_lines)
+    semantic_lines = [
+        line for line in header_lines
+        if not _is_note_page_header_line(line.text)
+    ]
+    header_text = "\n".join(line.text for line in semantic_lines)
     period_kind = infer_period_kind(table.statement_type, header_text)
     restatement = _restatement_from_text(header_text)
-    periods = _assign_periods(table, header_lines, table.statement_type, tolerance)
+    periods = _assign_periods(table, semantic_lines, table.statement_type, tolerance)
 
     for index, year, source_text in periods:
         if index < len(table.columns):
             table.columns[index].period = {
                 "year": year, "kind": period_kind, "restatement": "unknown",
             }
-            table.columns[index].header_texts.append(source_text)
+            if source_text and source_text not in table.columns[index].header_texts:
+                table.columns[index].header_texts.append(source_text)
     _assign_scopes(table, title, header_lines, tolerance)
 
     header_paths = {column.index: [] for column in table.columns}
-    for line in header_lines:
+    for line in semantic_lines:
         table.header_rows.append([line.text])
         for column in table.columns:
             if column.x_center is None:

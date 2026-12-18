@@ -857,18 +857,29 @@ def extract_note_tables(pages, note_page_numbers, *, grammar=None, fallback_scop
         tables.append(table)
     by_signature: dict[tuple[str, str, str], Any] = {}
     for table in tables:
+        evidence = table.evidence[0] if table.evidence else {}
+        identity = dict(evidence.get("note_identity") or {})
+        note_reference = str(evidence.get("note_reference") or "")
+        note_child = str(evidence.get("note_child_reference") or "")
+        sequence = str(
+            identity.get("sequence_reference")
+            or combine_reference(note_reference, note_child)
+            or note_reference
+        )
         signature = (
-            str(table.evidence[0].get("note_reference") or ""),
-            " ".join(table.evidence[0].get("scope_basis", "").split()),
+            sequence,
             normalize_text(table.title),
+            str(table.scope or "unknown"),
         )
         previous = by_signature.get(signature)
         if previous is not None and previous.page is not None and table.page == previous.page + 1:
             table.continuation_of = previous.id
             table.evidence[0]["continuation_link"] = {
                 "parent_table_id": previous.id,
-                "note_reference": signature[0],
-                "table_signature": signature[2],
+                "note_reference": note_reference,
+                "note_sequence_reference": sequence,
+                "table_signature": signature[1],
+                "scope": signature[2],
             }
             _inherit_continuation_headers(table, previous)
         by_signature[signature] = table
