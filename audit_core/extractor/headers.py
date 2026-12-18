@@ -199,13 +199,14 @@ def period_from_header_text(value, kind="unknown"):
         return {}
     compact = normalize_text(value).casefold()
     resolved_kind = kind if kind in {"as_of", "flow"} else "unknown"
-    if re.search(
-        r"截至.*(?:止年度|年度)|yearended|fortheyear|年度",
-        compact,
-    ):
-        resolved_kind = "flow"
-    elif re.search(r"(?:12月31日|31december|年末|期末)", compact):
-        resolved_kind = resolved_kind if resolved_kind != "unknown" else "as_of"
+    if resolved_kind == "unknown":
+        if re.search(
+            r"截至.*(?:止年度|年度)|yearended|fortheyear|年度",
+            compact,
+        ):
+            resolved_kind = "flow"
+        elif re.search(r"(?:12月31日|31december|年末|期末)", compact):
+            resolved_kind = "as_of"
     if resolved_kind == "unknown":
         resolved_kind = "as_of"
     return {
@@ -423,7 +424,8 @@ def _is_note_page_header_line(value):
     return bool(re.search(
         r"(?:财务报表(?:项目)?(?:附注|注释)|财务资料附注|"
         r"財務報表(?:項目)?(?:附註|註釋)|財務資料附註|"
-        r"notes?to(?:the)?(?:consolidated)?financialstatements)",
+        r"notes?to(?:the)?(?:consolidated)?financialstatements|"
+        r"^(?:截至.*)?(?:财务报表|財務報表)$)",
         compact,
         re.IGNORECASE,
     ))

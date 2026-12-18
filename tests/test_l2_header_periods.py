@@ -41,6 +41,14 @@ class L2HeaderPeriodTests(unittest.TestCase):
         self.assertEqual("2023", period["year"])
         self.assertEqual("flow", period["kind"])
 
+    def test_declared_statement_period_kind_is_not_overridden_by_wording(self):
+        period = period_from_header_text(
+            "截至2025年12月31日止年度财务报表",
+            kind="as_of",
+        )
+        self.assertEqual("2025", period["year"])
+        self.assertEqual("as_of", period["kind"])
+
     def test_bound_header_preserves_header_path_and_column_groups(self):
         table = TableGrid(
             id="NOTE",
