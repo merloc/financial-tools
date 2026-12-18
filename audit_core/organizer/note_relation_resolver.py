@@ -1412,12 +1412,6 @@ def diagnose_note_gap(
             details, tuple(dict.fromkeys((TARGET_NOT_FOUND, *details))),
             TARGET_NOT_FOUND,
         )
-    if len(selection.candidate_facts) > 1:
-        return NoteGapResult(
-            MULTIPLE_TARGETS, "multiple_note_candidates",
-            ("multiple_note_candidates",), ("multiple_note_candidates",),
-            "MULTIPLE_TARGET_TOTALS",
-        )
     pending_items = pending_note_details(
         pending_by_reference,
         str(main.scope or "unknown"),

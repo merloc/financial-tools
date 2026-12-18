@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, FactCollection, Period
@@ -268,6 +269,28 @@ class L2TargetIdentityTests(unittest.TestCase):
 
         self.assertEqual("一致", check.conclusion)
         self.assertEqual(total.id, check.metadata["target_fact_id"])
+
+    def test_invalid_candidates_do_not_become_multiple_targets(self):
+        main = _main("货币资金")
+        flow_period = Period(
+            "flow",
+            start_date="2025-01-01",
+            end_date="2025-12-31",
+        )
+        first = replace(
+            _note("cash-a", label="活期存款", title="货币资金"),
+            period=flow_period,
+        )
+        second = replace(
+            _note("cash-b", label="定期存款", title="货币资金"),
+            period=flow_period,
+        )
+
+        check = _run([main, first, second]).checks[0]
+
+        self.assertEqual("源文未披露", check.conclusion)
+        self.assertEqual("NOTE_PERIOD_NOT_PROVIDED", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
 
     def test_ocr_fragment_remains_title_mismatch(self):
         main = _main("交易性金融资产")
