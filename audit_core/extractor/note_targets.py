@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
-from audit_core.note_refs import identity_label, parse_reference
+from audit_core.note_refs import accounting_label_key, identity_label, parse_reference
 
 
 TARGET_MOVEMENT_MARKERS = (
@@ -88,14 +88,14 @@ def _embedded_detail_in_adjustment_group(main_label: str, note_label: str, fact)
 def target_label_matches(main, fact) -> bool:
     main_evidence = dict(main.evidence or {})
     note_evidence = dict(fact.evidence or {})
-    main_label = _compact(identity_label(
+    main_label = accounting_label_key(identity_label(
         main_evidence.get("raw_label") or main.concept_id
-    )).casefold()
-    note_label = _compact(
+    ))
+    note_label = accounting_label_key(
         note_evidence.get("raw_label")
         or note_evidence.get("standard_label")
         or fact.concept_id
-    ).casefold()
+    )
     if _embedded_detail_in_adjustment_group(main_label, note_label, fact):
         return False
     if not main_label or not note_label:
@@ -117,16 +117,21 @@ def target_label_matches(main, fact) -> bool:
 
 def target_score(main, fact) -> int:
     evidence = dict(fact.evidence or {})
-    main_label = _compact(identity_label(
+    main_label = accounting_label_key(identity_label(
         (main.evidence or {}).get("raw_label") or main.concept_id
-    )).casefold()
+    ))
     table_title = _compact(evidence.get("table_title") or "").casefold()
     normalized_table_title = _normalized_identity_title(table_title)
-    note_label = _compact(
+    raw_note_label = _compact(
         evidence.get("raw_label")
         or evidence.get("standard_label")
         or fact.concept_id
     ).casefold()
+    note_label = accounting_label_key(
+        evidence.get("raw_label")
+        or evidence.get("standard_label")
+        or fact.concept_id
+    )
     if _embedded_detail_in_adjustment_group(main_label, note_label, fact):
         return 0
     column_text = _compact(" ".join(
@@ -157,11 +162,11 @@ def target_score(main, fact) -> int:
         score += 50
     title_exact = bool(
         main_label and normalized_table_title
-        and main_label == normalized_table_title
+        and main_label == accounting_label_key(normalized_table_title)
     )
     title_contains = bool(
         main_label and normalized_table_title
-        and main_label in normalized_table_title
+        and main_label in accounting_label_key(normalized_table_title)
     )
     if title_exact:
         score += 100
@@ -169,9 +174,9 @@ def target_score(main, fact) -> int:
         score += 40
     if title_exact and fact.measure_role == "note_total":
         score += 150
-    if note_label in TERMINAL_LABELS:
+    if raw_note_label in TERMINAL_LABELS:
         score += 20
-    elif note_label == "公允价值":
+    elif raw_note_label == "公允价值":
         score += 5
     is_nested_or_continuation = bool(
         str(evidence.get("note_subtitle") or "").strip()
@@ -195,7 +200,8 @@ def target_score(main, fact) -> int:
     ):
         score -= 20
     if any(
-        marker in note_label and marker not in main_label
+        accounting_label_key(marker) in note_label
+        and accounting_label_key(marker) not in main_label
         for marker in TARGET_MOVEMENT_MARKERS
     ):
         score -= 100

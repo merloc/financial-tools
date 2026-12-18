@@ -1517,6 +1517,9 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                         "primary_note_title", table.note_title,
                     ),
                     "note_subtitle": table.evidence[0].get("note_subtitle", ""),
+                    "subtable_title": table.evidence[0].get(
+                        "note_subtitle", table.evidence[0].get("subtable_title", ""),
+                    ),
                     "note_heading_level": table.evidence[0].get(
                         "note_heading_level", 1,
                     ),
@@ -1571,6 +1574,13 @@ def facts_from_note_tables(tables, main_facts, terminology=None, *, entity="unkn
                     "row_level": cell.row_level,
                     "parent_row": cell.parent_row,
                     "parent_label": cell.parent_label,
+                    "row_group_type": (
+                        "adjustment"
+                        if cell.row in adjustment_group_rows
+                        else "child_group"
+                        if str(cell.parent_label or "").strip()
+                        else "standalone"
+                    ),
                     "row_group_has_adjustments": cell.row in adjustment_group_rows,
                     "label_source": cell.label_source,
                     "amount_source": cell.amount_source,

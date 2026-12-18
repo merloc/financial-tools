@@ -9,6 +9,7 @@ from typing import Any
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
 from audit_core.note_refs import (
+    accounting_label_key,
     format_reference_path,
     identity_label,
     parse_reference_path,
@@ -180,14 +181,14 @@ def has_specific_note_title(fact: AmountFact) -> bool:
 
 
 def main_label_matches_title(main: AmountFact, title: str) -> bool:
-    main_label = _compact(identity_label(
+    main_label = identity_label(
         _evidence(main).get("raw_label") or main.concept_id
-    ))
+    )
     normalized = normalized_title(title)
+    left = accounting_label_key(main_label)
+    right = accounting_label_key(normalized)
     return bool(
-        main_label
-        and normalized
-        and main_label.casefold() == normalized.casefold()
+        left and right and left == right
     )
 
 def note_title_matches(main: AmountFact, note: AmountFact) -> bool:

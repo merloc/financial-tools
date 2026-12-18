@@ -8,6 +8,7 @@ from typing import Any
 from audit_core.contracts.table_relations import TableFamily
 from audit_core.facts import AmountFact
 from audit_core.note_refs import (
+    accounting_label_key,
     combine_reference,
     format_reference_path,
     identity_label,
@@ -36,6 +37,7 @@ from .note_reference_index import (
     build_note_total_index,
     has_specific_note_title,
     main_label_matches_title,
+    note_evidence_path,
     note_specific_titles,
     normalized_title,
     reference_parts,
@@ -91,6 +93,38 @@ def _column_semantic_key(evidence: dict[str, Any]) -> str:
     return "default"
 
 
+def _target_signature(fact: AmountFact) -> tuple[str, ...]:
+    """Return the complete non-value identity of one note target."""
+
+    evidence = _evidence(fact)
+    parent_row = evidence.get("parent_row")
+    row_group = str(evidence.get("row_group_type") or "")
+    if not row_group and evidence.get("row_group_has_adjustments"):
+        row_group = "adjustment"
+    row_level = evidence.get("row_level")
+    return (
+        accounting_label_key(_accounting_identity(fact)),
+        str(fact.measure_role or ""),
+        period_key(fact.period),
+        str(fact.scope or "unknown"),
+        str(fact.currency or ""),
+        str(fact.unit or ""),
+        note_evidence_path(evidence),
+        _compact(evidence.get("parent_label")).casefold(),
+        str(parent_row) if parent_row is not None else "",
+        str(
+            evidence.get("note_subtitle")
+            or evidence.get("subtable_title")
+            or ""
+        ).strip().casefold(),
+        row_group,
+        str(evidence.get("row_role") or ""),
+        str(evidence.get("column_role") or ""),
+        _column_semantic_key(evidence),
+        str(row_level) if row_level is not None else "",
+    )
+
+
 def _semantic_tokens(value: Any) -> set[str]:
     text = re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold())
     return {
@@ -118,8 +152,8 @@ def _adjustment_group_mismatch(main: AmountFact, note: AmountFact) -> bool:
     evidence = _evidence(note)
     if note.measure_role != "note_detail" or not evidence.get("row_group_has_adjustments"):
         return False
-    main_compact = _compact(identity_label(_raw_label(main))).casefold()
-    note_compact = _compact(identity_label(_raw_label(note))).casefold()
+    main_compact = accounting_label_key(_accounting_identity(main))
+    note_compact = accounting_label_key(_accounting_identity(note))
     return bool(
         main_compact
         and note_compact
@@ -203,12 +237,24 @@ def _raw_label(fact: AmountFact) -> str:
     return normalize_raw_label(_evidence(fact).get("raw_label"))
 
 
+def _accounting_identity(fact: AmountFact) -> str:
+    return identity_label(
+        _evidence(fact).get("raw_label")
+        or _evidence(fact).get("standard_label")
+        or fact.concept_id
+    )
+
+
 def _label_relation(main_label: str, note_label: str) -> str:
-    left = _compact(identity_label(main_label)).casefold()
-    right = _compact(identity_label(note_label)).casefold()
-    if not left or not right:
+    left_raw = _compact(identity_label(main_label)).casefold()
+    right_raw = _compact(identity_label(note_label)).casefold()
+    if not left_raw or not right_raw:
         return ""
-    if left in _GENERIC_NOTE_LABELS or right in _GENERIC_NOTE_LABELS:
+    if left_raw in _GENERIC_NOTE_LABELS or right_raw in _GENERIC_NOTE_LABELS:
+        return ""
+    left = accounting_label_key(main_label)
+    right = accounting_label_key(note_label)
+    if not left or not right:
         return ""
     if left == right:
         return "exact"
@@ -227,7 +273,7 @@ def _title_identity_basis(
     main: AmountFact,
     specific_titles: tuple[str, ...],
 ) -> str:
-    main_label = _compact(identity_label(_raw_label(main))).casefold()
+    main_label = accounting_label_key(_accounting_identity(main))
     if not main_label:
         return ""
     exact = any(
@@ -238,10 +284,10 @@ def _title_identity_basis(
         return "title_exact"
     if len(main_label) >= 4:
         for title in specific_titles:
-            normalized = _compact(normalized_title(title)).casefold()
+            normalized = accounting_label_key(normalized_title(title))
             components = {
-                part.strip()
-                for part in re.split(r"及|和|与|、|/", normalized)
+                accounting_label_key(part)
+                for part in re.split(r"及|和|与|、|/", normalized_title(title))
                 if part.strip()
             }
             if main_label in components:
@@ -261,7 +307,10 @@ def _candidate_score(
     validation: NoteTargetValidation,
 ) -> tuple[int, int, int]:
     evidence = _evidence(note)
-    relation = _label_relation(_raw_label(main), _raw_label(note))
+    relation = _label_relation(
+        _accounting_identity(main),
+        _accounting_identity(note),
+    )
     label_score = {"exact": 6, "contains": 4}.get(relation, 0)
     title_score = {
         "title_exact": 3,
@@ -592,7 +641,10 @@ def _validate_note_target(
         _title_identity_basis(main, specific_titles)
         if has_specific_note_title(note) else ""
     )
-    label_relation = _label_relation(main_label, note_label)
+    label_relation = _label_relation(
+        _accounting_identity(main),
+        _accounting_identity(note),
+    )
     label_match = label_relation == "exact"
     adjustment_group_mismatch = _adjustment_group_mismatch(main, note)
     main_concept = str(main.concept_id or "").strip()
@@ -603,12 +655,16 @@ def _validate_note_target(
         and main_concept == note_concept
     )
     concept_basis = str(note_evidence.get("concept_match_basis") or "")
-    concept_from_row = bool(concept_basis and concept_basis != "note_title")
+    concept_from_row = concept_basis != "note_title"
     note_label_generic = (
         _compact(note_label).casefold() in _GENERIC_NOTE_LABELS
     )
-    main_compact_label = _compact(main_label).casefold()
-    note_compact_label = _compact(note_label).casefold()
+    note_label_fragment = bool(re.match(
+        r"^(?:的|及|和|与|或|、|[（(]续[）)])",
+        _compact(note_label),
+    ))
+    main_compact_label = accounting_label_key(_accounting_identity(main))
+    note_compact_label = accounting_label_key(_accounting_identity(note))
     total_prefixed_label = bool(
         note_compact_label.startswith(("total", "grandtotal", "nettotal"))
         or main_compact_label.startswith(("total", "grandtotal"))
@@ -626,43 +682,42 @@ def _validate_note_target(
         and not note_label_generic
         and label_relation in {"exact", "contains"}
     )
+    row_identity_basis = ""
+    if unique_family_row_identity and label_match:
+        row_identity_basis = "raw_label_exact"
+    elif unique_family_row_identity and label_relation == "contains":
+        row_identity_basis = "raw_label_contains"
+    elif allow_row_identity and label_match:
+        row_identity_basis = "raw_label_exact"
+    elif allow_row_identity and label_relation == "contains":
+        row_identity_basis = "raw_label_contains"
+    elif column_header_identity:
+        row_identity_basis = "column_header_match"
+    elif concept_match and concept_from_row and not note_label_generic:
+        row_identity_basis = "concept_exact"
     if adjustment_group_mismatch:
         identity_status = "conflict"
         identity_basis = ""
     elif specific_titles:
-        if title_identity_basis:
+        if row_identity_basis:
+            identity_status = "matched"
+            identity_basis = row_identity_basis
+        elif title_identity_basis and (
+            note_label_generic
+            or (
+                note.measure_role == "note_detail"
+                and family_path_unique
+                and not note_label_fragment
+            )
+        ):
             identity_status = "matched"
             identity_basis = title_identity_basis
-        elif unique_family_row_identity and label_match:
-            identity_status = "matched"
-            identity_basis = "raw_label_exact"
-        elif unique_family_row_identity and label_relation == "contains":
-            identity_status = "matched"
-            identity_basis = "raw_label_contains"
-        elif allow_row_identity and label_match:
-            identity_status = "matched"
-            identity_basis = "raw_label_exact"
-        elif allow_row_identity and label_relation == "contains":
-            identity_status = "matched"
-            identity_basis = "raw_label_contains"
-        elif column_header_identity:
-            identity_status = "matched"
-            identity_basis = "column_header_match"
-        elif concept_match and concept_from_row and not note_label_generic:
-            identity_status = "matched"
-            identity_basis = "concept_exact"
         else:
             identity_status = "conflict"
             identity_basis = ""
-    elif label_match:
+    elif row_identity_basis:
         identity_status = "matched"
-        identity_basis = "raw_label_exact"
-    elif label_relation == "contains":
-        identity_status = "matched"
-        identity_basis = "raw_label_contains"
-    elif column_header_identity:
-        identity_status = "matched"
-        identity_basis = "column_header_match"
+        identity_basis = row_identity_basis
     elif concept_match:
         identity_status = "matched"
         identity_basis = "concept_exact"
@@ -733,45 +788,29 @@ def _family_candidates(
     ]
 
 
-_GENERIC_EQUIVALENT_TOTAL_LABELS = {
-    "合计", "合計", "小计", "小計", "总计", "總計",
-    "总额", "總額", "total", "subtotal", "sub-total",
-}
-
-
-def _equivalent_total_group(facts: list[AmountFact]) -> bool:
+def _equivalent_target_group(facts: list[AmountFact]) -> bool:
     if len(facts) < 2:
         return False
-    if any(
-        fact.measure_role not in {"note_total", "note_subtotal"}
+    if len({fact.value for fact in facts}) != 1:
+        return False
+    table_ids = {
+        str(_evidence(fact).get("table_id") or "")
         for fact in facts
+    }
+    row_indices = {
+        str(_evidence(fact).get("row_index") if _evidence(fact).get("row_index") is not None else "")
+        for fact in facts
+    }
+    if (
+        len(table_ids) == 1
+        and len(row_indices) > 1
+        and any(
+            fact.measure_role not in {"note_total", "note_subtotal"}
+            for fact in facts
+        )
     ):
         return False
-    labels = {
-        _compact(_raw_label(fact)).casefold()
-        for fact in facts
-    }
-    if len(labels) != 1:
-        return False
-    label = next(iter(labels))
-    if label not in _GENERIC_EQUIVALENT_TOTAL_LABELS:
-        return False
-    signatures = {
-        (
-            str(fact.measure_role or ""),
-            label,
-            period_key(fact.period),
-            str(fact.scope or "unknown"),
-            str(fact.currency or ""),
-            str(fact.unit or ""),
-            _compact(_evidence(fact).get("parent_label")).casefold(),
-            str(_evidence(fact).get("column_role") or ""),
-            _column_semantic_key(_evidence(fact)),
-            fact.value,
-        )
-        for fact in facts
-    }
-    return len(signatures) == 1
+    return len({_target_signature(fact) for fact in facts}) == 1
 
 
 def _selection_basis(
@@ -840,7 +879,7 @@ def _selection_from_tier(
             missing_reasons=validation.missing_reasons,
             family_path_unique=family_path_unique,
         ), invalid
-    if _equivalent_total_group(preferred):
+    if _equivalent_target_group(preferred):
         representative = sorted(
             preferred,
             key=lambda fact: (
@@ -913,7 +952,7 @@ def _selection_across_tiers(
             family_path_unique=family_path_unique,
         ), list(invalid_by_id.values())
     preferred_facts = [item[3] for item in preferred]
-    if _equivalent_total_group(preferred_facts):
+    if _equivalent_target_group(preferred_facts):
         chosen = sorted(
             preferred,
             key=lambda item: (
@@ -978,11 +1017,16 @@ def select_note_target(
         )
         path_invalid = list(path_scope_invalid)
         if path_scope_selection is None:
-            prefix = f"{path_key}("
+            parent_root, parent_segments = parse_reference_path(path_key)
             descendants = [
                 fact
                 for key, facts in reference_index.items()
-                if key.startswith(prefix)
+                for root, segments in (parse_reference_path(key),)
+                if (
+                    root == parent_root
+                    and segments[:len(parent_segments)] == parent_segments
+                    and len(segments) == len(parent_segments) + 1
+                )
                 for fact in facts
             ]
             if descendants:
@@ -1051,7 +1095,14 @@ def select_note_target(
             str(main.currency or ""),
             str(main.unit or ""),
         )
-        tiers.append(("parent_loose_key", list(parent_loose.get(parent_key, []))))
+        parent_candidates = [
+            fact
+            for fact in parent_loose.get(parent_key, [])
+            if not parse_reference_path(
+                note_evidence_path(_evidence(fact))
+            )[1]
+        ]
+        tiers.append(("parent_loose_key", parent_candidates))
 
     normalized_tiers: list[tuple[str, list[AmountFact]]] = []
     for tier, candidates in tiers:

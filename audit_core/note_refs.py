@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 
 _CHINESE_DIGITS = {
@@ -25,6 +26,85 @@ _NON_REFERENCE_AMOUNT_TEXT = re.compile(
     r"\d{4}\s*年|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}\.\d{3}\b)",
     re.IGNORECASE,
 )
+_ENGLISH_ACCOUNTING_PHRASES = (
+    (
+        re.compile(
+            r"\bchanges?\s+in\s+(?:the\s+)?fair\s+value\b",
+            re.IGNORECASE,
+        ),
+        " fairvaluechange ",
+    ),
+    (
+        re.compile(
+            r"\bfair\s+value\s+changes?\b",
+            re.IGNORECASE,
+        ),
+        " fairvaluechange ",
+    ),
+    (
+        re.compile(
+            r"\(?\s*(?:losses?|loss)\s*\)?\s*/\s*"
+            r"\(?\s*(?:gains?|gain)\s*\)?",
+            re.IGNORECASE,
+        ),
+        " gainloss ",
+    ),
+    (
+        re.compile(
+            r"\(?\s*(?:gains?|gain)\s*\)?\s*/\s*"
+            r"\(?\s*(?:losses?|loss)\s*\)?",
+            re.IGNORECASE,
+        ),
+        " gainloss ",
+    ),
+    (
+        re.compile(
+            r"\b(?:losses?|loss)\s+or\s+(?:gains?|gain)\b",
+            re.IGNORECASE,
+        ),
+        " gainloss ",
+    ),
+    (
+        re.compile(
+            r"\b(?:gains?|gain)\s+or\s+(?:losses?|loss)\b",
+            re.IGNORECASE,
+        ),
+        " gainloss ",
+    ),
+)
+_ENGLISH_STOP_WORDS = re.compile(
+    r"\b(?:a|an|and|as|at|by|for|from|in|of|on|the|to|with)\b",
+    re.IGNORECASE,
+)
+_ACCOUNTING_TERMS = {
+    "財務": "财务",
+    "報表": "报表",
+    "項目": "项目",
+    "營業": "营业",
+    "損失": "损失",
+    "虧損": "亏损",
+    "損益": "损益",
+    "變動": "变动",
+    "價值": "价值",
+    "資產": "资产",
+    "負債": "负债",
+    "現金": "现金",
+    "權益": "权益",
+    "綜合": "综合",
+    "保險": "保险",
+    "準備": "准备",
+    "計量": "计量",
+    "攤餘": "摊余",
+    "利潤": "利润",
+    "淨": "净",
+    "總": "总",
+    "額": "额",
+    "減": "减",
+    "賬": "账",
+    "帳": "账",
+    "餘": "余",
+    "壞": "坏",
+}
 
 
 def _chinese_number(text: str) -> int | None:
@@ -151,6 +231,23 @@ def identity_label(value: object) -> str:
     ).strip()
 
 
+def accounting_label_key(value: object) -> str:
+    """Canonicalize generic accounting presentation wording for comparison.
+
+    This is deliberately a small, controlled vocabulary for common
+    accounting statement labels.  It does not resolve issuer-specific aliases
+    and never uses amount values.
+    """
+
+    text = unicodedata.normalize("NFKC", identity_label(value)).casefold()
+    for pattern, replacement in _ENGLISH_ACCOUNTING_PHRASES:
+        text = pattern.sub(replacement, text)
+    for traditional, simplified in _ACCOUNTING_TERMS.items():
+        text = text.replace(traditional, simplified)
+    text = _ENGLISH_STOP_WORDS.sub("", text)
+    return re.sub(r"[^0-9a-z\u3400-\u9fff]+", "", text)
+
+
 def parse_references(value: object) -> list[tuple[str, str]]:
     """Parse slash/comma separated references, including ``8/56(1)``."""
 
@@ -205,6 +302,7 @@ def looks_like_non_reference_amount_text(value: object) -> bool:
 
 
 __all__ = [
+    "accounting_label_key",
     "combine_reference",
     "format_reference_path",
     "has_explicit_reference_marker",
