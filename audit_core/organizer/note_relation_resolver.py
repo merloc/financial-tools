@@ -73,20 +73,21 @@ def _column_semantic_key(evidence: dict[str, Any]) -> str:
         str(value or "") for value in evidence.get("column_headers") or []
     )).casefold()
     if re.search(
-        r"净额|净值|账面价值|账面净值|净敞口|"
-        r"摊余成本|amortizedcost|"
+        r"净额|淨額|净值|淨值|账面价值|賬面價值|账面净值|賬面淨值|"
+        r"净敞口|淨敞口|摊余成本|攤餘成本|amortizedcost|"
         r"carryingamount|netbook|netamount|netcarrying|netvalue",
         text,
     ):
         return "net"
     if re.search(
-        r"坏账准备|减值准备|跌价准备|准备|provision|allowance",
+        r"坏账准备|壞賬準備|减值准备|減值準備|跌价准备|跌價準備|"
+        r"准备|準備|provision|allowance",
         text,
     ):
         return "provision"
     if re.search(
-        r"账面余额|原值|历史成本|初始成本|成本模式|"
-        r"gross|公允价值|fairvalue",
+        r"账面余额|賬面餘額|原值|历史成本|初始成本|成本模式|"
+        r"gross|公允价值|公允價值|fairvalue",
         text,
     ):
         return "gross_or_fair_value"
@@ -343,16 +344,16 @@ def _candidate_score(
     )
     if main.period.kind == "as_of":
         if re.search(
-            r"净额|净值|账面价值|账面净值|净敞口|"
-            r"摊余成本|amortizedcost|"
+            r"净额|淨額|净值|淨值|账面价值|賬面價值|账面净值|賬面淨值|"
+            r"净敞口|淨敞口|摊余成本|攤餘成本|amortizedcost|"
             r"carryingamount|netbook|netamount|netcarrying|netvalue",
             column_text,
         ):
             column_bonus += 2
         if re.search(
-            r"账面余额|原值|历史成本|初始成本|成本模式|"
-            r"坏账准备|减值准备|跌价准备|"
-            r"比例|占比|%|percent|gross|fairvalue|公允价值",
+            r"账面余额|賬面餘額|原值|历史成本|初始成本|成本模式|"
+            r"坏账准备|壞賬準備|减值准备|減值準備|跌价准备|跌價準備|"
+            r"比例|占比|%|percent|gross|fairvalue|公允价值|公允價值",
             column_text,
         ):
             column_bonus -= 2
@@ -365,7 +366,8 @@ def _candidate_score(
         row_text = _compact(evidence.get("raw_label")).casefold()
         parent_text = _compact(evidence.get("parent_label")).casefold()
         period_end = bool(re.search(
-            r"12月31日|31december|年末|期末|账面价值|账面净值|"
+            r"12月31日|31december|年末|期末|年末餘額|期末餘額|"
+            r"账面价值|賬面價值|账面净值|賬面淨值|"
             r"endofyear|yearend|closing|ending",
             context_text,
         ))
@@ -373,7 +375,8 @@ def _candidate_score(
             closing_score = 2
         is_net = bool(
             re.search(
-                r"列示净额|净额|账面价值|账面净值|"
+                r"列示净额|列示淨額|净额|淨額|"
+                r"账面价值|賬面價值|账面净值|賬面淨值|"
                 r"carryingamount|netbook|netamount|netcarrying",
                 context_text,
             )

@@ -3,6 +3,8 @@ from dataclasses import replace
 from decimal import Decimal
 
 from audit_core.facts import AmountFact, FactCollection, Period
+from audit_core.extractor.note_targets import link_main_facts
+from audit_core.extractor.notes import _note_role
 from audit_core.organizer.fact_book import FactBook
 from audit_core.organizer.note_reference_index import note_title_matches
 from audit_core.organizer.verification.executor import VerificationExecutor
@@ -319,6 +321,50 @@ class P2NoteTargetTests(unittest.TestCase):
 
         check = _run([main, gross, provision, net]).checks[0]
 
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(net.id, check.metadata["target_fact_id"])
+
+    def test_traditional_net_amount_wins_in_prebound_target_selection(self):
+        main = replace(
+            _main(
+                label="以攤餘成本計量的金融資產",
+                concept="bs-amortized-cost-assets",
+                value=62337442,
+            ),
+            unit="千元",
+        )
+        total = _note(
+            "total",
+            66967763,
+            label="合計",
+            concept="bs-amortized-cost-assets",
+            title="以攤餘成本計量的金融資產",
+            measure_role=_note_role("合計"),
+        )
+        net = _note(
+            "net",
+            62337442,
+            label="淨額",
+            concept="bs-amortized-cost-assets",
+            title="以攤餘成本計量的金融資產",
+            measure_role=_note_role("淨額"),
+        )
+        for fact in (total, net):
+            fact = replace(fact, unit="千元")
+            if fact.id == "total":
+                total = fact
+            else:
+                net = fact
+
+        linked = link_main_facts([total, net], [main])
+
+        self.assertEqual(1, linked)
+        self.assertFalse(total.evidence.get("note_links"))
+        self.assertEqual(
+            main.id,
+            net.evidence["note_links"][0]["main_fact_id"],
+        )
+        check = _run([main, total, net]).checks[0]
         self.assertEqual("一致", check.conclusion)
         self.assertEqual(net.id, check.metadata["target_fact_id"])
 

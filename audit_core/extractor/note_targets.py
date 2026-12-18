@@ -13,7 +13,8 @@ TARGET_MOVEMENT_MARKERS = (
     "变动额", "摊销", "转回", "支付", "收到", "转出", "转入",
 )
 TERMINAL_LABELS = {
-    "净额", "账面价值", "账面净值", "期末余额", "年末余额",
+    "净额", "淨額", "账面价值", "賬面價值", "账面净值", "賬面淨值",
+    "期末余额", "年末余额", "期末餘額", "年末餘額",
     "合计", "小计", "本期合计", "本年合计",
 }
 _STOP_WORDS = {
@@ -110,7 +111,8 @@ def target_label_matches(main, fact) -> bool:
     ):
         return False
     return bool(re.search(
-        r"(?:20\d{2}年12月31日|期末|年末|余额|合计|总计|净额|账面价值)",
+        r"(?:20\d{2}年12月31日|期末|年末|余额|餘額|合计|合計|"
+        r"总计|總計|净额|淨額|账面价值|賬面價值)",
         note_label,
     ))
 
@@ -186,16 +188,16 @@ def target_score(main, fact) -> int:
     score += -50 if is_nested_or_continuation else 20
     score += column_header_bonus
     if re.search(
-        r"净额|净值|账面价值|账面净值|净敞口|"
-        r"摊余成本|amortizedcost|"
+        r"净额|淨額|净值|淨值|账面价值|賬面價值|账面净值|賬面淨值|"
+        r"净敞口|淨敞口|摊余成本|攤餘成本|amortizedcost|"
         r"carryingamount|netbook|netamount|netcarrying|netvalue",
         column_text,
     ):
         score += 30
     if re.search(
-        r"账面余额|原值|历史成本|初始成本|成本模式|"
-        r"坏账准备|减值准备|跌价准备|"
-        r"比例|占比|%|percent|gross|公允价值|fairvalue",
+        r"账面余额|賬面餘額|原值|历史成本|初始成本|成本模式|"
+        r"坏账准备|壞賬準備|减值准备|減值準備|跌价准备|跌價準備|"
+        r"比例|占比|%|percent|gross|公允价值|公允價值|fairvalue",
         column_text,
     ):
         score -= 20
@@ -213,13 +215,14 @@ def target_score(main, fact) -> int:
         row_text = _compact(evidence.get("raw_label")).casefold()
         parent_text = _compact(evidence.get("parent_label")).casefold()
         period_end = bool(re.search(
-            r"12月31日|31december|年末|期末|endofyear|yearend|"
+            r"12月31日|31december|年末|期末|年末餘額|期末餘額|endofyear|yearend|"
             r"closing|ending",
             context_text,
         ))
         is_net = bool(
             re.search(
-            r"列示净额|净额|账面价值|账面净值|"
+                r"列示净额|列示淨額|净额|淨額|账面价值|賬面價值|"
+                r"账面净值|賬面淨值|"
             r"carryingamount|netbook|netamount|netcarrying",
             context_text,
         ) or re.search(

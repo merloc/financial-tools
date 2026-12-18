@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any
 
 from audit_core.extraction.amounts import narrative_amounts
-from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
+from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period, SINGLE_ENTITY_SCOPE
 from audit_core.note_refs import (
     accounting_label_key,
     combine_reference,
@@ -257,11 +257,15 @@ def _scope_for_sentence(sentence, head_scope, target_facts):
         scopes = {
             str(fact.scope or "unknown")
             for fact in target_facts
-            if str(fact.scope or "unknown") in {"合并", "母公司"}
+            if str(fact.scope or "unknown") in {
+                "合并", "母公司", SINGLE_ENTITY_SCOPE,
+            }
         }
         if len(scopes) == 1:
             return next(iter(scopes))
-    if str(head_scope or "unknown") in {"合并", "母公司", "公司"}:
+    if str(head_scope or "unknown") in {
+        "合并", "母公司", "公司", SINGLE_ENTITY_SCOPE,
+    }:
         return str(head_scope)
     return "unknown"
 
@@ -394,7 +398,9 @@ def extract_narrative_note_facts(
             )
             currency = amount["currency"] or default_currency
             unit = amount["unit"] or default_unit
-            if scope not in {"合并", "母公司", "公司"} or not currency or not unit:
+            if scope not in {
+                "合并", "母公司", "公司", SINGLE_ENTITY_SCOPE,
+            } or not currency or not unit:
                 skipped["scope_or_unit_unresolved"] += 1
                 continue
             subject = _subject_prefix(sentence, amount, getattr(head, "title", ""))

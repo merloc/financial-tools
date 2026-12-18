@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Iterable
 
-from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period
+from audit_core.facts import AmountFact, MAIN_STATEMENTS, Period, SINGLE_ENTITY_SCOPE
 from audit_core.extraction.amounts import amount_tokens, detect_currency_unit
 from audit_core.extraction.coverage import load_extraction_policy
 from audit_core.extraction.evidence import summarize_evidence, summarize_pending_reasons
@@ -45,7 +45,10 @@ from .reader import coerce_pages
 NOTE_STATEMENT = "附注"
 TOTAL_LABELS = {"合计", "总计", "合計", "總計"}
 SUBTOTAL_LABELS = {"小计", "小計"}
-NET_VALUE_LABELS = {"净值", "淨值", "账面价值", "賬面價值"}
+NET_VALUE_LABELS = {
+    "净值", "淨值", "净额", "淨額",
+    "账面价值", "賬面價值", "账面净值", "賬面淨值",
+}
 SCOPE_HEADING = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]|\d{1,2}[、.．])?\s*"
     r"(合并|合併|公司|母公司|本公司).{0,30}?(?:附注|附註|注释|註釋)(?:[（(]续[）)])?$"
@@ -374,7 +377,9 @@ def _main_scopes(main_facts):
     return {
         str(fact.scope) for fact in main_facts
         if str(fact.evidence.get("statement_type") or "") in MAIN_STATEMENTS
-        and str(fact.scope or "unknown") in {"合并", "母公司", "公司"}
+        and str(fact.scope or "unknown") in {
+            "合并", "母公司", "公司", SINGLE_ENTITY_SCOPE,
+        }
     }
 
 
@@ -718,8 +723,8 @@ def _note_table_from_head(head: NoteHead, page, grammar, default_currency="", de
     table.title = head.title
     table.statement_type = NOTE_STATEMENT
     table_scope = (
-        head.scope if head.scope in {"合并", "母公司", "公司"}
-        else table.scope if table.scope in {"合并", "母公司", "公司"}
+        head.scope if head.scope in {"合并", "母公司", "公司", SINGLE_ENTITY_SCOPE}
+        else table.scope if table.scope in {"合并", "母公司", "公司", SINGLE_ENTITY_SCOPE}
         else "unknown"
     )
     table.scope = table_scope
@@ -979,6 +984,8 @@ def _note_role(label):
     if compact in SUBTOTAL_LABELS:
         return "note_subtotal"
     if compact.endswith(("合计", "合計", "总计", "總計", "总额", "總額")):
+        return "note_total"
+    if compact.endswith(("净额", "淨額")):
         return "note_total"
     if compact.endswith(("小计", "小計")) or "subtotal" in folded:
         return "note_subtotal"
@@ -1248,7 +1255,8 @@ def _fallback_period(
                 "restatement": "unknown",
             }, "report_year_movement_label"
         terminal_label = compact_label in {
-            "净额", "账面价值", "账面净值", "公允价值", "期末余额", "年末余额",
+            "净额", "淨額", "账面价值", "賬面價值", "账面净值", "賬面淨值",
+            "公允价值", "公允價值", "期末余额", "年末余额", "期末餘額", "年末餘額",
             "合计", "小计",
         }
         if current_year and terminal_label:

@@ -17,9 +17,10 @@ from audit_core.extractor.notes import (
     extract_note_facts,
     extract_note_tables,
 )
+from audit_core.extractor.pipeline import GenericExtractionPipeline
 from audit_core.extractor.grid import _inherit_continuation_headers
 from audit_core.extractor.structure_tree import build_document_structure
-from audit_core.facts import AmountFact, Period
+from audit_core.facts import AmountFact, Period, SINGLE_ENTITY_SCOPE
 
 
 def _word(text, x0, y0, width=100, height=14):
@@ -337,6 +338,76 @@ class L2NoteRecoveryTests(unittest.TestCase):
         self.assertEqual(
             ["8", "56(1)"],
             list(row_note_reference(table, 0).references),
+        )
+
+    def test_single_entity_document_infers_one_explicit_scope_for_notes(self):
+        words = [
+            _word("农银人寿资产负债表", 280, 30, 220),
+            _word("2025年12月31日", 300, 70, 120),
+            _word("2024年12月31日", 450, 70, 120),
+            _word("货币资金", 60, 110, 90),
+            _word("100", 300, 110, 60),
+            _word("90", 450, 110, 60),
+            _word("债权投资", 60, 140, 90),
+            _word("200", 300, 140, 60),
+            _word("180", 450, 140, 60),
+            _word("资产总计", 60, 170, 90),
+            _word("300", 300, 170, 60),
+            _word("270", 450, 170, 60),
+        ]
+        page = _page(1, "农银人寿资产负债表", words=words)
+        page.visual_table_evidence = [{"horizontal": 4, "vertical": 3}]
+
+        result = GenericExtractionPipeline(terminology=None).run(
+            pages=[page],
+            source={"sha256": "hash"},
+            meta={
+                "company": "农银人寿",
+                "profile_currency": "人民币",
+                "profile_unit": "千元",
+            },
+        )
+
+        self.assertTrue(result.diagnostics["grid"]["single_entity_scope_inferred"])
+        self.assertEqual(SINGLE_ENTITY_SCOPE, result.tables[0].scope)
+        self.assertTrue(result.facts)
+        self.assertEqual(
+            {SINGLE_ENTITY_SCOPE},
+            {fact.scope for fact in result.facts},
+        )
+        self.assertEqual({SINGLE_ENTITY_SCOPE}, _main_scopes(result.facts))
+
+        note_page = _page(
+            2,
+            "财务报表附注\n1.货币资金\n合计 100 90",
+            words=[
+                _word("财务报表附注", 230, 20, 220),
+                _word("1.货币资金", 60, 55, 150),
+                _word("2025年12月31日", 300, 90, 120),
+                _word("2024年12月31日", 450, 90, 120),
+                _word("合计", 60, 130, 60),
+                _word("100", 300, 130, 60),
+                _word("90", 450, 130, 60),
+            ],
+        )
+        note_page.visual_table_evidence = [{"horizontal": 4, "vertical": 3}]
+        note_facts, _ = extract_note_facts(
+            pages=[note_page],
+            note_page_numbers=[2],
+            main_facts=result.facts,
+            meta={
+                "company": "农银人寿",
+                "year": "2025",
+                "profile_currency": "人民币",
+                "profile_unit": "千元",
+            },
+            source={"sha256": "hash"},
+            terminology=None,
+        )
+        self.assertTrue(note_facts)
+        self.assertEqual(
+            {SINGLE_ENTITY_SCOPE},
+            {fact.scope for fact in note_facts},
         )
 
 

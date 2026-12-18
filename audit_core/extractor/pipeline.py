@@ -1,9 +1,11 @@
 """End-to-end generic extraction isolated from audit and reconciliation."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from time import perf_counter
 from audit_core.contracts.document import GenericExtractionResult
+from audit_core.facts import MAIN_STATEMENTS, SINGLE_ENTITY_SCOPE
 
 from .document_factory import DocumentAdapterFactory
 from .facts import extract_table_facts
@@ -14,6 +16,57 @@ from .structure_tree import structure_summary
 from .table_catalog import build_table_catalog
 from audit_core.extraction.preparation import PreparedDocument, prepare_document
 from observability.contracts import LogEmitter, emit_safely
+
+
+def _infer_single_entity_scopes(tables):
+    """Mark an unambiguous single-entity report without guessing a parent scope."""
+
+    main_tables = [
+        table for table in tables
+        if str(getattr(table, "statement_type", "")) in MAIN_STATEMENTS
+    ]
+    if not main_tables:
+        return False
+    for table in main_tables:
+        title = re.sub(
+            r"(?:股份有限公司|有限责任公司|有限公司|"
+            r"co\.,?\s*ltd\.?)",
+            "",
+            str(getattr(table, "title", "") or ""),
+            flags=re.IGNORECASE,
+        )
+        if any(
+            token in title
+            for token in ("合并", "合併", "公司", "母公司", "本集团", "本集團")
+        ) or "consolidated" in title.casefold():
+            return False
+        for column in getattr(table, "columns", []) or []:
+            if column.role == "note_reference":
+                continue
+            if column.scope in {"合并", "母公司", "公司"}:
+                return False
+            header = " ".join([
+                *(column.header_texts or []),
+                *(column.header_path or []),
+            ])
+            if any(
+                token in header
+                for token in ("合并", "合併", "公司", "母公司", "本集团", "本集團")
+            ) or "consolidated" in header.casefold():
+                return False
+    for table in main_tables:
+        table.scope = SINGLE_ENTITY_SCOPE
+        table.evidence[0]["scope_inference"] = "single_entity_document"
+        for column in getattr(table, "columns", []) or []:
+            if column.role == "note_reference":
+                continue
+            column.scope = SINGLE_ENTITY_SCOPE
+            column.reasons = [
+                reason for reason in column.reasons
+                if reason != "scope_unbound"
+            ]
+            column.status = "header_bound" if not column.reasons else "header_pending"
+    return True
 
 
 class GenericExtractionPipeline:
@@ -83,6 +136,7 @@ class GenericExtractionPipeline:
         tables, grid_diagnostics = adapter.build_tables(
             pages, self.grammar, structure,
         )
+        grid_diagnostics["single_entity_scope_inferred"] = _infer_single_entity_scopes(tables)
         grid_seconds = round(perf_counter() - stage_started, 3)
         stage_started = perf_counter()
         amount_cells, facts, pending, binding_report = extract_table_facts(

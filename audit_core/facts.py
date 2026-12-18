@@ -17,6 +17,7 @@ UNKNOWN = "UNKNOWN"
 CONFLICT = "CONFLICT"
 
 MAIN_STATEMENTS = {"资产负债表", "利润表", "现金流量表", "收入表", "全面收入表", "股东权益变动表"}
+SINGLE_ENTITY_SCOPE = "单一主体"
 FACT_EVIDENCE_KEYS = (
     "raw_label", "standard_label", "statement_type", "table_id", "table_title",
     "row_index", "column_index", "column_headers", "restatement", "note_reference",
