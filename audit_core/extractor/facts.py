@@ -40,6 +40,22 @@ def _period_object(period):
     year = str((period or {}).get("year") or "")
     kind = str((period or {}).get("kind") or "unknown")
     restatement = str((period or {}).get("restatement") or "unknown")
+    if kind == "as_of" and str((period or {}).get("as_of") or "").strip():
+        return Period(
+            "as_of",
+            as_of=str(period["as_of"]).strip(),
+            restatement=restatement,
+        )
+    if kind == "flow" and (
+        str((period or {}).get("start_date") or "").strip()
+        or str((period or {}).get("end_date") or "").strip()
+    ):
+        return Period(
+            "flow",
+            start_date=str(period.get("start_date") or "").strip(),
+            end_date=str(period.get("end_date") or "").strip(),
+            restatement=restatement,
+        )
     if kind == "as_of" and year:
         return Period("as_of", as_of=f"{year}-12-31", restatement=restatement)
     if kind == "flow" and year:

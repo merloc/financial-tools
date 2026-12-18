@@ -8,6 +8,7 @@ from audit_core.contracts.document import (
     TableGridColumn,
 )
 from audit_core.extractor.docx_grid import build_docx_table_grids
+from audit_core.extractor.facts import _period_object
 from audit_core.extractor.headers import (
     bind_header,
     is_attribution_only_header,
@@ -49,6 +50,53 @@ class L2HeaderPeriodTests(unittest.TestCase):
         self.assertEqual("2025", period["year"])
         self.assertEqual("as_of", period["kind"])
 
+    def test_missing_year_digits_use_exact_context_date_sequence(self):
+        table = TableGrid(
+            id="MAIN",
+            page=63,
+            title="合并资产负债表",
+            statement_type="资产负债表",
+            evidence=[{}],
+            columns=[
+                TableGridColumn(index=0, x_center=160),
+                TableGridColumn(index=1, x_center=360),
+                TableGridColumn(index=2, x_center=560),
+                TableGridColumn(index=3, x_center=760),
+            ],
+        )
+        line = GridLine(
+            index=0,
+            text="附注 年12月31日 年12月31日 年1月1日",
+            tokens=[
+                {"text": "附注", "bbox": [135, 60, 190, 76]},
+                {"text": "年12月31日", "bbox": [300, 60, 420, 76]},
+                {"text": "年12月31日", "bbox": [500, 60, 620, 76]},
+                {"text": "年1月1日", "bbox": [700, 60, 810, 76]},
+            ],
+        )
+
+        table = bind_header(
+            table,
+            [line],
+            {"title_terms": {}},
+            title="合并资产负债表",
+            context_text=(
+                "合并资产负债表 2025年12月31日 "
+                "(除特别注明外，金额单位均为人民币元) "
+                "附注 2025年12月31日 2024年12月31日 2024年1月1日"
+            ),
+        )
+
+        self.assertEqual("note_reference", table.columns[0].role)
+        self.assertEqual(
+            ["2025-12-31", "2024-12-31", "2024-01-01"],
+            [column.period.get("as_of") for column in table.columns[1:]],
+        )
+        self.assertEqual(
+            "2024-01-01",
+            _period_object(table.columns[3].period).as_of,
+        )
+
     def test_bound_header_preserves_header_path_and_column_groups(self):
         table = TableGrid(
             id="NOTE",
@@ -86,6 +134,7 @@ class L2HeaderPeriodTests(unittest.TestCase):
         )
         self.assertEqual("2023", bound.columns[1].period["year"])
         self.assertIn("非经常性损益", bound.columns[1].column_group)
+        self.assertEqual(1, bound.columns[2].parent_column)
         self.assertNotIn("year", bound.columns[2].period)
         self.assertEqual("attribution", bound.columns[2].role)
 

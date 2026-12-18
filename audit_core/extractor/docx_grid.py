@@ -1016,6 +1016,26 @@ def build_docx_table_grids(
 
         table.columns = columns
         table.source_columns = source_columns
+        for snapshot in header_snapshots:
+            for cell in snapshot.get("cells") or []:
+                start = int(cell.get("column") or 0)
+                span = max(1, int(cell.get("grid_span") or 1))
+                if span < 2:
+                    continue
+                covered = [
+                    source_to_semantic[column]
+                    for column in range(start, start + span)
+                    if column in source_to_semantic
+                ]
+                covered = [
+                    index for index in covered
+                    if table.columns[index].role != "note_reference"
+                ]
+                if len(covered) < 2:
+                    continue
+                for index in covered[1:]:
+                    if table.columns[index].parent_column is None:
+                        table.columns[index].parent_column = covered[0]
         if table.context_kind == "main_statement":
             note_prefixes = {
                 parse_reference(text)[0]

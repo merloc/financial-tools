@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import date
 
 from audit_core.extraction.amounts import detect_currency_unit
 
@@ -209,11 +210,58 @@ def period_from_header_text(value, kind="unknown"):
             resolved_kind = "as_of"
     if resolved_kind == "unknown":
         resolved_kind = "as_of"
-    return {
+    result = {
         "year": year,
         "kind": resolved_kind,
         "restatement": "restated" if _restatement_from_text(value) == "restated" else "unknown",
     }
+    date_match = re.search(
+        r"((?:19|20)\d{2})年(\d{1,2})月(\d{1,2})日",
+        compact,
+    )
+    if date_match:
+        try:
+            exact = date(
+                int(date_match.group(1)),
+                int(date_match.group(2)),
+                int(date_match.group(3)),
+            ).isoformat()
+        except ValueError:
+            exact = ""
+        if exact:
+            if resolved_kind == "as_of":
+                result["as_of"] = exact
+            else:
+                result["start_date"] = f"{date_match.group(1)}-01-01"
+                result["end_date"] = exact
+    return result
+
+
+def _context_period_sequence(context_text, kind):
+    """Read an explicit date/year sequence from the page context."""
+
+    compact = normalize_text(str(context_text or "")[:1200])
+    matches = list(re.finditer(
+        r"(?P<full>(?:19|20)\d{2}年\d{1,2}月\d{1,2}日)|"
+        r"(?P<year>(?:19|20)\d{2})年度",
+        compact,
+    ))
+    periods = []
+    for match in matches:
+        if match.group("full"):
+            period = period_from_header_text(match.group("full"), kind=kind)
+        elif kind in {"flow", "as_of"}:
+            year = match.group("year")
+            period = {
+                "year": year,
+                "kind": kind,
+                "restatement": "unknown",
+            }
+        else:
+            period = {}
+        if period and (not periods or periods[-1] != period):
+            periods.append(period)
+    return periods
 
 
 def column_header_group(value):
@@ -482,6 +530,34 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
     header_paths = {column.index: [] for column in table.columns}
     for line in semantic_lines:
         table.header_rows.append([line.text])
+        for token in line.tokens:
+            bbox = token.get("bbox")
+            text = str(token.get("text") or "").strip()
+            compact = normalize_text(text)
+            if (
+                not bbox
+                or not compact
+                or len(compact) > 24
+                or re.search(
+                    r"(?:单位|單位|人民币|人民幣|RMB|CNY|USD|HKD|"
+                    r"百万元|百萬元|千万元|千萬元|万元|萬元|千元|元|"
+                    r"million|thousand)",
+                    compact,
+                    re.IGNORECASE,
+                )
+            ):
+                continue
+            covered = [
+                column for column in table.columns
+                if column.x_center is not None
+                and float(bbox[0]) <= float(column.x_center) <= float(bbox[2])
+            ]
+            if len(covered) < 2:
+                continue
+            parent_index = covered[0].index
+            for column in covered[1:]:
+                if column.parent_column is None:
+                    column.parent_column = parent_index
         for column in table.columns:
             if column.x_center is None:
                 continue
@@ -534,6 +610,21 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
         half = len(data_columns) // 2
         for index, column in enumerate(data_columns):
             column.scope = title_scopes[0] if index < half else title_scopes[1]
+    if (
+        data_columns
+        and all(not column.period.get("year") for column in data_columns)
+    ):
+        context_periods = _context_period_sequence(context_text, period_kind)
+        if len(context_periods) == len(data_columns):
+            for column, period in zip(data_columns, context_periods):
+                restatement = str(column.period.get("restatement") or "unknown")
+                column.period = {
+                    **period,
+                    "restatement": (
+                        restatement if restatement != "unknown"
+                        else period.get("restatement", "unknown")
+                    ),
+                }
 
     period_years = sorted({
         int(year)
