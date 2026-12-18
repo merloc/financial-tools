@@ -10,6 +10,18 @@ from .grammar import load_grammar
 from audit_core.note_refs import parse_reference
 
 YEAR_RE = re.compile(r"(20\d{2})(?:\s*年)?(?:\s*(?:12月31日|年度|年末|年初|末|初))?")
+ATTRIBUTION_YEAR_RE = re.compile(
+    r"(?:计入|列入|計入|歸入|归入|归属于|歸屬於|属于|屬於)"
+    r"\s*(?:19|20)\d{2}\s*年度?",
+    re.IGNORECASE,
+)
+NON_REPORTING_YEAR_RE = re.compile(
+    r"(?:于|於|在)?\s*(?:19|20)\d{2}\s*年"
+    r"(?:\d{1,2}月\d{1,2}日)?\s*"
+    r"(?:到期|期限|发行|發行|成立|设立|設立|回购|回購|获批|獲批)",
+    re.IGNORECASE,
+)
+REPORTING_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 SCOPE_MAP = {
     "合并": "合并", "合併": "合并", "本集团": "合并", "本集團": "合并",
     "母公司": "母公司", "本公司": "母公司", "公司": "母公司",
@@ -154,6 +166,68 @@ def scope_from_text(value):
 def _year_from_text(value):
     match = YEAR_RE.search(value or "")
     return match.group(1) if match else ""
+
+
+def _masked_header_years(value):
+    compact = normalize_text(value)
+    compact = ATTRIBUTION_YEAR_RE.sub(" ", compact)
+    compact = NON_REPORTING_YEAR_RE.sub(" ", compact)
+    return list(dict.fromkeys(
+        match.group(1)
+        for match in REPORTING_YEAR_RE.finditer(compact)
+    ))
+
+
+def reporting_year_from_header(value):
+    """Return one explicit reporting year, excluding attribution/term years."""
+
+    years = _masked_header_years(value)
+    return years[0] if len(years) == 1 else ""
+
+
+def is_attribution_only_header(value):
+    compact = normalize_text(value)
+    return bool(
+        ATTRIBUTION_YEAR_RE.search(compact)
+        and not _masked_header_years(compact)
+    )
+
+
+def period_from_header_text(value, kind="unknown"):
+    year = reporting_year_from_header(value)
+    if not year:
+        return {}
+    compact = normalize_text(value).casefold()
+    resolved_kind = kind if kind in {"as_of", "flow"} else "unknown"
+    if re.search(
+        r"截至.*(?:止年度|年度)|yearended|fortheyear|年度",
+        compact,
+    ):
+        resolved_kind = "flow"
+    elif re.search(r"(?:12月31日|31december|年末|期末)", compact):
+        resolved_kind = resolved_kind if resolved_kind != "unknown" else "as_of"
+    if resolved_kind == "unknown":
+        resolved_kind = "as_of"
+    return {
+        "year": year,
+        "kind": resolved_kind,
+        "restatement": "restated" if _restatement_from_text(value) == "restated" else "unknown",
+    }
+
+
+def column_header_group(value):
+    compact = normalize_text(value)
+    compact = ATTRIBUTION_YEAR_RE.sub("", compact)
+    compact = NON_REPORTING_YEAR_RE.sub("", compact)
+    compact = re.sub(
+        r"(?:截至|截至止)?(?:19|20)\d{2}"
+        r"(?:年(?:度|末|初)?(?:12月31日)?|12月31日)?",
+        "",
+        compact,
+    )
+    compact = re.sub(r"(?:19|20)\d{2}年度?", "", compact)
+    compact = re.sub(r"(?:12月31日|31december|yearended|fortheyear)", "", compact, flags=re.I)
+    return compact.strip(":：-—_/")
 
 
 def _restatement_from_text(value):
@@ -366,6 +440,7 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             table.columns[index].header_texts.append(source_text)
     _assign_scopes(table, title, header_lines, tolerance)
 
+    header_paths = {column.index: [] for column in table.columns}
     for line in header_lines:
         table.header_rows.append([line.text])
         for column in table.columns:
@@ -380,7 +455,25 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                         and float(bbox[2]) >= column.x_center - tolerance):
                     candidates.append(str(token.get("text") or ""))
             if candidates:
-                column.header_texts.append(" ".join(candidates))
+                header_path = " ".join(candidates)
+                if header_path not in column.header_texts:
+                    column.header_texts.append(header_path)
+                if header_path not in header_paths[column.index]:
+                    header_paths[column.index].append(header_path)
+
+    for column in table.columns:
+        column.header_path = list(header_paths.get(column.index) or column.header_texts)
+        header_join = " ".join(column.header_path or column.header_texts)
+        column.column_group = column_header_group(header_join)
+        header_period = period_from_header_text(header_join, period_kind)
+        if header_period:
+            column.period = header_period
+        elif is_attribution_only_header(header_join):
+            column.period = {
+                "kind": "attribution",
+                "restatement": "unknown",
+            }
+        column.header_texts = list(dict.fromkeys(column.header_texts))
 
     period_years = sorted({
         int(year)
@@ -453,6 +546,8 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             column.role = "equity_component:" + fragments[-1]
         elif semantic_role:
             column.role = semantic_role
+        elif is_attribution_only_header(" ".join(column.header_path or column.header_texts)):
+            column.role = "attribution"
         elif column.period.get("year"):
             column.role = str(column.period.get("kind") or "unknown")
         else:

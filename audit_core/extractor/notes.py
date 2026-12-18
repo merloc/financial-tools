@@ -30,7 +30,12 @@ from .facts import (
 )
 from .grid import _inherit_continuation_headers, _make_grid, visual_lines
 from .grammar import load_grammar
-from .headers import normalize_text
+from .headers import (
+    is_attribution_only_header,
+    normalize_text,
+    period_from_header_text,
+    reporting_year_from_header,
+)
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
 from .note_targets import link_main_facts
 from audit_core.note_refs import combine_reference, leading_reference, parse_reference
@@ -1113,7 +1118,7 @@ def _year_from_text(value) -> str:
 
 
 def _period_from_label(label, kind="as_of"):
-    year = _year_from_text(label)
+    year = reporting_year_from_header(label)
     if not year:
         return {}
     if kind == "flow" or "年度" in str(label or ""):
@@ -1124,8 +1129,11 @@ def _period_from_label(label, kind="as_of"):
 def _period_from_column_header(table, column_index, kind="as_of"):
     if not 0 <= column_index < len(table.columns):
         return {}
-    header = " ".join(table.columns[column_index].header_texts or [])
-    return _period_from_label(header, kind=kind)
+    column = table.columns[column_index]
+    header = " ".join(column.header_path or column.header_texts or [])
+    if is_attribution_only_header(header) or column.role == "attribution":
+        return {}
+    return period_from_header_text(header, kind=kind)
 
 
 _NOTE_DATE_TEXT_RE = re.compile(
@@ -1153,8 +1161,21 @@ def _fallback_period(
     row_period_text="",
 ):
     period = dict(cell.period or {})
-    if period.get("year"):
-        return period, "column_bound"
+    column = (
+        table.columns[cell.column]
+        if 0 <= cell.column < len(table.columns) else None
+    )
+    column_header = " ".join(
+        (column.header_path or column.header_texts or [])
+    ) if column is not None else ""
+    if (
+        column is not None
+        and (
+            column.role == "attribution"
+            or is_attribution_only_header(column_header)
+        )
+    ):
+        return {}, "attribution_column_unbound"
     label_period = _period_from_label(cell.label, kind=period_kind)
     header_period = _period_from_column_header(table, cell.column, kind=period_kind)
     column_years = sorted({
@@ -1169,6 +1190,8 @@ def _fallback_period(
         return label_period, "row_label"
     if header_period:
         return header_period, "column_header"
+    if period.get("year"):
+        return period, "column_bound"
     row_period = _period_from_label(row_period_text, kind=period_kind)
     if row_period:
         return row_period, "row_date"

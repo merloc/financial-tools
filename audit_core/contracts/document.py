@@ -193,6 +193,9 @@ class TableGridRow:
 class TableGridColumn:
     index: int
     header_texts: list[str] = field(default_factory=list)
+    header_path: list[str] = field(default_factory=list)
+    column_group: str = ""
+    parent_column: int | None = None
     period: dict[str, Any] = field(default_factory=dict)
     scope: str = "unknown"
     role: str = "unknown"
@@ -212,6 +215,12 @@ class TableGridColumn:
         return cls(
             index=int(data.get("index") or 0),
             header_texts=list(data.get("header_texts") or []),
+            header_path=list(data.get("header_path") or []),
+            column_group=str(data.get("column_group") or ""),
+            parent_column=(
+                int(data["parent_column"])
+                if data.get("parent_column") is not None else None
+            ),
             period=dict(data.get("period") or {}),
             scope=str(data.get("scope") or "unknown"),
             role=str(data.get("role") or "unknown"),

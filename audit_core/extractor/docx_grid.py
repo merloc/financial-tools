@@ -18,7 +18,17 @@ from audit_core.note_refs import parse_reference
 
 from .docx_structure import compact_text, node_docx_meta, stable_id
 from .grammar import load_grammar
-from .headers import YEAR_RE, classify_statement, infer_period_kind, normalize_text, scope_from_text
+from .headers import (
+    YEAR_RE,
+    classify_statement,
+    column_header_group,
+    infer_period_kind,
+    is_attribution_only_header,
+    normalize_text,
+    period_from_header_text,
+    reporting_year_from_header,
+    scope_from_text,
+)
 from .table_context import (
     infer_docx_table_statement,
     register_table_node,
@@ -901,9 +911,9 @@ def build_docx_table_grids(
         columns: list[TableGridColumn] = []
         source_columns: list[dict[str, Any]] = []
         unique_header_years = list(dict.fromkeys(
-            year
+            reporting_year_from_header(" ".join(column_headers[column]))
             for column in sorted(used_amount_columns)
-            for year in re.findall(r"(?<!\d)(20\d{2})(?!\d)", " ".join(column_headers[column]))
+            if reporting_year_from_header(" ".join(column_headers[column]))
         ))
         for source_column in range(grid_columns):
             if source_column in note_columns:
@@ -927,9 +937,12 @@ def build_docx_table_grids(
         for source_column in semantic_source_columns:
             semantic_index = source_to_semantic[source_column]
             header_texts = list(column_headers[source_column])
+            header_path = list(header_texts)
             column = TableGridColumn(
                 index=semantic_index,
                 header_texts=header_texts,
+                header_path=header_path,
+                column_group=column_header_group(" ".join(header_path)),
                 x_center=source_column * 180.0 + 85.0,
                 support=_column_support(
                     data_snapshots, source_column, note_columns=note_columns,
@@ -945,20 +958,32 @@ def build_docx_table_grids(
                 source_columns[source_column]["semantic_index"] = semantic_index
                 continue
             header_join = " ".join(header_texts)
-            year = _year_from_header(header_join)
-            if not year and len(unique_header_years) == 1:
-                year = unique_header_years[0]
-            if not year and len(unique_header_years) == len(used_amount_columns):
-                offset = sorted(used_amount_columns).index(source_column)
-                year = unique_header_years[offset]
-            if year:
+            header_period = period_from_header_text(header_join, period_kind)
+            if header_period:
+                column.period = header_period
+            elif is_attribution_only_header(header_join):
                 column.period = {
-                    "year": year,
-                    "kind": period_kind,
-                    "restatement": "restated" if re.search(
-                        r"重述|重列|restated", " ".join([header_join, table.title]), re.I,
-                    ) else "unknown",
+                    "kind": "attribution",
+                    "restatement": "unknown",
                 }
+            elif len(unique_header_years) == 1:
+                column.period = {
+                    "year": unique_header_years[0],
+                    "kind": period_kind,
+                    "restatement": "unknown",
+                }
+            elif len(unique_header_years) == len(used_amount_columns):
+                offset = sorted(used_amount_columns).index(source_column)
+                if offset < len(unique_header_years):
+                    column.period = {
+                        "year": unique_header_years[offset],
+                        "kind": period_kind,
+                        "restatement": "unknown",
+                    }
+            if column.period.get("year") and re.search(
+                r"重述|重列|restated", " ".join([header_join, table.title]), re.I,
+            ):
+                column.period["restatement"] = "restated"
             column.scope = _scope_for_column(
                 header_join,
                 table.title,
@@ -966,6 +991,8 @@ def build_docx_table_grids(
             )
             if table.statement_type == "股东权益变动表" and header_texts:
                 column.role = "equity_component:" + normalize_text(header_texts[-1])
+            elif is_attribution_only_header(header_join):
+                column.role = "attribution"
             elif column.period.get("year"):
                 column.role = period_kind
             else:
