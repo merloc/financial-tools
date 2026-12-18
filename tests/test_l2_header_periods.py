@@ -50,6 +50,42 @@ class L2HeaderPeriodTests(unittest.TestCase):
         self.assertEqual("2025", period["year"])
         self.assertEqual("as_of", period["kind"])
 
+    def test_group_scope_header_splits_consolidated_and_company_columns(self):
+        table = TableGrid(
+            id="NOTE",
+            page=1,
+            title="保险合同资产及负债",
+            statement_type="附注",
+            evidence=[{}],
+            columns=[
+                TableGridColumn(index=0, x_center=140),
+                TableGridColumn(index=1, x_center=340),
+                TableGridColumn(index=2, x_center=500),
+                TableGridColumn(index=3, x_center=700),
+                TableGridColumn(index=4, x_center=860),
+            ],
+        )
+        line = GridLine(
+            index=0,
+            text="附注 本集团 本公司",
+            tokens=[
+                {"text": "附注", "bbox": [125, 60, 155, 76]},
+                {"text": "本集团", "bbox": [280, 60, 560, 76]},
+                {"text": "本公司", "bbox": [620, 60, 900, 76]},
+            ],
+        )
+
+        table = bind_header(
+            table,
+            [line],
+            {"title_terms": {}},
+        )
+
+        self.assertEqual(
+            ["合并", "合并", "母公司", "母公司"],
+            [column.scope for column in table.columns[1:]],
+        )
+
     def test_missing_year_digits_use_exact_context_date_sequence(self):
         table = TableGrid(
             id="MAIN",
@@ -96,6 +132,55 @@ class L2HeaderPeriodTests(unittest.TestCase):
             "2024-01-01",
             _period_object(table.columns[3].period).as_of,
         )
+
+    def test_context_dates_bind_primary_columns_not_low_support_fragments(self):
+        table = TableGrid(
+            id="MAIN",
+            page=63,
+            title="合并资产负债表",
+            statement_type="资产负债表",
+            evidence=[{}],
+            columns=[
+                TableGridColumn(index=0, x_center=140, support=20),
+                TableGridColumn(index=1, x_center=340, support=18),
+                TableGridColumn(index=2, x_center=360, support=3),
+                TableGridColumn(index=3, x_center=560, support=18),
+                TableGridColumn(index=4, x_center=580, support=3),
+                TableGridColumn(index=5, x_center=760, support=18),
+            ],
+        )
+        line = GridLine(
+            index=0,
+            text="附注 年12月31日 年12月31日 年1月1日",
+            tokens=[
+                {"text": "附注", "bbox": [120, 60, 160, 76]},
+                {"text": "年12月31日", "bbox": [300, 60, 390, 76]},
+                {"text": "年12月31日", "bbox": [520, 60, 610, 76]},
+                {"text": "年1月1日", "bbox": [720, 60, 810, 76]},
+            ],
+        )
+
+        table = bind_header(
+            table,
+            [line],
+            {"title_terms": {}},
+            title="合并资产负债表",
+            context_text=(
+                "合并资产负债表 2025年12月31日 "
+                "附注 2025年12月31日 2024年12月31日 2024年1月1日"
+            ),
+        )
+
+        self.assertEqual("note_reference", table.columns[0].role)
+        self.assertEqual(
+            ["2025-12-31", "2024-12-31", "2024-01-01"],
+            [
+                table.columns[index].period.get("as_of")
+                for index in (1, 3, 5)
+            ],
+        )
+        self.assertFalse(table.columns[2].period.get("as_of"))
+        self.assertFalse(table.columns[4].period.get("as_of"))
 
     def test_bound_header_preserves_header_path_and_column_groups(self):
         table = TableGrid(

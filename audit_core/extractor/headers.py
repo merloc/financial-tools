@@ -151,7 +151,17 @@ def infer_period_kind(statement_type, header_text=""):
 def scope_from_text(value):
     compact = normalize_text(value)
     folded = compact.casefold()
-    if any(token in compact for token in ("合并及公司", "合併及公司")):
+    if any(token in compact for token in (
+        "合并及公司", "合併及公司",
+        "合并及母公司", "合併及母公司",
+        "本集团及本公司", "本集團及本公司",
+        "本集团和本公司", "本集團和本公司",
+    )):
+        return ["合并", "母公司"]
+    if (
+        any(token in compact for token in ("本集团", "本集團"))
+        and any(token in compact for token in ("本公司", "母公司"))
+    ):
         return ["合并", "母公司"]
     found = [
         scope for token, scope in SCOPE_MAP.items()
@@ -610,13 +620,32 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
         half = len(data_columns) // 2
         for index, column in enumerate(data_columns):
             column.scope = title_scopes[0] if index < half else title_scopes[1]
+    elif len(data_columns) >= 4 and len(data_columns) % 2 == 0:
+        header_scopes = scope_from_text(" ".join(
+            line.text for line in semantic_lines
+        ))
+        if len(header_scopes) == 2:
+            half = len(data_columns) // 2
+            for index, column in enumerate(data_columns):
+                column.scope = (
+                    header_scopes[0] if index < half else header_scopes[1]
+                )
     if (
         data_columns
         and all(not column.period.get("year") for column in data_columns)
     ):
         context_periods = _context_period_sequence(context_text, period_kind)
-        if len(context_periods) == len(data_columns):
-            for column, period in zip(data_columns, context_periods):
+        max_support = max(
+            (int(column.support or 0) for column in data_columns),
+            default=0,
+        )
+        primary_columns = [
+            column for column in data_columns
+            if max_support <= 0
+            or int(column.support or 0) >= max(1, max_support * 0.5)
+        ]
+        if primary_columns and len(context_periods) == len(primary_columns):
+            for column, period in zip(primary_columns, context_periods):
                 restatement = str(column.period.get("restatement") or "unknown")
                 column.period = {
                     **period,
