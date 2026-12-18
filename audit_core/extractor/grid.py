@@ -280,6 +280,86 @@ def _is_note_header_line(line, amounts):
     )
 
 
+def _is_composite_note_reference_text(value):
+    compact = normalize_text(value)
+    if not compact or not re.search(r"\d", compact):
+        return False
+    return bool(
+        "/" in compact
+        or re.search(r"[（(][A-Za-z0-9一二三四五六七八九十]{1,4}[）)]", compact)
+        or re.match(r"^(?:附注|附註|注|註|notes?)", compact, re.IGNORECASE)
+    )
+
+
+def _materialize_composite_note_cells(table, amount_rows, page_number, page_method):
+    """Keep composite note refs such as ``8/56(1)`` as one parseable cell."""
+
+    note_columns = [
+        column for column in table.columns
+        if column.role == "note_reference" and column.x_center is not None
+    ]
+    if not note_columns:
+        return
+    tolerance = float(
+        (table.evidence[0] if table.evidence else {}).get(
+            "column_x_tolerance", 18.0,
+        ) or 18.0
+    )
+    for row, (line, _label) in zip(table.rows, amount_rows):
+        replacements = []
+        for token in line.tokens:
+            text = str(token.get("text") or "").strip()
+            bbox = token.get("bbox")
+            if not bbox or not _is_composite_note_reference_text(text):
+                continue
+            center = (float(bbox[0]) + float(bbox[2])) / 2
+            if not any(
+                abs(center - float(column.x_center))
+                <= max(tolerance * 3, 20.0)
+                for column in note_columns
+            ):
+                continue
+            column = min(
+                note_columns,
+                key=lambda item: abs(center - float(item.x_center)),
+            )
+            token_bbox = [float(item) for item in bbox[:4]]
+            row.cells = [
+                cell for cell in row.cells
+                if not (
+                    cell.bbox
+                    and len(cell.bbox) >= 4
+                    and float(cell.bbox[0]) >= token_bbox[0] - 1.0
+                    and float(cell.bbox[2]) <= token_bbox[2] + 1.0
+                )
+            ]
+            replacements.append(TableGridCell(
+                row=row.index,
+                column=column.index,
+                raw_text=text,
+                bbox=token_bbox,
+                page=page_number,
+                method=page_method,
+                confidence=float(token.get("confidence") or 0),
+                normalized_value=None,
+                amount_kind="note_reference",
+                status="structure_recovered",
+                label_source="note_reference_cell",
+                amount_source="note_reference_cell",
+                region_id=str(
+                    (table.evidence[0] if table.evidence else {}).get(
+                        "region_id", "",
+                    )
+                ),
+            ))
+        if replacements:
+            row.cells.extend(replacements)
+            row.cells.sort(key=lambda cell: (
+                float(cell.bbox[0]) if cell.bbox else float("inf"),
+                cell.column,
+            ))
+
+
 def _is_table_metadata_line(line):
     compact = normalize_text(line.text)
     return bool(
@@ -784,6 +864,9 @@ def _make_grid(lines, page_number, page_method, grammar, supplied_title=None,
     if not title:
         table.reasons.append("statement_title_unbound")
     bind_header(table, header_lines, grammar, title=title, context_text=context_text)
+    _materialize_composite_note_cells(
+        table, amount_rows, page_number, page_method,
+    )
     if table.statement_type == "未知表格":
         table.reasons.append("statement_title_unbound")
         table.status = "field_pending"

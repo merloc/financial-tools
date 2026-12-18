@@ -7,6 +7,8 @@ from audit_core.contracts.document import (
     TableGridColumn,
 )
 from audit_core.extraction.amounts import detect_currency_unit
+from audit_core.extractor.facts import row_note_reference
+from audit_core.extractor.grid import build_table_grids
 from audit_core.extractor.headers import bind_header
 from audit_core.extractor.grammar import load_grammar
 from audit_core.extractor.note_locator import resolve_note_pages
@@ -268,6 +270,74 @@ class L2NoteRecoveryTests(unittest.TestCase):
         self.assertEqual("合并", child.columns[0].scope)
         self.assertEqual("人民币", child.columns[0].currency)
         self.assertEqual("百万元", child.columns[0].unit)
+
+    def test_pdf_note_column_and_merged_scope_header_bind_by_column_group(self):
+        def word(text, x, y, width=80):
+            return {
+                "text": text,
+                "bbox": [x, y, x + width, y + 14],
+                "confidence": 0.94,
+            }
+
+        words = [
+            word("合并及公司资产负债表", 280, 30, 240),
+            word("2025年12月31日", 290, 60, 120),
+            word("（除特别注明外，金额单位为人民币百万元）", 200, 75, 400),
+            word("合并", 300, 95, 50),
+            word("公司", 500, 95, 50),
+            word("2025年", 290, 115, 70),
+            word("2024年", 390, 115, 70),
+            word("2025年", 490, 115, 70),
+            word("2024年", 590, 115, 70),
+            word("附注", 195, 135, 50),
+            word("12月31日", 290, 135, 80),
+            word("12月31日", 390, 135, 80),
+            word("12月31日", 490, 135, 80),
+            word("12月31日", 590, 135, 80),
+            word("货币资金", 60, 170, 90),
+            word("8/56(1)", 195, 170, 50),
+            word("42,923", 290, 170, 70),
+            word("38,461", 390, 170, 70),
+            word("39,397", 490, 170, 70),
+            word("34,378", 590, 170, 70),
+            word("定期存款", 60, 200, 80),
+            word("10", 205, 200, 30),
+            word("293,964", 290, 200, 70),
+            word("282,458", 390, 200, 70),
+            word("284,999", 490, 200, 70),
+            word("273,457", 590, 200, 70),
+            word("债权投资", 60, 230, 80),
+            word("12", 205, 230, 30),
+            word("256,913", 290, 230, 70),
+            word("274,891", 390, 230, 70),
+            word("252,346", 490, 230, 70),
+            word("267,531", 590, 230, 70),
+        ]
+        page = _page(
+            120,
+            "合并及公司资产负债表",
+            words=words,
+        )
+        page.visual_table_evidence = [{"horizontal": 5, "vertical": 4}]
+
+        tables, _ = build_table_grids([page])
+
+        self.assertEqual(1, len(tables))
+        table = tables[0]
+        self.assertEqual("note_reference", table.columns[0].role)
+        self.assertEqual(
+            ["合并", "合并", "母公司", "母公司"],
+            [column.scope for column in table.columns[1:]],
+        )
+        composite = [
+            cell for cell in table.rows[0].cells
+            if cell.column == 0
+        ]
+        self.assertEqual(["8/56(1)"], [cell.raw_text for cell in composite])
+        self.assertEqual(
+            ["8", "56(1)"],
+            list(row_note_reference(table, 0).references),
+        )
 
 
 if __name__ == "__main__":

@@ -429,6 +429,27 @@ def _is_note_page_header_line(value):
     ))
 
 
+def _is_note_column_header(value):
+    raw = str(value or "").strip()
+    compact = normalize_text(raw).casefold()
+    if not compact:
+        return False
+    if re.fullmatch(
+        r"(?:(?:附注|附註|注|註)(?:号|號|序号|序號)?|"
+        r"notes?(?:no\.?|number)?)",
+        compact,
+    ):
+        return True
+    return any(
+        token.strip(":：()（）").casefold() in {
+            "附注", "附註", "注", "註", "附注号", "附註號",
+            "notes", "note", "notesno.", "noteno.",
+        }
+        for token in re.split(r"[\s|]+", raw)
+        if token.strip()
+    )
+
+
 def bind_header(table, header_lines, grammar, title="", context_text=""):
     """Bind semantic header facets to geometric data columns.
 
@@ -491,6 +512,27 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
             }
         column.header_texts = list(dict.fromkeys(column.header_texts))
 
+    for column in table.columns:
+        if any(
+            _is_note_column_header(text)
+            for text in [*column.header_path, *column.header_texts]
+        ):
+            column.role = "note_reference"
+            column.period = {}
+            column.scope = "reference"
+            column.currency = ""
+            column.unit = ""
+
+    title_scopes = scope_from_text(title)
+    data_columns = [
+        column for column in table.columns
+        if column.role != "note_reference"
+    ]
+    if len(title_scopes) == 2 and len(data_columns) % 2 == 0:
+        half = len(data_columns) // 2
+        for index, column in enumerate(data_columns):
+            column.scope = title_scopes[0] if index < half else title_scopes[1]
+
     period_years = sorted({
         int(year)
         for _, year, _ in periods
@@ -528,15 +570,9 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                 continue
             if len(compact) <= 32:
                 fragments.append(compact)
-        note_header = any(
-            normalize_text(text).casefold() in {
-                "附注", "附註", "注", "註", "附注号", "附註號",
-                "notes", "note", "notes no.", "note no.",
-            }
-            or "附注" in normalize_text(text)
-            or "附註" in normalize_text(text)
-            or "notes" in normalize_text(text).casefold()
-            for text in column.header_texts
+        note_header = column.role == "note_reference" or any(
+            _is_note_column_header(text)
+            for text in [*column.header_path, *column.header_texts]
         )
         semantic_role = _column_semantic_role(" ".join(column.header_texts))
         if (
@@ -549,8 +585,22 @@ def bind_header(table, header_lines, grammar, title="", context_text=""):
                 "kind": "flow",
                 "restatement": "unknown",
             }
-        if note_header and not column.period.get("year"):
-            parent_reference, _ = parse_reference(" ".join(column.header_texts))
+        if note_header:
+            parent_reference = ""
+            for text in [*column.header_path, *column.header_texts]:
+                compact = normalize_text(text)
+                if (
+                    len(compact) <= 20
+                    and re.match(
+                        r"^(?:附注|附註|注|註|notes?)\s*"
+                        r"[一二三四五六七八九十\d]{1,3}",
+                        compact,
+                        re.IGNORECASE,
+                    )
+                ):
+                    parent_reference, _ = parse_reference(compact)
+                    if parent_reference:
+                        break
             if parent_reference and not table.note_reference:
                 table.note_reference = parent_reference
             column.role = "note_reference"
