@@ -38,6 +38,7 @@ from .headers import (
 )
 from .note_identity import NOTE_IDENTITY_STATUSES, NoteIdentity
 from .note_targets import link_main_facts
+from .narratives import extract_narrative_note_facts
 from audit_core.note_refs import combine_reference, leading_reference, parse_reference
 from .reader import coerce_pages
 
@@ -1696,6 +1697,47 @@ def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | 
         document_sha256=document_sha256,
         default_year=str(meta.get("year") or source.get("year") or ""),
     )
+    page_by_number = {
+        page.page_number: page for page in pages
+        if page.page_number is not None
+    }
+    table_fact_count = int(fact_diagnostics.get("note_fact_count") or 0)
+    narrative_facts, narrative_diagnostics = extract_narrative_note_facts(
+        heads,
+        page_by_number,
+        list(main_facts),
+        terminology,
+        entity=entity,
+        document_sha256=document_sha256,
+        default_currency=inheritance_currency,
+        default_unit=inheritance_unit,
+    )
+    narrative_linked = link_main_facts(narrative_facts, list(main_facts))
+    facts.extend(narrative_facts)
+    fact_diagnostics.update(narrative_diagnostics)
+    fact_diagnostics["note_fact_count"] = table_fact_count + len(narrative_facts)
+    fact_diagnostics["note_total_count"] = (
+        int(fact_diagnostics.get("note_total_count") or 0)
+        + sum(fact.measure_role == "note_total" for fact in narrative_facts)
+    )
+    fact_diagnostics["note_detail_count"] = (
+        int(fact_diagnostics.get("note_detail_count") or 0)
+        + sum(fact.measure_role == "note_detail" for fact in narrative_facts)
+    )
+    fact_diagnostics["linked_main_fact_count"] = (
+        int(fact_diagnostics.get("linked_main_fact_count") or 0)
+        + narrative_linked
+    )
+    alignment = dict(fact_diagnostics.get("amount_projection_alignment") or {})
+    alignment["table_fact_count"] = table_fact_count
+    alignment["narrative_fact_count"] = len(narrative_facts)
+    alignment["note_fact_count"] = fact_diagnostics["note_fact_count"]
+    alignment["consistent"] = (
+        table_fact_count + len(pending)
+        == int(alignment.get("amount_cell_count") or 0)
+    )
+    fact_diagnostics["amount_projection_alignment"] = alignment
+    fact_diagnostics["evidence_summary"] = summarize_evidence([*facts, *pending])
     diagnostics = {
         **table_diagnostics,
         **fact_diagnostics,

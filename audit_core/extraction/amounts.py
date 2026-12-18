@@ -41,6 +41,27 @@ ENGLISH_IN_UNIT_PATTERN = re.compile(
     r"\bin\s+(RMB|CNY|USD|HKD)\s+(thousands?|millions?)\b",
     re.IGNORECASE,
 )
+_NARRATIVE_NUMBER = r"(?:\(\s*-?\d[\d,]*(?:\.\d+)?\s*\)|-?\d[\d,]*(?:\.\d+)?)"
+_NARRATIVE_UNIT = (
+    r"(?:百万元|百萬元|千万元|千萬元|万元|萬元|亿元|億元|"
+    r"百万美元|百萬美元|千美元|百万港元|百萬港元|千港元|"
+    r"千元|元|million|thousand)"
+)
+_NARRATIVE_CURRENCY = (
+    r"(?:人民币|人民幣|RMB|CNY|美元|USD|港元|港币|港幣|HKD)"
+)
+NARRATIVE_CURRENCY_AMOUNT_PATTERN = re.compile(
+    rf"(?<![\d.,])(?P<currency>{_NARRATIVE_CURRENCY})\s*"
+    rf"(?P<number>{_NARRATIVE_NUMBER})\s*"
+    rf"(?P<unit>{_NARRATIVE_UNIT})(?![\dA-Za-z])(?!\.\d)",
+    re.IGNORECASE,
+)
+NARRATIVE_AMOUNT_UNIT_CURRENCY_PATTERN = re.compile(
+    rf"(?<![\d.,])(?P<number>{_NARRATIVE_NUMBER})\s*"
+    rf"(?P<unit>{_NARRATIVE_UNIT})\s*"
+    rf"(?P<currency>{_NARRATIVE_CURRENCY})(?![\dA-Za-z])(?!\.\d)",
+    re.IGNORECASE,
+)
 
 _CURRENCY_ALIASES = {
     "RMB": "人民币", "CNY": "人民币", "人民币": "人民币", "人民幣": "人民币",
@@ -83,6 +104,63 @@ def parse_amount(raw):
         return Decimal(value), sign_source
     except (InvalidOperation, ValueError):
         return None, "invalid"
+
+
+def _narrative_unit(unit, currency):
+    compact = re.sub(r"\s+", "", str(unit or "")).casefold()
+    if compact in {"million", "mn", "m"}:
+        return {
+            "人民币": "百万元",
+            "美元": "百万美元",
+            "港元": "百万港元",
+        }.get(currency, "")
+    if compact in {"thousand", "000", "'000"}:
+        return {
+            "人民币": "千元",
+            "美元": "千美元",
+            "港元": "千港元",
+        }.get(currency, "")
+    return _compact_unit(compact)
+
+
+def narrative_amounts(text):
+    """Return explicit currency-number-unit expressions in prose.
+
+    The parser deliberately ignores bare numbers and unitless statements.
+    Callers still need to establish a unique reporting period and subject
+    before turning an expression into a fact.
+    """
+
+    text = str(text or "")
+    found = []
+    for pattern in (
+        NARRATIVE_CURRENCY_AMOUNT_PATTERN,
+        NARRATIVE_AMOUNT_UNIT_CURRENCY_PATTERN,
+    ):
+        for match in pattern.finditer(text):
+            value, _kind = parse_amount(match.group("number"))
+            currency = _canonical_currency(match.group("currency"))
+            unit = _narrative_unit(match.group("unit"), currency)
+            if value is None or not currency or not unit:
+                continue
+            found.append({
+                "raw": match.group(0).strip(),
+                "number": match.group("number").strip(),
+                "value": value,
+                "currency": currency,
+                "unit": unit,
+                "start": match.start(),
+                "end": match.end(),
+            })
+    found.sort(key=lambda item: (item["start"], -(item["end"] - item["start"])))
+    unique = []
+    last_end = -1
+    for item in found:
+        if item["start"] < last_end:
+            continue
+        unique.append(item)
+        last_end = item["end"]
+    return unique
 
 
 def _compact_unit(value):
