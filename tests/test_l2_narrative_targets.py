@@ -85,6 +85,15 @@ class L2NarrativeTargetTests(unittest.TestCase):
         self.assertEqual("百万元", amounts[0]["unit"])
         self.assertEqual([], narrative_amounts("应付债券35,194"))
 
+    def test_unit_only_narrative_amount_uses_document_currency(self):
+        facts, diagnostics = _extract(
+            ["于2025年12月31日，本集团应付债券的账面价值为35,194百万元。"],
+        )
+        self.assertEqual(1, len(facts))
+        self.assertEqual(1, diagnostics["narrative_fact_count"])
+        self.assertEqual("人民币", facts[0].currency)
+        self.assertEqual("百万元", facts[0].unit)
+
     def test_unique_explicit_narrative_amount_becomes_l2_target(self):
         facts, diagnostics = _extract([
             "于2025年12月31日，本集团应付债券的账面价值为"

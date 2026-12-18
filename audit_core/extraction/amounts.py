@@ -62,6 +62,11 @@ NARRATIVE_AMOUNT_UNIT_CURRENCY_PATTERN = re.compile(
     rf"(?P<currency>{_NARRATIVE_CURRENCY})(?![\dA-Za-z])(?!\.\d)",
     re.IGNORECASE,
 )
+NARRATIVE_NUMBER_UNIT_PATTERN = re.compile(
+    rf"(?<![\d.,])(?P<number>{_NARRATIVE_NUMBER})\s*"
+    rf"(?P<unit>{_NARRATIVE_UNIT})(?![\dA-Za-z])(?!\.\d)",
+    re.IGNORECASE,
+)
 
 _CURRENCY_ALIASES = {
     "RMB": "人民币", "CNY": "人民币", "人民币": "人民币", "人民幣": "人民币",
@@ -136,12 +141,15 @@ def narrative_amounts(text):
     for pattern in (
         NARRATIVE_CURRENCY_AMOUNT_PATTERN,
         NARRATIVE_AMOUNT_UNIT_CURRENCY_PATTERN,
+        NARRATIVE_NUMBER_UNIT_PATTERN,
     ):
         for match in pattern.finditer(text):
             value, _kind = parse_amount(match.group("number"))
-            currency = _canonical_currency(match.group("currency"))
+            currency = _canonical_currency(
+                match.groupdict().get("currency") or ""
+            )
             unit = _narrative_unit(match.group("unit"), currency)
-            if value is None or not currency or not unit:
+            if value is None or not unit:
                 continue
             found.append({
                 "raw": match.group(0).strip(),

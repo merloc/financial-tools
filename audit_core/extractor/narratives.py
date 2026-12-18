@@ -34,6 +34,13 @@ _NARRATIVE_CUES = re.compile(
     r"amounted|reached|represented",
     re.IGNORECASE,
 )
+_NARRATIVE_PREDICATE = re.compile(
+    r"账面|賬面|余额|餘額|金额|金額|价值|價值|"
+    r"为|為|是|达|達|占|共计|合計|"
+    r"carrying|amount|balance|value|was|were|is|are|"
+    r"amounted|reached|represented",
+    re.IGNORECASE,
+)
 _DATE_ONLY = re.compile(
     r"^(?:截至|于|於)?[（(]?(?:19|20)\d{2}年"
     r"(?:\d{1,2}月\d{1,2}日)?[）)]?[，,]?$"
@@ -328,6 +335,15 @@ def _concept(terminology, label):
     )
 
 
+def _unique_fact_dimension(facts, name):
+    values = {
+        str(getattr(fact, name) or "").strip()
+        for fact in facts
+        if str(getattr(fact, name) or "").strip()
+    }
+    return next(iter(values)) if len(values) == 1 else ""
+
+
 def extract_narrative_note_facts(
     heads,
     pages_by_number,
@@ -360,6 +376,9 @@ def extract_narrative_note_facts(
         child_reference = child
         for sentence in _candidate_sentences(head):
             candidate_count += 1
+            if not _NARRATIVE_PREDICATE.search(sentence):
+                skipped["predicate_missing"] += 1
+                continue
             amounts = narrative_amounts(sentence)
             unique_amounts = {
                 (item["value"], item["currency"], item["unit"])
@@ -396,8 +415,16 @@ def extract_narrative_note_facts(
                 getattr(head, "scope", "unknown"),
                 target_facts,
             )
-            currency = amount["currency"] or default_currency
-            unit = amount["unit"] or default_unit
+            currency = (
+                amount["currency"]
+                or _unique_fact_dimension(target_facts, "currency")
+                or default_currency
+            )
+            unit = (
+                amount["unit"]
+                or _unique_fact_dimension(target_facts, "unit")
+                or default_unit
+            )
             if scope not in {
                 "合并", "母公司", "公司", SINGLE_ENTITY_SCOPE,
             } or not currency or not unit:
