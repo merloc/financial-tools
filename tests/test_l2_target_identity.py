@@ -224,6 +224,51 @@ class L2TargetIdentityTests(unittest.TestCase):
         self.assertEqual("一致", check.conclusion)
         self.assertEqual(parent_total.id, check.metadata["target_fact_id"])
 
+    def test_title_fallback_does_not_fan_out_to_multiple_detail_rows(self):
+        main = _main("货币资金")
+        first = _note(
+            "cash-demand",
+            label="活期存款",
+            title="货币资金",
+            concept="note:cash-demand",
+            measure_role="note_detail",
+        )
+        second = _note(
+            "cash-time",
+            label="定期存款",
+            title="货币资金",
+            concept="note:cash-time",
+            measure_role="note_detail",
+        )
+
+        check = _run([main, first, second]).checks[0]
+
+        self.assertEqual("无法核对", check.conclusion)
+        self.assertEqual("TARGET_NOT_FOUND", check.resolution_status)
+        self.assertEqual("", check.metadata["target_fact_id"])
+
+    def test_explicit_total_wins_over_detail_title_fallback(self):
+        main = _main("货币资金")
+        total = _note(
+            "cash-total",
+            label="合计",
+            title="货币资金",
+            concept="main-concept",
+            measure_role="note_total",
+        )
+        detail = _note(
+            "cash-demand",
+            label="活期存款",
+            title="货币资金",
+            concept="note:cash-demand",
+            measure_role="note_detail",
+        )
+
+        check = _run([main, total, detail]).checks[0]
+
+        self.assertEqual("一致", check.conclusion)
+        self.assertEqual(total.id, check.metadata["target_fact_id"])
+
     def test_ocr_fragment_remains_title_mismatch(self):
         main = _main("交易性金融资产")
         note = _note(

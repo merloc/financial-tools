@@ -383,6 +383,19 @@ def _main_scopes(main_facts):
     }
 
 
+def _dominant_unit_or_currency(values: Iterable[Any]) -> str:
+    counts = Counter(
+        str(value or "").strip()
+        for value in values
+        if str(value or "").strip()
+    )
+    if not counts:
+        return ""
+    total = sum(counts.values())
+    value, count = counts.most_common(1)[0]
+    return value if (total == 1 or count >= 2) and count / total >= 0.8 else ""
+
+
 def discover_note_heads(pages, note_page_numbers, *, fallback_scope="unknown") -> list[NoteHead]:
     """Split note pages at explicit note headings without company branching."""
     heads, _, _ = _discover_note_heads(
@@ -1683,18 +1696,12 @@ def _extract_note_facts_from_pages(*, pages, note_page_numbers: Iterable[int] | 
     first_scope_page = _first_scope_page(pages)
     scope_candidates = _main_scopes(main_facts)
     fallback_scope = next(iter(scope_candidates)) if len(scope_candidates) == 1 else "unknown"
-    main_currencies = {
-        str(fact.currency or "").strip()
-        for fact in main_facts
-        if str(fact.currency or "").strip()
-    }
-    main_units = {
-        str(fact.unit or "").strip()
-        for fact in main_facts
-        if str(fact.unit or "").strip()
-    }
-    inheritance_currency = next(iter(main_currencies)) if len(main_currencies) == 1 else ""
-    inheritance_unit = next(iter(main_units)) if len(main_units) == 1 else ""
+    inheritance_currency = _dominant_unit_or_currency(
+        fact.currency for fact in main_facts
+    )
+    inheritance_unit = _dominant_unit_or_currency(
+        fact.unit for fact in main_facts
+    )
     tables, heads, table_diagnostics = extract_note_tables(
         pages, note_page_numbers, fallback_scope=fallback_scope,
         default_currency=str(

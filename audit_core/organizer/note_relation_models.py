@@ -26,6 +26,7 @@ class NoteTargetSelection:
     evidence: tuple["NoteTargetEvidence", ...] = ()
     missing_reasons: tuple[str, ...] = ()
     family_path_unique: bool = False
+    detail_title_fallback: bool = False
 
 
 @dataclass(frozen=True)

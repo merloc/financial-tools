@@ -13,6 +13,7 @@ from audit_core.extractor.headers import bind_header
 from audit_core.extractor.grammar import load_grammar
 from audit_core.extractor.note_locator import resolve_note_pages
 from audit_core.extractor.notes import (
+    _dominant_unit_or_currency,
     _main_scopes,
     extract_note_facts,
     extract_note_tables,
@@ -188,6 +189,18 @@ class L2NoteRecoveryTests(unittest.TestCase):
             title="财务报表附注",
         )
         self.assertNotEqual("reference", table.scope)
+
+    def test_only_a_clear_dominant_unit_is_inherited(self):
+        self.assertEqual(
+            "千元",
+            _dominant_unit_or_currency(
+                ["千元", "千元", "千元", "千元", "万元"]
+            ),
+        )
+        self.assertEqual(
+            "",
+            _dominant_unit_or_currency(["千元", "万元"]),
+        )
 
     def test_continuation_page_inherits_parent_column_headers_and_periods(self):
         first = _page(

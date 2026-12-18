@@ -598,6 +598,7 @@ def _validate_note_target(
     note: AmountFact,
     *,
     family_path_unique: bool = False,
+    detail_title_fallback: bool = False,
 ) -> NoteTargetValidation:
     """Validate one final target without consulting either amount value."""
     main_parent, main_child, note_parent, note_child = _reference_values(main, note)
@@ -698,6 +699,14 @@ def _validate_note_target(
         row_identity_basis = "column_header_match"
     elif concept_match and concept_from_row and not note_label_generic:
         row_identity_basis = "concept_exact"
+    title_detail_fallback_suppressed = bool(
+        specific_titles
+        and title_identity_basis
+        and note.measure_role == "note_detail"
+        and not detail_title_fallback
+        and not note_label_fragment
+        and not row_identity_basis
+    )
     if adjustment_group_mismatch:
         identity_status = "conflict"
         identity_basis = ""
@@ -708,13 +717,15 @@ def _validate_note_target(
         elif title_identity_basis and (
             note_label_generic
             or (
-                note.measure_role == "note_detail"
-                and family_path_unique
+                detail_title_fallback
                 and not note_label_fragment
             )
         ):
             identity_status = "matched"
             identity_basis = title_identity_basis
+        elif title_detail_fallback_suppressed:
+            identity_status = "unknown"
+            identity_basis = ""
         else:
             identity_status = "conflict"
             identity_basis = ""
@@ -755,6 +766,8 @@ def _validate_note_target(
     missing_reasons = list(dict.fromkeys(missing_reasons))
 
     if conflict_dimensions or unmatched_dimensions:
+        reason_code = TARGET_NOT_FOUND
+    elif title_detail_fallback_suppressed:
         reason_code = TARGET_NOT_FOUND
     elif identity_status == "conflict":
         reason_code = TITLE_MISMATCH
@@ -848,11 +861,27 @@ def _selection_from_tier(
     tier: str,
     family_path_unique: bool = False,
 ) -> tuple[NoteTargetSelection | None, list[tuple[AmountFact, NoteTargetValidation]]]:
+    unique_facts = _dedupe_facts(facts)
+    detail_count = sum(
+        fact.measure_role == "note_detail" for fact in unique_facts
+    )
+    total_count = sum(
+        fact.measure_role in {"note_total", "note_subtotal"}
+        for fact in unique_facts
+    )
+    detail_title_fallback = (
+        family_path_unique
+        and detail_count == 1
+        and total_count == 0
+    )
     validations = [
         (
             fact,
             _validate_note_target(
-                main, fact, family_path_unique=family_path_unique,
+                main,
+                fact,
+                family_path_unique=family_path_unique,
+                detail_title_fallback=detail_title_fallback,
             ),
         )
         for fact in facts
@@ -881,6 +910,7 @@ def _selection_from_tier(
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
             family_path_unique=family_path_unique,
+            detail_title_fallback=detail_title_fallback,
         ), invalid
     if _equivalent_target_group(preferred):
         representative = sorted(
@@ -898,6 +928,7 @@ def _selection_from_tier(
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
             family_path_unique=family_path_unique,
+            detail_title_fallback=detail_title_fallback,
         ), invalid
     return NoteTargetSelection(
         note_fact=None,
@@ -907,6 +938,7 @@ def _selection_from_tier(
         evidence=by_id[preferred[0].id].evidence,
         missing_reasons=("multiple_note_candidates",),
         family_path_unique=family_path_unique,
+        detail_title_fallback=detail_title_fallback,
     ), invalid
 
 
@@ -916,6 +948,23 @@ def _selection_across_tiers(
     *,
     family_path_unique: bool = False,
 ) -> tuple[NoteTargetSelection | None, list[tuple[AmountFact, NoteTargetValidation]]]:
+    all_tier_facts = _dedupe_facts([
+        fact
+        for _tier, candidates in tiers
+        for fact in candidates
+    ])
+    detail_count = sum(
+        fact.measure_role == "note_detail" for fact in all_tier_facts
+    )
+    total_count = sum(
+        fact.measure_role in {"note_total", "note_subtotal"}
+        for fact in all_tier_facts
+    )
+    detail_title_fallback = (
+        family_path_unique
+        and detail_count == 1
+        and total_count == 0
+    )
     validations: dict[str, NoteTargetValidation] = {}
     valid_by_id: dict[str, tuple[int, str, AmountFact, NoteTargetValidation]] = {}
     invalid_by_id: dict[str, tuple[AmountFact, NoteTargetValidation]] = {}
@@ -924,7 +973,10 @@ def _selection_across_tiers(
             validation = validations.get(fact.id)
             if validation is None:
                 validation = _validate_note_target(
-                    main, fact, family_path_unique=family_path_unique,
+                    main,
+                    fact,
+                    family_path_unique=family_path_unique,
+                    detail_title_fallback=detail_title_fallback,
                 )
                 validations[fact.id] = validation
             if validation.valid:
@@ -953,6 +1005,7 @@ def _selection_across_tiers(
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
             family_path_unique=family_path_unique,
+            detail_title_fallback=detail_title_fallback,
         ), list(invalid_by_id.values())
     preferred_facts = [item[3] for item in preferred]
     if _equivalent_target_group(preferred_facts):
@@ -971,6 +1024,7 @@ def _selection_across_tiers(
             evidence=validation.evidence,
             missing_reasons=validation.missing_reasons,
             family_path_unique=family_path_unique,
+            detail_title_fallback=detail_title_fallback,
         ), list(invalid_by_id.values())
     tier = preferred[0][2]
     candidates = tuple(item[3] for item in preferred)
@@ -982,6 +1036,7 @@ def _selection_across_tiers(
         evidence=preferred[0][4].evidence,
         missing_reasons=("multiple_note_candidates",),
         family_path_unique=family_path_unique,
+        detail_title_fallback=detail_title_fallback,
     ), list(invalid_by_id.values())
 
 
@@ -1186,6 +1241,7 @@ def compare_note_target(
         main,
         note_fact,
         family_path_unique=selection.family_path_unique,
+        detail_title_fallback=selection.detail_title_fallback,
     ).valid:
         return NoteComparisonResult("not_verifiable", None)
     multiplier = Decimal("1")
