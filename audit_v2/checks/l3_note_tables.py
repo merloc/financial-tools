@@ -331,119 +331,184 @@ def _check_horizontal_totals(table: LogicalTable, tolerance: Decimal) -> list[Au
     return checks
 
 
+def _extract_edge_year(label: str) -> str:
+    m = re.search(r"(20\d{2})", label or "")
+    return m.group(1) if m else "latest"
+
+
 def _check_rollforward(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck]:
     checks: list[AuditCheck] = []
     if table.archetype != TableArchetype.T2_ROLLFORWARD:
         return checks
 
-    # Partition rows by block_name (e.g. 原值 / 累计折旧 / 减值准备 / 账面价值).
+    # Partition rows by block_name (e.g. 原值 / 累计折旧 / 减值准备 / 账面价值),
+    # also honoring unlabelled heading rows (e.g. "Accumulated depreciation and impairment").
     blocks: dict[str, list[TableRow]] = defaultdict(list)
+    cur_block = ""
     for row in table.rows:
-        blocks[row.block_name or "__main__"].append(row)
+        simp = to_simplified(row.label).strip()
+        is_block_hdr = (
+            not row.has_any_amount
+            and 0 < len(simp) <= 50
+            and (
+                bool(re.fullmatch(r"(?:原值|原价|账面原值|成本|累计折旧|累计摊销|减值准备|信用损失准备|账面价值|账面净值|累计折旧及减值(?:准备)?|累计摊销及减值(?:准备)?)[：:]?", simp))
+                or bool(re.fullmatch(r"(?:cost|accumulated\s+(?:depreciation|amorti[sz]ation)(?:\s+and\s+impairment)?|impairment(?:\s+allowance|\s+provision|\s+losses)?|net\s+book\s+value|carrying\s+amount)[:：]?", simp, re.IGNORECASE))
+            )
+        )
+        if is_block_hdr:
+            cur_block = simp.rstrip("：:").strip()
+            continue
+        bname = row.block_name or cur_block or "__main__"
+        if row.block_name and not cur_block:
+            cur_block = row.block_name
+        elif row.block_name and row.block_name != cur_block:
+            # Keep detected unlabelled block heading active if row.block_name stayed stuck on prior block.
+            if (
+                (_DEP_BLOCK_RE.search(to_simplified(cur_block)) or _IMP_BLOCK_RE.search(to_simplified(cur_block)))
+                and _COST_BLOCK_RE.search(to_simplified(row.block_name))
+            ):
+                bname = cur_block
+            else:
+                cur_block = row.block_name
+        blocks[bname].append(row)
 
-    closing_by_block: dict[str, dict[int, TableRow]] = defaultdict(dict)
+    # Index closing rows by (block_name, year_or_latest) -> {col_idx: TableRow}.
+    closing_by_block_year: dict[str, dict[str, dict[int, TableRow]]] = defaultdict(lambda: defaultdict(dict))
 
     for bname, brows in blocks.items():
         if bname != "__main__" and _NBV_BLOCK_RE.search(to_simplified(bname)):
             # NBV block holds 年末/年初 snapshot rows, verified by cross-block identity below.
             for r in brows:
                 if not r.is_section_header and _CLOSING_RE.search(normalize_acct_label(r.label)):
+                    yk = _extract_edge_year(r.label)
                     for c in table.amount_columns:
                         if r.values.get(c.col_idx) is not None:
-                            closing_by_block[bname][c.col_idx] = r
+                            closing_by_block_year[bname][yk][c.col_idx] = r
             continue
 
-        open_r = next((r for r in brows if not r.is_section_header and _OPENING_RE.search(normalize_acct_label(r.label))), None)
-        close_r = next((r for r in reversed(brows) if not r.is_section_header and _CLOSING_RE.search(normalize_acct_label(r.label))), None)
-        if not open_r or not close_r or open_r.row_idx >= close_r.row_idx:
-            continue
-
-        between = [
+        # Collect all opening/closing balance snapshot rows in sequence to handle multi-year rollforwards
+        # (e.g. 1 Jan 2024 -> 31 Dec 2024 -> 31 Dec 2025) without double-counting intermediate closing rows.
+        edge_rows = [
             r for r in brows
-            if open_r.row_idx < r.row_idx < close_r.row_idx
-            and not r.is_section_header
-            and not r.is_memo
-            and not r.is_subtotal
-            and not r.is_total
+            if not r.is_section_header
+            and (
+                _OPENING_RE.search(normalize_acct_label(r.label))
+                or _CLOSING_RE.search(normalize_acct_label(r.label))
+            )
         ]
-        for col in table.amount_columns:
-            cidx = col.col_idx
-            ov = open_r.values.get(cidx)
-            cv = close_r.values.get(cidx)
-            if ov is None or cv is None:
-                continue
-            closing_by_block[bname][cidx] = close_r
-            comps = [(open_r, ov, 1)] + [
-                (r, r.values[cidx], -1 if (r.sign_hint < 0 and r.values[cidx] > 0) else 1)
-                for r in between
-                if r.values.get(cidx) is not None
-            ]
-            calc = sum((v * s for _, v, s in comps), Decimal("0"))
-            ev = [row_ev(r, cidx, "opening" if r is open_r else "component") for r, _, _ in comps]
-            ev.append(row_ev(close_r, cidx, "closing"))
-            disp_bname = "" if bname == "__main__" else f"/{bname}"
-            checks.append(build_numeric_check(
-                level=CheckLevel.L3,
-                category="附注滚存核对",
-                statement_or_note=_table_label(table),
-                scope=col.scope if col.scope != "unknown" else table.scope,
-                period=format_col_period(col),
-                title=f"{table.title[:16]}{disp_bname} · {col.leaf_header or cidx} 期初+变动=期末",
-                formula=format_sum_formula([(r.label, v, s) for r, v, s in comps]),
-                calculated=calc,
-                disclosed=cv,
-                tolerance=tolerance,
-                currency=col.currency or table.currency,
-                unit=col.unit or table.unit,
-                evidence=ev,
-                id_parts=(table.table_id, bname, cidx, "rf_bal"),
-            ))
+        if len(edge_rows) < 2:
+            continue
 
-    # Cross-block carrying amount identity: Closing NBV == Closing Cost ± Closing Dep ± Closing Imp.
-    cost_key = next((k for k in closing_by_block if _COST_BLOCK_RE.search(to_simplified(k))), None)
-    nbv_key = next((k for k in closing_by_block if _NBV_BLOCK_RE.search(to_simplified(k))), None)
-    dep_keys = [k for k in closing_by_block if _DEP_BLOCK_RE.search(to_simplified(k))]
-    imp_keys = [k for k in closing_by_block if _IMP_BLOCK_RE.search(to_simplified(k))]
+        for open_r, close_r in zip(edge_rows, edge_rows[1:]):
+            if open_r.row_idx >= close_r.row_idx:
+                continue
+            if not _CLOSING_RE.search(normalize_acct_label(close_r.label)):
+                continue
+            yk = _extract_edge_year(close_r.label)
+            between = [
+                r for r in brows
+                if open_r.row_idx < r.row_idx < close_r.row_idx
+                and not r.is_section_header
+                and not r.is_memo
+                and not r.is_subtotal
+                and not r.is_total
+            ]
+            if not between:
+                continue
+            for col in table.amount_columns:
+                cidx = col.col_idx
+                ov = open_r.values.get(cidx)
+                cv = close_r.values.get(cidx)
+                if ov is None or cv is None:
+                    continue
+                closing_by_block_year[bname][yk][cidx] = close_r
+                comps = [(open_r, ov, 1)] + [
+                    (r, r.values[cidx], -1 if (r.sign_hint < 0 and r.values[cidx] > 0) else 1)
+                    for r in between
+                    if r.values.get(cidx) is not None
+                ]
+                calc = sum((v * s for _, v, s in comps), Decimal("0"))
+                ev = [row_ev(r, cidx, "opening" if r is open_r else "component") for r, _, _ in comps]
+                ev.append(row_ev(close_r, cidx, "closing"))
+                disp_bname = "" if bname == "__main__" else f"/{bname}"
+                checks.append(build_numeric_check(
+                    level=CheckLevel.L3,
+                    category="附注滚存核对",
+                    statement_or_note=_table_label(table),
+                    scope=col.scope if col.scope != "unknown" else table.scope,
+                    period=yk if yk != "latest" else format_col_period(col),
+                    title=f"{table.title[:16]}{disp_bname} · {col.leaf_header or cidx} 期初+变动=期末",
+                    formula=format_sum_formula([(r.label, v, s) for r, v, s in comps]),
+                    calculated=calc,
+                    disclosed=cv,
+                    tolerance=tolerance,
+                    currency=col.currency or table.currency,
+                    unit=col.unit or table.unit,
+                    evidence=ev,
+                    id_parts=(table.table_id, bname, cidx, close_r.row_idx, "rf_bal"),
+                ))
+
+    # Cross-block carrying amount identity: Closing NBV == Closing Cost ± Closing Dep ± Closing Imp (same year!).
+    cost_key = next(
+        (
+            k for k in closing_by_block_year
+            if _COST_BLOCK_RE.search(to_simplified(k))
+            and not _DEP_BLOCK_RE.search(to_simplified(k))
+            and not _IMP_BLOCK_RE.search(to_simplified(k))
+            and not _NBV_BLOCK_RE.search(to_simplified(k))
+        ),
+        None,
+    )
+    nbv_key = next((k for k in closing_by_block_year if _NBV_BLOCK_RE.search(to_simplified(k))), None)
+    dep_keys = [k for k in closing_by_block_year if _DEP_BLOCK_RE.search(to_simplified(k))]
+    imp_keys = [
+        k for k in closing_by_block_year
+        if _IMP_BLOCK_RE.search(to_simplified(k)) and k not in dep_keys
+    ]
     if cost_key and nbv_key:
-        for col in table.amount_columns:
-            cidx = col.col_idx
-            cost_r = closing_by_block[cost_key].get(cidx)
-            nbv_r = closing_by_block[nbv_key].get(cidx)
-            if not cost_r or not nbv_r:
+        for yk, nbv_col_map in sorted(closing_by_block_year[nbv_key].items()):
+            cost_col_map = closing_by_block_year[cost_key].get(yk)
+            if not cost_col_map:
                 continue
-            cv = cost_r.values.get(cidx)
-            nv = nbv_r.values.get(cidx)
-            if cv is None or nv is None:
-                continue
-            terms: list[tuple[TableRow, Decimal, int, str]] = [(cost_r, cv, 1, cost_key)]
-            for dk in dep_keys:
-                dr = closing_by_block[dk].get(cidx)
-                if dr and dr.values.get(cidx) is not None:
-                    dv = dr.values[cidx]
-                    terms.append((dr, dv, 1 if dv <= 0 else -1, dk))
-            for ik in imp_keys:
-                ir = closing_by_block[ik].get(cidx)
-                if ir and ir.values.get(cidx) is not None:
-                    iv = ir.values[cidx]
-                    terms.append((ir, iv, 1 if iv <= 0 else -1, ik))
-            calc = sum((v * s for _, v, s, _ in terms), Decimal("0"))
-            ev = [row_ev(r, cidx, "component") for r, _, _, _ in terms] + [row_ev(nbv_r, cidx, "total")]
-            checks.append(build_numeric_check(
-                level=CheckLevel.L3,
-                category="附注账面价值核对",
-                statement_or_note=_table_label(table),
-                scope=col.scope if col.scope != "unknown" else table.scope,
-                period=format_col_period(col),
-                title=f"{table.title[:16]} · {col.leaf_header or cidx} 期末账面价值",
-                formula=format_sum_formula([(name, v, s) for _, v, s, name in terms]),
-                calculated=calc,
-                disclosed=nv,
-                tolerance=tolerance,
-                currency=col.currency or table.currency,
-                unit=col.unit or table.unit,
-                evidence=ev,
-                id_parts=(table.table_id, cidx, "rf_nbv"),
-            ))
+            for col in table.amount_columns:
+                cidx = col.col_idx
+                cost_r = cost_col_map.get(cidx)
+                nbv_r = nbv_col_map.get(cidx)
+                if not cost_r or not nbv_r:
+                    continue
+                cv = cost_r.values.get(cidx)
+                nv = nbv_r.values.get(cidx)
+                if cv is None or nv is None:
+                    continue
+                terms: list[tuple[TableRow, Decimal, int, str]] = [(cost_r, cv, 1, cost_key)]
+                for dk in dep_keys:
+                    dr = closing_by_block_year[dk].get(yk, {}).get(cidx)
+                    if dr and dr.values.get(cidx) is not None:
+                        dv = dr.values[cidx]
+                        terms.append((dr, dv, 1 if dv <= 0 else -1, dk))
+                for ik in imp_keys:
+                    ir = closing_by_block_year[ik].get(yk, {}).get(cidx)
+                    if ir and ir.values.get(cidx) is not None:
+                        iv = ir.values[cidx]
+                        terms.append((ir, iv, 1 if iv <= 0 else -1, ik))
+                calc = sum((v * s for _, v, s, _ in terms), Decimal("0"))
+                ev = [row_ev(r, cidx, "component") for r, _, _, _ in terms] + [row_ev(nbv_r, cidx, "total")]
+                checks.append(build_numeric_check(
+                    level=CheckLevel.L3,
+                    category="附注账面价值核对",
+                    statement_or_note=_table_label(table),
+                    scope=col.scope if col.scope != "unknown" else table.scope,
+                    period=yk if yk != "latest" else format_col_period(col),
+                    title=f"{table.title[:16]} · {col.leaf_header or cidx} 期末账面价值",
+                    formula=format_sum_formula([(name, v, s) for _, v, s, name in terms]),
+                    calculated=calc,
+                    disclosed=nv,
+                    tolerance=tolerance,
+                    currency=col.currency or table.currency,
+                    unit=col.unit or table.unit,
+                    evidence=ev,
+                    id_parts=(table.table_id, cidx, yk, "rf_nbv"),
+                ))
     return checks
 
 

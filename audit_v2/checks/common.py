@@ -13,8 +13,9 @@ from audit_v2.structure.text_utils import compact, to_simplified
 _PREFIX_STRIP_RE = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]\s*|"
     r"[\(（][一二三四五六七八九十\d]+[）)]\s*|"
-    r"\d+(?:\.\d+)*[.、．]?\s*(?![年月日])|"
+    r"\d+(?:\.\d+)*(?:[.、．]\s*|\s+(?!(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b))|"
     r"(?:其中|包括|加|减|含|less|add|plus|of\s+which|including)\s*[：:]\s*|"
+    r"列报为\s*[“\"']?|"
     r"[-–—•·]\s*)",
     re.IGNORECASE,
 )
@@ -36,6 +37,7 @@ def normalize_acct_label(label: str) -> str:
     while prev != s:
         prev = s
         s = _PREFIX_STRIP_RE.sub("", s).strip()
+        s = s.strip("“”\"'")
     # Normalize common punctuation differences.
     s = s.replace("（", "(").replace("）", ")")
     return compact(s).lower()
