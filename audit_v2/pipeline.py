@@ -44,6 +44,19 @@ def run_audit_v2(
                 "statement_type": t.statement_type,
                 "title": t.title,
                 "scope": t.scope,
+                "scopes": sorted(
+                    {
+                        sc
+                        for sc in [t.scope, *(c.scope for c in t.amount_columns)]
+                        if sc and sc not in {"unknown"}
+                    }
+                ),
+                "years": sorted(
+                    {str(c.period.year) for c in t.amount_columns if c.period.year},
+                    reverse=True,
+                ),
+                "currency": t.currency or structure.default_currency,
+                "unit": t.unit or structure.default_unit,
                 "phys_table_nos": list(t.phys_table_nos),
                 "archetype": t.archetype.value,
                 "row_count": len(t.rows),

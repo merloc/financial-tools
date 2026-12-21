@@ -1,6 +1,7 @@
 """Stable task orchestration entry point for processing stages."""
 from __future__ import annotations
 
+import os
 from typing import Any
 from pathlib import Path
 from time import perf_counter
@@ -68,26 +69,51 @@ class ProcessingCoordinator:
                     substage="document_read", completed=done, total=total,
                 )
             try:
-                extracted = self.extraction_stage.run(
-                    source, generic_pipeline, timings, document_progress, update_progress,
-                    emitter=file_log.child(component="extraction", stage="generic_extraction")
-                    if file_log is not None else None)
-                collection = self.fact_stage.run(
-                    source=source, extracted=extracted, extraction_mode=extraction_mode,
-                    terminology=terminology, note_rules=note_rules,
-                    presentation_rules=presentation_rules, timings=timings,
-                    progress=update_progress,
-                    document_path=self.files_dir / source["stored"])
-                stage_started = perf_counter()
-                envelope = self.analysis_stage.run(
-                    task=task, source=source, collection=collection, generic=extracted.generic,
-                    terminology=terminology, extraction_mode=extraction_mode,
-                    application_version=self.application_version, previous_reviews=previous_reviews,
-                    emitter=file_log.child(component="analysis", stage="analysis")
-                    if file_log is not None else None,
-                    progress=update_progress)
-                self.persistence.envelope(source, envelope)
-                timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
+                ext = Path(source["stored"]).suffix.lower()
+                use_v2_docx = (
+                    ext == ".docx"
+                    and not extraction_mode
+                    and os.environ.get("AUDIT_ENGINE", "v2").strip().lower() != "v1"
+                )
+                if use_v2_docx:
+                    from audit_v2.integration.envelope_adapter import (
+                        audit_result_to_envelope,
+                        populate_v2_source_diagnostics,
+                    )
+                    from audit_v2.pipeline import run_audit_v2
+
+                    stage_started = perf_counter()
+                    update_progress(15, "document_extraction", "V2 原生 DOCX 结构解析", force=True)
+                    v2_result = run_audit_v2(self.files_dir / source["stored"])
+                    timings["v2_audit_seconds"] = v2_result.elapsed_seconds
+                    update_progress(60, "analysis", "V2 生成 L1/L2/L3 勾稽结果", force=True)
+                    populate_v2_source_diagnostics(source, v2_result)
+                    envelope = audit_result_to_envelope(
+                        v2_result, source=source, previous_reviews=previous_reviews,
+                    )
+                    self.persistence.envelope(source, envelope)
+                    timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
+                else:
+                    extracted = self.extraction_stage.run(
+                        source, generic_pipeline, timings, document_progress, update_progress,
+                        emitter=file_log.child(component="extraction", stage="generic_extraction")
+                        if file_log is not None else None)
+                    collection = self.fact_stage.run(
+                        source=source, extracted=extracted, extraction_mode=extraction_mode,
+                        terminology=terminology, note_rules=note_rules,
+                        presentation_rules=presentation_rules, timings=timings,
+                        progress=update_progress,
+                        document_path=self.files_dir / source["stored"])
+                    stage_started = perf_counter()
+                    envelope = self.analysis_stage.run(
+                        task=task, source=source, collection=collection, generic=extracted.generic,
+                        terminology=terminology, extraction_mode=extraction_mode,
+                        application_version=self.application_version, previous_reviews=previous_reviews,
+                        emitter=file_log.child(component="analysis", stage="analysis")
+                        if file_log is not None else None,
+                        progress=update_progress)
+                    self.persistence.envelope(source, envelope)
+                    timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
                 if not extraction_mode and not envelope.checks:
                     if envelope.facts:
                         source["analysis_warning"] = (
