@@ -79,13 +79,14 @@ _ADD_ROW_RE = re.compile(r"^(?:加|add|plus)\s*[：:]", re.IGNORECASE)
 
 _ROLLFORWARD_ROW_RE = re.compile(
     r"^(?:年初|期初|年末|期末|本年(?:初|末|增加|减少|计提|转入|转出|购置|处置)|本期(?:增加|减少|计提)|"
+    r"20\d{2}\s*年\s*(?:1\s*月\s*1\s*日|12\s*月\s*31\s*日)|"
     r"opening|closing|at\s+1\s+january|at\s+31\s+december|as\s+at\s+(?:1\s+january|31\s+december))",
     re.IGNORECASE,
 )
 _ROLLFORWARD_BLOCK_RE = re.compile(
     r"^(?:原值|原价|成本|账面原值|累计折旧(?:和摊销|及摊销)?|累计摊销|减值准备|信用损失准备|账面价值|账面净值|"
     r"cost|accumulated\s+depreciation(?:[^a-z]*amortisation)?|accumulated\s+amorti[sz]ation|"
-    r"impairment(?:\s+provision|\s+losses?)?|net\s+book\s+value|carrying\s+amount)\s*$",
+    r"impairment(?:\s+provision|\s+losses?)?|net\s+book\s+value|carrying\s+amount)\s*[：:]?\s*$",
     re.IGNORECASE,
 )
 _SECTION_ROW_RE = re.compile(
@@ -396,13 +397,24 @@ def _build_columns(
         col_scope = detect_scope(joined)
         if col_scope == "unknown":
             col_scope = default_scope
-        # Parse period from leaf first, then walk upward through header_path.
-        period = PeriodInfo()
-        for h in reversed(hp):
-            p_cand = parse_period_info(h, fallback_year=fallback_year, statement_type=statement_type)
-            if p_cand.kind != "unknown":
-                period = p_cand
+        # Parse period using THIS column's own year from header_path first (fixes "2024年" / "12月31日" split headers!).
+        col_year: int | None = None
+        for h in hp:
+            m_yr = re.search(r"((?:19|20)\d{2})", h)
+            if m_yr:
+                col_year = int(m_yr.group(1))
                 break
+        period = PeriodInfo()
+        if len(hp) >= 2:
+            p_joined = parse_period_info(" ".join(hp), fallback_year=col_year or fallback_year, statement_type=statement_type)
+            if p_joined.kind != "unknown":
+                period = p_joined
+        if period.kind == "unknown":
+            for h in reversed(hp):
+                p_cand = parse_period_info(h, fallback_year=col_year or fallback_year, statement_type=statement_type)
+                if p_cand.kind != "unknown":
+                    period = p_cand
+                    break
         if period.kind == "unknown" and fallback_year and statement_type in {"资产负债表"}:
             pass
         elif period.kind == "unknown" and len(hp) == 0 and fallback_year:
@@ -495,14 +507,16 @@ def _classify_archetype(
         if _ROLLFORWARD_ROW_RE.search(to_simplified(r.label))
     )
     has_opening = any(
-        re.search(r"年初|期初|opening|1\s*january|1月1日", to_simplified(r.label), re.IGNORECASE)
+        re.search(r"年初|期初|opening|1\s*january|1月1日|20\d{2}\s*年\s*12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
     has_closing = any(
         re.search(r"年末|期末|closing|31\s*december|12月31日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
-    if has_opening and has_closing and (rf_edges >= 2 or rf_blocks >= 2):
+    if (has_opening and has_closing and (rf_edges >= 2 or rf_blocks >= 2)) or (
+        rf_blocks >= 4 and has_closing
+    ):
         return TableArchetype.T2_ROLLFORWARD
 
     # Check T4 Multi-measure columns (e.g. gross / provision / net OR original_currency / rmb_amount).
@@ -635,7 +649,7 @@ def parse_raw_table(
         if label and not has_amt and not first_note_ref:
             simp_lbl = to_simplified(label)
             if _ROLLFORWARD_BLOCK_RE.fullmatch(simp_lbl):
-                current_block = simp_lbl
+                current_block = simp_lbl.rstrip("：: ")
                 rows.append(
                     TableRow(
                         row_idx=len(rows),

@@ -48,6 +48,12 @@ def _can_merge_pair(prev: LogicalTable, curr: LogicalTable) -> bool:
             return False
         return True
 
+    # Never merge two T2 rollforward tables representing different reporting years (e.g. 2025 vs 2024).
+    if prev.archetype == TableArchetype.T2_ROLLFORWARD or curr.archetype == TableArchetype.T2_ROLLFORWARD:
+        prev_yr_lbl = next((c.period.label for c in prev.columns if c.period.year), "")
+        curr_yr_lbl = next((c.period.label for c in curr.columns if c.period.year), "")
+        if prev_yr_lbl and curr_yr_lbl and prev_yr_lbl != curr_yr_lbl:
+            return False
     # For note tables: only merge when explicitly a continuation table or same note_path with matching columns & no new subtitle.
     if prev.note_path != curr.note_path or not prev.note_path:
         return False

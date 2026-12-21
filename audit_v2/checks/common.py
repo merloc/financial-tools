@@ -13,7 +13,7 @@ from audit_v2.structure.text_utils import compact, to_simplified
 _PREFIX_STRIP_RE = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]\s*|"
     r"[\(（][一二三四五六七八九十\d]+[）)]\s*|"
-    r"\d+(?:\.\d+)*[.、．]?\s*|"
+    r"\d+(?:\.\d+)*[.、．]?\s*(?![年月日])|"
     r"(?:其中|包括|加|减|含|less|add|plus|of\s+which|including)\s*[：:]\s*|"
     r"[-–—•·]\s*)",
     re.IGNORECASE,

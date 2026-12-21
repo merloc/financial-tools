@@ -478,6 +478,49 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
             continue
 
         # Note / supplementary table.
+        # Check for embedded note heading rows in pure heading layout tables (e.g. ['3.', '交易性金融资产'])
+        # or top rows of a note table (e.g. ['七、...', '23. 其他综合收益']).
+        # Strictly require an explicit numbered note marker followed by a real title (never a date/year/unit).
+        _EMB_HEADING_RE = re.compile(r"^\d{1,3}\.\s*[\u3400-\u9fffA-Za-z]")
+        _EMB_BAD_RE = re.compile(r"january|february|march|april|may|june|july|august|september|october|november|december|rmb|hkd|usd|notes?\b|20\d{2}|total|subtotal|合计|小计", re.IGNORECASE)
+        scan_limit = raw_tbl.rows if raw_tbl.rows <= 2 else min(4, raw_tbl.rows)
+        for r_i in range(scan_limit):
+            seen_txt = []
+            for c in raw_tbl.grid[r_i]:
+                t = " ".join(c.text.split()).strip()
+                if t and (not seen_txt or seen_txt[-1] != t):
+                    seen_txt.append(t)
+            if not seen_txt:
+                continue
+            joined_r = " ".join(seen_txt)
+            if len(joined_r) > 55 or not _EMB_HEADING_RE.match(joined_r) or _EMB_BAD_RE.search(joined_r):
+                continue
+            if any(re.search(r"\d{1,3},\d{3}", c.text) for row_g in raw_tbl.grid[: scan_limit] for c in row_g):
+                continue
+            emb_h = _parse_note_heading(ParagraphBlock(block_idx=-1, section_idx=raw_tbl.section_idx, text=joined_r, raw_text=joined_r, bold=True))
+            if emb_h is not None and emb_h[0] == 2:
+                lvl, raw_num, h_title, seg = emb_h
+                while stack and stack[-1].level >= lvl:
+                    stack.pop()
+                parent = stack[-1] if stack else None
+                canon_path = f"{parent.canonical_path}.{seg}" if (parent and parent.level == 1) else seg
+                h_scope = detect_scope(h_title)
+                eff_scope = h_scope if h_scope != "unknown" else (parent.scope if parent else "unknown")
+                h_curr, h_unit = detect_currency_unit(h_title)
+                eff_curr = h_curr or (parent.currency if parent and parent.currency else current_currency)
+                eff_unit = h_unit or (parent.unit if parent and parent.unit else current_unit)
+                node = get_or_create_node(
+                    region=area, level=lvl, raw_number=raw_num, canonical_path=canon_path,
+                    title=h_title, scope=eff_scope, currency=eff_curr, unit=eff_unit, parent=parent,
+                )
+                stack.append(node)
+                pending_subtitle = ""
+                break
+        if raw_tbl.rows == 1 and stack and not any(re.search(r"\d{1,3},\d{3}", c.text) for c in raw_tbl.grid[0]):
+            t_join = " ".join(c.text.strip() for c in raw_tbl.grid[0] if c.text.strip())
+            if _EMB_HEADING_RE.match(t_join) and not _EMB_BAD_RE.search(t_join):
+                continue
+
         cur_node = stack[-1] if stack else None
         note_path = cur_node.canonical_path if cur_node else ""
         note_title = cur_node.title if cur_node else (raw_tbl.preceding_heading or "附注表")
