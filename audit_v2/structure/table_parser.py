@@ -1,0 +1,769 @@
+"""Generic 2D table parser: header expansion, strict column roles, T1~T5 archetype, row structure."""
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+
+from audit_v2.adapters.docx_reader import detect_currency_unit
+from audit_v2.models.structure import (
+    ColumnRole,
+    LogicalTable,
+    PeriodInfo,
+    TableArchetype,
+    TableColumn,
+    TableRow,
+)
+from audit_v2.models.udm import CellStyle, RawTable
+
+from .text_utils import (
+    compact,
+    detect_scope,
+    is_date_or_period_header,
+    parse_cell_value,
+    parse_period_info,
+    to_simplified,
+)
+
+# Strict whitelist for explicit note-reference column headers (NEVER infer from label column).
+_NOTE_COL_HEADER_RE = re.compile(
+    r"^(?:附注|注)([一二三四五六七八九十百\d]+)?$|"
+    r"^notes?(?:\s*(?:no\.?|number|ref\.?))?$",
+    re.IGNORECASE,
+)
+_NOTE_CHAPTER_PREFIX_RE = re.compile(r"^(?:附注|注)([一二三四五六七八九十百\d]+)$")
+
+_RATIO_HEADER_RE = re.compile(
+    r"比例|占比|百分比|残值率|折旧率|摊销率|收益率|毛利率|净利率|资本化率|赔付率|费用率|综合成本率|股比|持股|"
+    r"\bratio\b|\bpercent|\bproportion\b|\bshareholding\b|%",
+    re.IGNORECASE,
+)
+_RATE_HEADER_RE = re.compile(
+    r"汇率|折算率|利率|贴现率|折现率|exchange\s+rate|interest\s+rate|discount\s+rate|per\s+share|每股",
+    re.IGNORECASE,
+)
+_TOTAL_COL_RE = re.compile(r"(?:合计|总计|总额|\btotal\b)$", re.IGNORECASE)
+_SUBTOTAL_COL_RE = re.compile(r"(?:小计|sub[- ]?total)$", re.IGNORECASE)
+
+_MEASURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"摊余成本|amortized\s+cost|amortised\s+cost", re.IGNORECASE), "amortized_cost"),
+    (re.compile(r"账面净值|账面价值|净值|净额|净敞口|carrying\s+(?:amount|value)|net\s+(?:amount|book|carrying|value)", re.IGNORECASE), "net"),
+    (re.compile(r"减值准备|坏账准备|跌价准备|信用损失准备|累计折旧|累计摊销|loss\s+allowance|impairment|provision|allowance", re.IGNORECASE), "provision"),
+    (re.compile(r"账面余额|原值|原价|初始成本|历史成本|gross(?:\s+carrying)?", re.IGNORECASE), "gross"),
+    (re.compile(r"公允价值|fair\s+value", re.IGNORECASE), "fair_value"),
+    (re.compile(r"原币金额|原币|original\s+currency", re.IGNORECASE), "original_currency"),
+    (re.compile(r"人民币金额|折合人民币|rmb\s+equivalent", re.IGNORECASE), "rmb_amount"),
+)
+
+_TOTAL_ROW_RE = re.compile(
+    r"^(?:.*?(?:合计|总计|总额)$|"
+    r"total(?:\s+[a-z0-9,&/()\- ]+)?$|"
+    r"负债及股东权益总计|负债和股东权益总计|资产总计|负债合计|股东权益合计|归属于母公司股东权益合计|"
+    r"综合收益总额|净利润|利润总额|营业利润|营业总收入|营业收入|营业总支出|营业支出|"
+    r"profit\s+before\s+(?:income\s+)?tax|net\s+profit(?:\s+for\s+the\s+year)?|total\s+comprehensive\s+income|"
+    r"total\s+assets|total\s+liabilities|total\s+equity(?:\s+and\s+liabilities)?)",
+    re.IGNORECASE,
+)
+_SUBTOTAL_ROW_RE = re.compile(
+    r"(?:小计|sub[- ]?total)$|"
+    r"^(?:经营|投资|筹资)活动(?:现金)?(?:流入|流出)小计$|"
+    r"^insurance\s+service\s+result$",
+    re.IGNORECASE,
+)
+_NON_ADDITIVE_ROW_RE = re.compile(
+    r"^(?:加权)?平均|均值|每股|earnings\s+per\s+share|weighted\s+average",
+    re.IGNORECASE,
+)
+_MEMO_ROW_RE = re.compile(r"^(?:其中|包括|含|of\s+which|including)\s*[：:]?", re.IGNORECASE)
+_DEDUCT_ROW_RE = re.compile(r"^(?:减|less|deduct)\s*[：:]", re.IGNORECASE)
+_ADD_ROW_RE = re.compile(r"^(?:加|add|plus)\s*[：:]", re.IGNORECASE)
+
+_ROLLFORWARD_ROW_RE = re.compile(
+    r"^(?:年初|期初|年末|期末|本年(?:初|末|增加|减少|计提|转入|转出|购置|处置)|本期(?:增加|减少|计提)|"
+    r"opening|closing|at\s+1\s+january|at\s+31\s+december|as\s+at\s+(?:1\s+january|31\s+december))",
+    re.IGNORECASE,
+)
+_ROLLFORWARD_BLOCK_RE = re.compile(
+    r"^(?:原值|原价|成本|账面原值|累计折旧(?:和摊销|及摊销)?|累计摊销|减值准备|信用损失准备|账面价值|账面净值|"
+    r"cost|accumulated\s+depreciation(?:[^a-z]*amortisation)?|accumulated\s+amorti[sz]ation|"
+    r"impairment(?:\s+provision|\s+losses?)?|net\s+book\s+value|carrying\s+amount)\s*$",
+    re.IGNORECASE,
+)
+_SECTION_ROW_RE = re.compile(
+    r"^(?:资产|负债|负债：|负债:|股东权益|权益|assets|liabilities|equity|equity\s+and\s+liabilities|"
+    r"attributable\s+to\s*:|earnings\s+per\s+share\s*:|"
+    r"other\s+comprehensive\s+income|items\s+that\s+(?:may|will\s+not)\s+be\s+reclassified|"
+    r"operating\s+activities|investing\s+activities|financing\s+activities|"
+    r"一、经营活动产生的现金流量|二、投资活动产生的现金流量|三、筹资活动(?:产生|使用)的现金流量|"
+    r"[\(（][一二三四五六七八九十]+[\)）]按(?:经营持续性|所有权归属)分类[：:]?|"
+    r"本集团与.+的交易|本公司与.+的交易|银行存款|现金|其他货币资金)\s*$",
+    re.IGNORECASE,
+)
+
+# Suffixes that indicate a wrapped continuation label line belonging to the previous row.
+_WRAP_CONT_RE = re.compile(r"^(?:的投资收益|的税后净额|收益|损失|变动|资产|负债|费用|成本|净额|余额|准备|价值|折旧|摊销|金额|总额|小计|合计)")
+_EQUITY_COL_RE = re.compile(r"股本|资本公积|盈余公积|未分配利润|一般风险准备|其他综合收益|少数股东权益|share\s+capital|reserves|retained\s+earnings", re.IGNORECASE)
+_TEXT_COL_WORDS_RE = re.compile(r"名称|简称|注册地|地址|业务性质|关系|说明|原因|类型|备注|事项|如何应对|name|location|nature|description|relationship|key\s+audit", re.IGNORECASE)
+
+
+def _detect_measure_role(header_text: str) -> str:
+    norm = to_simplified(header_text or "")
+    for pat, role in _MEASURE_PATTERNS:
+        if pat.search(norm):
+            return role
+    return "default"
+
+
+def _row_has_data_amount(row_texts: list[str], note_col_idxs: set[int] | None = None) -> bool:
+    note_col_idxs = note_col_idxs or set()
+    non_label_amt = 0
+    for c_idx, txt in enumerate(row_texts):
+        if c_idx in note_col_idxs:
+            continue
+        t = (txt or "").strip()
+        if not t or is_date_or_period_header(t):
+            continue
+        val, kind = parse_cell_value(t)
+        if kind in {"amount", "dash_zero"} and val is not None:
+            # Skip bare small row numbers in col 0 like "1", "2".
+            if c_idx == 0 and re.fullmatch(r"\d{1,2}", t):
+                continue
+            non_label_amt += 1
+    return non_label_amt >= 1
+
+
+def _detect_header_row_count(grid: list[list[str]], region: str) -> int:
+    if not grid:
+        return 0
+    # Scan top rows until we hit a row with actual financial amounts (not dates/years).
+    max_scan = min(5, len(grid))
+    header_rows = 0
+    for r_idx in range(max_scan):
+        row = grid[r_idx]
+        nonempty = [c.strip() for c in row if c.strip()]
+        if not nonempty:
+            # Blank separator row right after header rows terminates header block.
+            if header_rows > 0:
+                break
+            header_rows += 1
+            continue
+        # If row has "ASSETS" / "EQUITY AND LIABILITIES" / "负债：" with no numbers, treat as section header (data starts here).
+        if len(nonempty) == 1 and _SECTION_ROW_RE.fullmatch(to_simplified(nonempty[0])):
+            if header_rows == 0:
+                return 0
+            break
+        if _row_has_data_amount(row):
+            # Check if every numeric cell is just a bare 4-digit year (e.g. header row ["", "2025", "2024"]).
+            numeric_tokens = [
+                c.strip() for c in row
+                if c.strip() and parse_cell_value(c.strip())[1] in {"amount"}
+            ]
+            if numeric_tokens and all(re.fullmatch(r"(?:19|20)\d{2}", t) for t in numeric_tokens):
+                header_rows += 1
+                continue
+            break
+        # A row with non-numeric label + dashes ("-") only is usually a data row (e.g. HKFRS deferred tax "-" "-").
+        if region == "main" and r_idx >= 1 and len(nonempty) >= 2:
+            dash_count = sum(1 for c in row if parse_cell_value(c)[1] == "dash_zero")
+            has_text_hdr = any(
+                _NOTE_COL_HEADER_RE.fullmatch(compact(c)) or is_date_or_period_header(c)
+                for c in row
+            )
+            if dash_count >= 1 and not has_text_hdr:
+                break
+        # Otherwise check if row looks like a label-only section title inside main statement (e.g. "银行存款").
+        if header_rows >= 1 and len(nonempty) == 1:
+            t_simp = to_simplified(nonempty[0])
+            if not is_date_or_period_header(t_simp) and not detect_scope(t_simp) != "unknown":
+                break
+        header_rows += 1
+    return header_rows
+
+
+def _is_note_ref_header(text: str) -> tuple[bool, str]:
+    c = compact(text)
+    if not c:
+        return False, ""
+    if _NOTE_COL_HEADER_RE.fullmatch(c):
+        m = _NOTE_CHAPTER_PREFIX_RE.fullmatch(c)
+        return True, (m.group(1) if m else "")
+    return False, ""
+
+
+def _is_hspan_echo(grid_row: list, c_idx: int) -> bool:
+    """True if grid_row[c_idx] is a horizontal gridSpan continuation of grid_row[c_idx - 1]."""
+    if c_idx <= 0 or c_idx >= len(grid_row):
+        return False
+    cur = grid_row[c_idx]
+    prev = grid_row[c_idx - 1]
+    return cur.orig_row == prev.orig_row and cur.orig_col == prev.orig_col
+
+
+def _is_hspan_echo_right(grid_row: list, c_idx: int) -> bool:
+    """True if grid_row[c_idx] shares its horizontal gridSpan with grid_row[c_idx + 1]."""
+    if c_idx < 0 or c_idx + 1 >= len(grid_row):
+        return False
+    cur = grid_row[c_idx]
+    nxt = grid_row[c_idx + 1]
+    return cur.orig_row == nxt.orig_row and cur.orig_col == nxt.orig_col
+
+
+def _collapse_hspan_jitter_columns(raw: RawTable, header_count: int) -> set[int]:
+    """Identify logical columns that are purely horizontal-merge alignment echoes in data rows."""
+    data_grid = raw.grid[header_count:]
+    if not data_grid:
+        return set()
+    # A column is an alignment jitter echo if it has NO independent (non-hspan-merged) data value
+    # in any data row, while another adjacent column holds the merged cell's anchor.
+    col_has_independent_amt: list[int] = [0] * raw.cols
+    col_has_any_amt: list[int] = [0] * raw.cols
+    col_is_note_header: list[bool] = [False] * raw.cols
+    col_is_period_header: list[bool] = [False] * raw.cols
+    for c_idx in range(raw.cols):
+        for r_idx in range(header_count):
+            t = raw.grid[r_idx][c_idx].text
+            if _is_note_ref_header(t)[0]:
+                col_is_note_header[c_idx] = True
+            if is_date_or_period_header(t):
+                col_is_period_header[c_idx] = True
+
+    for row in data_grid:
+        for c_idx in range(raw.cols):
+            cell = row[c_idx]
+            txt = cell.text.strip()
+            if not txt or is_date_or_period_header(txt):
+                continue
+            val, kind = parse_cell_value(txt)
+            if kind not in {"amount", "dash_zero"}:
+                continue
+            col_has_any_amt[c_idx] += 1
+            if cell.colspan == 1:
+                col_has_independent_amt[c_idx] += 1
+
+    # For any horizontal-span group covering multiple columns where some column has independent
+    # amounts in other rows, the span-only jitter column can be suppressed.
+    jitter: set[int] = set()
+    for c_idx in range(raw.cols):
+        if col_is_note_header[c_idx]:
+            continue
+        if col_has_any_amt[c_idx] > 0 and col_has_independent_amt[c_idx] == 0:
+            # Check if an adjacent column actually owns the independent data amounts.
+            neighbors = [n for n in (c_idx - 1, c_idx + 1) if 0 <= n < raw.cols]
+            if any(col_has_independent_amt[n] > 0 or col_is_note_header[n] for n in neighbors):
+                jitter.add(c_idx)
+            elif any(
+                col_has_any_amt[n] == col_has_any_amt[c_idx] and n > c_idx and col_is_period_header[n]
+                for n in neighbors
+            ):
+                # Prefer the rightmost column of an identical period-headed span pair.
+                jitter.add(c_idx)
+    return jitter
+
+
+def _build_columns(
+    raw: RawTable,
+    header_count: int,
+    *,
+    statement_type: str,
+    default_scope: str,
+    default_currency: str,
+    default_unit: str,
+    inherited_note_cols: dict[int, str] | None = None,
+) -> list[TableColumn]:
+    n_cols = raw.cols
+    str_grid = [[c.text for c in row] for row in raw.grid]
+    jitter_cols = _collapse_hspan_jitter_columns(raw, header_count)
+    # Build header path per column from top header_count rows.
+    header_paths: list[list[str]] = [[] for _ in range(n_cols)]
+    for r_idx in range(header_count):
+        for c_idx in range(n_cols):
+            val = " ".join(str_grid[r_idx][c_idx].split()).strip()
+            if val and (not header_paths[c_idx] or header_paths[c_idx][-1] != val):
+                header_paths[c_idx].append(val)
+
+    data_rows = str_grid[header_count:]
+    # First pass: detect explicit note_ref columns (strict whitelist!).
+    note_cols: dict[int, str] = {}
+    for c_idx in range(n_cols):
+        for h in header_paths[c_idx]:
+            ok, prefix = _is_note_ref_header(h)
+            if ok:
+                note_cols[c_idx] = prefix
+                break
+    if not note_cols and inherited_note_cols:
+        for c_idx, prefix in inherited_note_cols.items():
+            if c_idx < n_cols:
+                note_cols[c_idx] = prefix
+
+    # Transfer any orphaned period/scope header from a suppressed jitter column to its owning neighbor.
+    for c_idx in jitter_cols:
+        if not header_paths[c_idx]:
+            continue
+        target = None
+        for n in (c_idx + 1, c_idx - 1):
+            if 0 <= n < n_cols and n not in jitter_cols and n not in note_cols:
+                target = n
+                break
+        if target is not None and not any(is_date_or_period_header(h) for h in header_paths[target]):
+            for h in header_paths[c_idx]:
+                if is_date_or_period_header(h) and h not in header_paths[target]:
+                    header_paths[target].append(h)
+
+    # Infer table-level fallback year from header paths or title/active header.
+    fallback_year: int | None = None
+    for hp in header_paths:
+        for h in hp:
+            pi = parse_period_info(h, statement_type=statement_type)
+            if pi.year:
+                fallback_year = pi.year
+                break
+        if fallback_year:
+            break
+    if fallback_year is None:
+        pi_hdr = parse_period_info(raw.active_header, statement_type=statement_type)
+        fallback_year = pi_hdr.year
+
+    # Build TableColumn objects.
+    columns: list[TableColumn] = []
+    for c_idx in range(n_cols):
+        hp = tuple(header_paths[c_idx])
+        joined = " | ".join(hp)
+        leaf = hp[-1] if hp else ""
+
+        # Check note_ref first (strict whitelist).
+        if c_idx in note_cols:
+            columns.append(
+                TableColumn(
+                    col_idx=c_idx,
+                    role=ColumnRole.NOTE_REF,
+                    header_path=hp,
+                    scope=default_scope,
+                    note_chapter_prefix=note_cols[c_idx],
+                )
+            )
+            continue
+
+        if c_idx in jitter_cols:
+            columns.append(
+                TableColumn(
+                    col_idx=c_idx,
+                    role=ColumnRole.TEXT,
+                    header_path=hp,
+                    scope=default_scope,
+                )
+            )
+            continue
+
+        # Gather column cell statistics in data rows.
+        nonempty = [r[c_idx].strip() for r in data_rows if r[c_idx].strip()]
+        amt_hits = 0
+        dash_hits = 0
+        pct_hits = 0
+        text_hits = 0
+        for v in nonempty:
+            if is_date_or_period_header(v):
+                text_hits += 1
+                continue
+            val, kind = parse_cell_value(v)
+            if kind == "amount":
+                amt_hits += 1
+            elif kind == "dash_zero":
+                dash_hits += 1
+            elif kind == "percent":
+                pct_hits += 1
+            else:
+                text_hits += 1
+
+        # Determine column role.
+        role = ColumnRole.TEXT
+        if _TEXT_COL_WORDS_RE.search(to_simplified(joined)) and amt_hits == 0:
+            role = ColumnRole.TEXT
+        elif _RATIO_HEADER_RE.search(to_simplified(joined)) or (pct_hits > 0 and pct_hits >= amt_hits):
+            role = ColumnRole.RATIO
+        elif _RATE_HEADER_RE.search(to_simplified(leaf)) or (
+            _RATE_HEADER_RE.search(to_simplified(joined)) and not _TOTAL_COL_RE.search(compact(leaf))
+        ):
+            role = ColumnRole.RATE
+        elif (amt_hits + dash_hits) > 0 and (amt_hits + dash_hits) >= text_hits:
+            role = ColumnRole.AMOUNT
+        elif nonempty and text_hits > (amt_hits + dash_hits):
+            role = ColumnRole.LABEL if c_idx == 0 else ColumnRole.TEXT
+        elif c_idx == 0:
+            role = ColumnRole.LABEL
+        elif not nonempty and header_count == 0:
+            role = ColumnRole.TEXT
+
+        # Scope & period & measure_role for amount columns.
+        col_scope = detect_scope(joined)
+        if col_scope == "unknown":
+            col_scope = default_scope
+        # Parse period from leaf first, then walk upward through header_path.
+        period = PeriodInfo()
+        for h in reversed(hp):
+            p_cand = parse_period_info(h, fallback_year=fallback_year, statement_type=statement_type)
+            if p_cand.kind != "unknown":
+                period = p_cand
+                break
+        if period.kind == "unknown" and fallback_year and statement_type in {"资产负债表"}:
+            pass
+        elif period.kind == "unknown" and len(hp) == 0 and fallback_year:
+            period = PeriodInfo(kind="year", label=f"{fallback_year:04d}", year=fallback_year)
+
+        col_curr, col_unit = detect_currency_unit(joined)
+        measure_role = _detect_measure_role(leaf)
+        if measure_role == "default":
+            measure_role = _detect_measure_role(joined)
+
+        leaf_c = compact(leaf)
+        is_sub_col = bool(_SUBTOTAL_COL_RE.search(leaf_c))
+        is_tot_col = bool(_TOTAL_COL_RE.search(leaf_c)) and not is_sub_col
+        group_key = hp[:-1] if len(hp) > 1 else ()
+
+        columns.append(
+            TableColumn(
+                col_idx=c_idx,
+                role=role,
+                header_path=hp,
+                scope=col_scope,
+                period=period,
+                measure_role=measure_role,
+                currency=col_curr or default_currency,
+                unit=col_unit or default_unit,
+                is_total_col=is_tot_col,
+                is_subtotal_col=is_sub_col,
+                group_key=group_key,
+            )
+        )
+
+    # Ensure at least one label column exists when col 0 is non-numeric text or empty header.
+    if columns and not any(c.role == ColumnRole.LABEL for c in columns):
+        for c in columns:
+            if c.role == ColumnRole.TEXT:
+                c.role = ColumnRole.LABEL
+                break
+    return columns
+
+
+def _extract_row_label(grid_row: list, columns: list[TableColumn]) -> tuple[str, CellStyle]:
+    label_idxs = [c.col_idx for c in columns if c.role == ColumnRole.LABEL]
+    if not label_idxs:
+        # Fallback: first non-amount, non-note_ref column.
+        for c in columns:
+            if c.role not in {ColumnRole.AMOUNT, ColumnRole.NOTE_REF, ColumnRole.RATIO, ColumnRole.RATE}:
+                label_idxs.append(c.col_idx)
+                break
+    parts: list[str] = []
+    chosen_style = CellStyle()
+    for c_idx in label_idxs:
+        if c_idx < len(grid_row):
+            cell = grid_row[c_idx]
+            txt = " ".join(cell.text.split()).strip()
+            if txt and txt not in parts:
+                parts.append(txt)
+                if chosen_style == CellStyle():
+                    chosen_style = cell.style
+    return " ".join(parts).strip(), chosen_style
+
+
+def _is_total_or_subtotal_label(label: str) -> tuple[bool, bool]:
+    simp = to_simplified(label or "").strip()
+    c = compact(simp)
+    if not c or _NON_ADDITIVE_ROW_RE.search(c):
+        return False, False
+    if _SUBTOTAL_ROW_RE.search(simp) or _SUBTOTAL_ROW_RE.search(c):
+        return False, True
+    if _TOTAL_ROW_RE.search(simp) or _TOTAL_ROW_RE.search(c):
+        return True, False
+    return False, False
+
+
+def _classify_archetype(
+    rows: list[TableRow],
+    columns: list[TableColumn],
+    statement_type: str,
+) -> TableArchetype:
+    amt_cols = [c for c in columns if c.role == ColumnRole.AMOUNT]
+    if not amt_cols or not any(r.has_any_amount for r in rows):
+        return TableArchetype.T5_NON_ARITHMETIC
+
+    if statement_type == "股东权益变动表":
+        return TableArchetype.T3_MATRIX_2D
+
+    # Check T2 Rollforward: contains opening/closing movement rows OR rollforward blocks.
+    rf_blocks = sum(1 for r in rows if r.block_name)
+    rf_edges = sum(
+        1 for r in rows
+        if _ROLLFORWARD_ROW_RE.search(to_simplified(r.label))
+    )
+    has_opening = any(
+        re.search(r"年初|期初|opening|1\s*january|1月1日", to_simplified(r.label), re.IGNORECASE)
+        for r in rows
+    )
+    has_closing = any(
+        re.search(r"年末|期末|closing|31\s*december|12月31日", to_simplified(r.label), re.IGNORECASE)
+        for r in rows
+    )
+    if has_opening and has_closing and (rf_edges >= 2 or rf_blocks >= 2):
+        return TableArchetype.T2_ROLLFORWARD
+
+    # Check T4 Multi-measure columns (e.g. gross / provision / net OR original_currency / rmb_amount).
+    measures = {c.measure_role for c in amt_cols if c.measure_role != "default"}
+    if {"gross", "provision", "net"}.issubset(measures) or (
+        "gross" in measures and "net" in measures
+    ) or ("original_currency" in measures and "rmb_amount" in measures):
+        return TableArchetype.T4_MEASURE_COLUMNS
+    if len(measures) >= 2 and ("provision" in measures and ("net" in measures or "gross" in measures)):
+        return TableArchetype.T4_MEASURE_COLUMNS
+
+    # Check T3 2D matrix: has horizontal total/subtotal column AND vertical total/subtotal row.
+    has_h_total = any(c.is_total_col or c.is_subtotal_col for c in amt_cols)
+    has_v_total = any(r.is_total or r.is_subtotal for r in rows)
+    if has_h_total and has_v_total and len(amt_cols) >= 3:
+        return TableArchetype.T3_MATRIX_2D
+    if has_h_total and len(amt_cols) >= 3 and statement_type == "附注":
+        return TableArchetype.T3_MATRIX_2D
+
+    # Check if table is just a policy/ratio table with no additive structure.
+    if len(amt_cols) == 0:
+        return TableArchetype.T5_NON_ARITHMETIC
+
+    return TableArchetype.T1_VERTICAL_SUM
+
+
+def _detect_signed_expense(rows: list[TableRow], statement_type: str) -> bool:
+    """Return True if expenses/costs are presented as negative numbers in parentheses."""
+    if statement_type not in {"利润表", "全面收益表", "现金流量表"}:
+        return False
+    neg_hits = 0
+    pos_hits = 0
+    for r in rows:
+        simp = to_simplified(r.label)
+        if re.search(r"营业支出|费用|成本|税金及附加|所得税|expenses?|finance\s+costs?|income\s+tax|cash\s+outflow|流出", simp, re.IGNORECASE):
+            for v in r.values.values():
+                if v is None or v == 0:
+                    continue
+                if v < 0:
+                    neg_hits += 1
+                else:
+                    pos_hits += 1
+    return neg_hits >= pos_hits and neg_hits > 0
+
+
+def parse_raw_table(
+    raw: RawTable,
+    *,
+    table_id: str,
+    region: str,
+    statement_type: str,
+    title: str,
+    subtitle: str = "",
+    note_path: str = "",
+    default_scope: str = "unknown",
+    default_currency: str = "",
+    default_unit: str = "",
+    inherited_note_cols: dict[int, str] | None = None,
+) -> LogicalTable:
+    """Parse a single RawTable into a structured LogicalTable."""
+    str_grid = [[c.text for c in row] for row in raw.grid]
+    header_count = _detect_header_row_count(str_grid, region)
+    # Use table-specific currency/unit if declared in active header or preceding lines.
+    hdr_curr, hdr_unit = detect_currency_unit(
+        " ".join([raw.active_header, *raw.context_lines[-3:]])
+    )
+    eff_curr = hdr_curr or raw.currency or default_currency
+    eff_unit = hdr_unit or raw.unit or default_unit
+
+    columns = _build_columns(
+        raw,
+        header_count,
+        statement_type=statement_type,
+        default_scope=default_scope,
+        default_currency=eff_curr,
+        default_unit=eff_unit,
+        inherited_note_cols=inherited_note_cols,
+    )
+    amt_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.AMOUNT}
+    note_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.NOTE_REF}
+
+    rows: list[TableRow] = []
+    current_block = ""
+    pending_label_prefix = ""
+    in_memo_group = False
+    memo_group_indent = -1
+
+    for r_idx in range(header_count, raw.rows):
+        grid_row = raw.grid[r_idx]
+        label, lbl_style = _extract_row_label(grid_row, columns)
+        # Note reference values strictly from NOTE_REF columns ONLY.
+        note_ref_by_col: dict[int, str] = {}
+        first_note_ref = ""
+        for nc_idx in sorted(note_col_idxs):
+            if nc_idx < len(grid_row):
+                nval = " ".join(grid_row[nc_idx].text.split()).strip()
+                if nval and not _is_note_ref_header(nval)[0]:
+                    note_ref_by_col[nc_idx] = nval
+                    if not first_note_ref:
+                        first_note_ref = nval
+
+        values: dict[int, Decimal | None] = {}
+        raw_cells: dict[int, str] = {}
+        cell_styles: dict[int, CellStyle] = {}
+        has_top = False
+        has_bot = False
+        is_dbl_bot = False
+        is_bold = lbl_style.bold
+        for c_idx in amt_col_idxs:
+            if c_idx < len(grid_row):
+                cell = grid_row[c_idx]
+                raw_cells[c_idx] = cell.text
+                cell_styles[c_idx] = cell.style
+                val, kind = parse_cell_value(cell.text)
+                values[c_idx] = val if kind in {"amount", "dash_zero"} else None
+                if cell.style.has_top_border:
+                    has_top = True
+                if cell.style.has_bottom_border:
+                    has_bot = True
+                if cell.style.is_double_bottom:
+                    is_dbl_bot = True
+                if cell.style.bold:
+                    is_bold = True
+
+        has_amt = any(v is not None for v in values.values())
+        if not label and not has_amt and not first_note_ref:
+            continue
+
+        # Merge wrapped continuation label lines (e.g. "其中：对联营企业和合营企业" / "的投资收益").
+        if label and not has_amt and not first_note_ref:
+            simp_lbl = to_simplified(label)
+            if _ROLLFORWARD_BLOCK_RE.fullmatch(simp_lbl):
+                current_block = simp_lbl
+                rows.append(
+                    TableRow(
+                        row_idx=len(rows),
+                        phys_table_no=raw.table_no,
+                        phys_row_idx=r_idx,
+                        label=label,
+                        raw_label=label,
+                        indent=lbl_style.effective_indent,
+                        bold=is_bold,
+                        is_section_header=True,
+                        block_name=current_block,
+                    )
+                )
+                pending_label_prefix = ""
+                continue
+            if not _SECTION_ROW_RE.fullmatch(simp_lbl) and not re.search(r"[：:]$", simp_lbl):
+                if r_idx + 1 < raw.rows:
+                    nxt_lbl, _ = _extract_row_label(raw.grid[r_idx + 1], columns)
+                    if nxt_lbl and _WRAP_CONT_RE.search(to_simplified(nxt_lbl)):
+                        pending_label_prefix = f"{pending_label_prefix}{label}" if pending_label_prefix else label
+                        continue
+            pending_label_prefix = ""
+            rows.append(
+                TableRow(
+                    row_idx=len(rows),
+                    phys_table_no=raw.table_no,
+                    phys_row_idx=r_idx,
+                    label=label,
+                    raw_label=label,
+                    indent=lbl_style.effective_indent,
+                    bold=is_bold,
+                    is_section_header=True,
+                    block_name=current_block,
+                )
+            )
+            continue
+
+        raw_lbl = label
+        if pending_label_prefix:
+            label = f"{pending_label_prefix}{label}"
+            pending_label_prefix = ""
+
+        simp_lbl = to_simplified(label)
+        is_total, is_subtotal = _is_total_or_subtotal_label(label)
+        # Global accounting convention: an unlabelled numeric row enclosed by top/bottom/double
+        # border lines right after detail rows is a total row.
+        if (
+            not label
+            and has_amt
+            and rows
+            and (has_top or has_bot or is_dbl_bot)
+            and any(not r.is_section_header and r.has_any_amount for r in rows[-3:])
+        ):
+            is_total = True
+            label = "合计"
+            raw_lbl = ""
+            simp_lbl = "合计"
+        is_memo = bool(_MEMO_ROW_RE.search(simp_lbl))
+        cur_indent = lbl_style.effective_indent
+        if is_memo:
+            in_memo_group = True
+            prev_normal = next(
+                (r.indent for r in reversed(rows) if not r.is_section_header and not r.is_memo),
+                cur_indent,
+            )
+            memo_group_indent = prev_normal if cur_indent > prev_normal else cur_indent
+        elif in_memo_group:
+            if (
+                not is_total
+                and not is_subtotal
+                and (
+                    cur_indent > memo_group_indent + 200
+                    or re.search(r"终止确认收益|derecognition", simp_lbl, re.IGNORECASE)
+                )
+            ):
+                is_memo = True
+            else:
+                in_memo_group = False
+                memo_group_indent = -1
+
+        sign_hint = -1 if _DEDUCT_ROW_RE.search(simp_lbl) else 1
+        rows.append(
+            TableRow(
+                row_idx=len(rows),
+                phys_table_no=raw.table_no,
+                phys_row_idx=r_idx,
+                label=label,
+                raw_label=raw_lbl,
+                note_ref_raw=first_note_ref,
+                note_ref_by_col=note_ref_by_col,
+                values=values,
+                raw_cells=raw_cells,
+                cell_styles=cell_styles,
+                indent=cur_indent,
+                bold=is_bold,
+                has_top_border=has_top,
+                has_bottom_border=has_bot,
+                is_double_bottom=is_dbl_bot,
+                is_section_header=False,
+                is_memo=is_memo,
+                is_total=is_total,
+                is_subtotal=is_subtotal,
+                sign_hint=sign_hint,
+                block_name=current_block,
+            )
+        )
+
+    archetype = _classify_archetype(rows, columns, statement_type)
+    is_signed = _detect_signed_expense(rows, statement_type)
+    return LogicalTable(
+        table_id=table_id,
+        region=region,
+        statement_type=statement_type,
+        title=title,
+        subtitle=subtitle,
+        note_path=note_path,
+        scope=default_scope,
+        currency=eff_curr,
+        unit=eff_unit,
+        archetype=archetype,
+        phys_table_nos=(raw.table_no,),
+        header_row_count=header_count,
+        columns=columns,
+        rows=rows,
+        is_signed_expense_presentation=is_signed,
+        context_lines=raw.context_lines,
+    )
+
+
+def parse_logical_table(raw: RawTable, **kwargs) -> LogicalTable:
+    return parse_raw_table(raw, **kwargs)

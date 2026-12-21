@@ -1,0 +1,359 @@
+"""Generic bilingual text, numeral, date/period, amount, and note-path utilities."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from decimal import Decimal, InvalidOperation
+
+from audit_v2.models.structure import PeriodInfo
+
+# Common Traditional -> Simplified characters appearing in HKFRS / PRC financial reports.
+_TRAD_TO_SIMP = str.maketrans({
+    "資": "资", "產": "产", "負": "负", "債": "债", "權": "权", "益": "益",
+    "股": "股", "東": "东", "利": "利", "潤": "润", "損": "损", "收": "收",
+    "入": "入", "支": "支", "出": "出", "費": "费", "稅": "税", "淨": "净",
+    "總": "总", "合": "合", "計": "计", "額": "额", "餘": "余", "金": "金",
+    "現": "现", "流": "流", "量": "量", "動": "动", "變": "变", "表": "表",
+    "財": "财", "務": "务", "報": "报", "附": "附", "註": "注", "釋": "释",
+    "並": "并", "併": "并", "團": "团", "司": "司", "營": "营", "業": "业",
+    "投": "投", "融": "融", "幣": "币", "萬": "万", "億": "亿", "元": "元",
+    "續": "续", "補": "补", "充": "充", "料": "料", "應": "应", "款": "款",
+    "預": "预", "付": "付", "長": "长", "期": "期", "無": "无", "形": "形",
+    "價": "价", "值": "值", "折": "折", "舊": "旧", "攤": "摊", "銷": "销",
+    "減": "减", "準": "准", "備": "备", "賬": "账", "帳": "账", "餘": "余",
+    "歸": "归", "屬": "属", "於": "于", "綜": "综", "劃": "划", "分": "分",
+    "險": "险", "同": "同", "組": "组", "織": "织", "項": "项", "目": "目",
+    "調": "调", "節": "节", "說": "说", "明": "明", "數": "数", "據": "据",
+    "單": "单", "位": "位", "類": "类", "別": "别", "對": "对", "與": "与",
+    "關": "关", "聯": "联", "其": "其", "他": "他", "經": "经", "籌": "筹",
+    "開": "开", "發": "发", "實": "实", "際": "际", "虧": "亏", "盈": "盈",
+    "轉": "转", "讓": "让", "處": "处", "置": "置", "購": "购", "買": "买",
+    "賣": "卖", "還": "还", "貸": "贷", "借": "借", "存": "存", "取": "取",
+    "銀": "银", "行": "行", "證": "证", "券": "券", "匯": "汇", "率": "率",
+    "兌": "兑", "換": "换", "遞": "递", "延": "延", "所": "所", "得": "得",
+    "間": "间", "認": "认", "終": "终", "止": "止", "持": "持", "有": "有",
+})
+
+_CHINESE_NUM_MAP = {
+    "零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+
+_DASH_VALUES = {"-", "－", "–", "—", "―", "−", "‐"}
+_NA_VALUES = {"", "/", "//", "N/A", "n/a", "不适用", "不適用", "无", "無", "NIL", "nil"}
+
+_PURE_NUMERIC_RE = re.compile(
+    r"^[（(]?\s*[-−+]?\s*\d{1,3}(?:[,，\s]\d{3})*(?:\.\d+)?\s*[)）]?\s*%?$"
+    r"|^[（(]?\s*[-−+]?\s*\d+(?:\.\d+)?\s*[)）]?\s*%?$"
+)
+
+_MONTHS = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+_YEAR_ONLY_RE = re.compile(r"^(?:19|20)\d{2}$")
+_CN_FULL_DATE_RE = re.compile(r"((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
+_CN_YEAR_RE = re.compile(r"((?:19|20)\d{2})\s*年(?:度|\s*12\s*月\s*31\s*日止年度)?")
+_ISO_DATE_RE = re.compile(r"((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})")
+_EN_DMY_RE = re.compile(
+    r"(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+((?:19|20)\d{2})",
+    re.IGNORECASE,
+)
+_EN_MDY_RE = re.compile(
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+(\d{1,2}),?\s+((?:19|20)\d{2})",
+    re.IGNORECASE,
+)
+_EN_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+_PERIOD_HINT_RE = re.compile(
+    r"年度|止年度|本期|上期|本年|上年|当期|去年|year\s+ended|for\s+the\s+year|during\s+the\s+year",
+    re.IGNORECASE,
+)
+_POINT_HINT_RE = re.compile(
+    r"as\s+at|balance\s+as\s+at|at\s+\d{1,2}\s+[a-z]+|\d{1,2}月\d{1,2}日|年初|年末|期初|期末|opening|closing",
+    re.IGNORECASE,
+)
+_CONTINUATION_SUFFIX_RE = re.compile(
+    r"[\s\-—–]*(?:[（(]\s*(?:续|續|continued|cont\.?|cont'd)\s*[）)]|[-—–]\s*(?:续|續)|(?<!\w)续|(?<!\w)continued)\s*$",
+    re.IGNORECASE,
+)
+
+
+def to_simplified(text: str) -> str:
+    return unicodedata.normalize("NFKC", text or "").translate(_TRAD_TO_SIMP)
+
+
+def compact(text: str) -> str:
+    return re.sub(r"[\s\u00a0\u200b\ufeff\u3000]+", "", to_simplified(text))
+
+
+def strip_continuation_suffix(text: str) -> str:
+    cur = (text or "").strip()
+    while True:
+        nxt = _CONTINUATION_SUFFIX_RE.sub("", cur).strip(" -—–")
+        if nxt == cur:
+            return cur
+        cur = nxt
+
+
+def chinese_or_arabic_to_int(token: str) -> int | None:
+    t = compact(token)
+    if not t:
+        return None
+    if t.isdigit():
+        return int(t)
+    if "百" in t:
+        left, _, right = t.partition("百")
+        hundreds = _CHINESE_NUM_MAP.get(left, 1) if left else 1
+        rest = chinese_or_arabic_to_int(right) if right else 0
+        return hundreds * 100 + (rest or 0)
+    if "十" in t:
+        left, _, right = t.partition("十")
+        tens = _CHINESE_NUM_MAP.get(left, 1) if left else 1
+        ones = _CHINESE_NUM_MAP.get(right, 0) if right else 0
+        return tens * 10 + ones
+    if t in _CHINESE_NUM_MAP:
+        return _CHINESE_NUM_MAP[t]
+    return None
+
+
+def canonicalize_note_path(raw: str) -> str:
+    """Normalize a note reference path into canonical dot/paren form.
+
+    Examples:
+        '六.17(a)'   -> '6.17(a)'
+        '附注十一.1'  -> '11.1'
+        '56(6)'      -> '56(6)'
+        '39 (a)'     -> '39(a)'
+        '2.2.1'      -> '2.2.1'
+        '六'         -> '6'
+    """
+    s = compact(raw)
+    s = re.sub(r"^(?:附注|注|notes?(?:no\.?|number|ref\.?)?)", "", s, flags=re.IGNORECASE)
+    s = s.strip(".、．:-")
+    if not s:
+        return ""
+    # Split off trailing parenthesized sub-note markers: (1), (a), (i), (一)
+    paren_parts: list[str] = []
+    paren_re = re.compile(r"\(([A-Za-z0-9一二三四五六七八九十]+)\)")
+    base = s
+    matches = list(paren_re.finditer(s))
+    if matches:
+        base = s[: matches[0].start()]
+        for m in matches:
+            inner = m.group(1)
+            num = chinese_or_arabic_to_int(inner)
+            if num is not None and not inner.isascii():
+                paren_parts.append(f"({num})")
+            else:
+                paren_parts.append(f"({inner.lower()})")
+    segments = [seg for seg in re.split(r"[.、．]+", base) if seg]
+    norm_segs: list[str] = []
+    for seg in segments:
+        num = chinese_or_arabic_to_int(seg)
+        if num is not None:
+            norm_segs.append(str(num))
+        else:
+            norm_segs.append(seg.lower())
+    return ".".join(norm_segs) + "".join(paren_parts)
+
+
+def parse_cell_value(text: str) -> tuple[Decimal | None, str]:
+    """Parse a financial cell into (Decimal | None, kind).
+
+    kind in {"amount", "dash_zero", "percent", "empty", "text"}.
+    Dashes ('-', '—', '–', '－') ALWAYS map to Decimal('0'), never gaps/breaks.
+    """
+    raw = unicodedata.normalize("NFKC", text or "").strip()
+    if not raw:
+        return None, "empty"
+    if raw in _DASH_VALUES:
+        return Decimal("0"), "dash_zero"
+    if raw in _NA_VALUES:
+        return None, "empty"
+    if _YEAR_ONLY_RE.fullmatch(raw) and len(raw) == 4:
+        # Bare 4-digit year might be a header, not an amount; table_parser handles context.
+        pass
+    # Reject cells containing date/Chinese words other than unit symbols.
+    if re.search(r"[年月日度]|[a-zA-Z\u3400-\u9fff]{1,}", raw):
+        return None, "text"
+    cleaned = raw.replace(" ", "").replace("\u00a0", "").replace("，", "").replace(",", "")
+    if cleaned in _DASH_VALUES:
+        return Decimal("0"), "dash_zero"
+    is_pct = cleaned.endswith("%")
+    if is_pct:
+        cleaned = cleaned[:-1]
+    neg = False
+    if (cleaned.startswith("(") and cleaned.endswith(")")) or (
+        cleaned.startswith("（") and cleaned.endswith("）")
+    ):
+        neg = True
+        cleaned = cleaned[1:-1]
+    cleaned = cleaned.replace("−", "-").strip()
+    if not re.fullmatch(r"[-+]?\d+(?:\.\d+)?", cleaned):
+        return None, "text"
+    try:
+        val = Decimal(cleaned)
+    except InvalidOperation:
+        return None, "text"
+    if neg:
+        val = -abs(val)
+    return val, ("percent" if is_pct else "amount")
+
+
+def is_date_or_period_header(text: str) -> bool:
+    raw = unicodedata.normalize("NFKC", text or "").strip()
+    if not raw:
+        return False
+    if _CN_FULL_DATE_RE.search(raw) or _ISO_DATE_RE.search(raw) or _EN_DMY_RE.search(raw) or _EN_MDY_RE.search(raw):
+        return True
+    if _CN_YEAR_RE.search(raw):
+        return True
+    if _YEAR_ONLY_RE.fullmatch(compact(raw)):
+        return True
+    if re.fullmatch(r"(?:年初|年末|期初|期末)(?:余额|餘額)?", compact(raw)):
+        return True
+    if _EN_YEAR_RE.search(raw) and _PERIOD_HINT_RE.search(raw):
+        return True
+    return False
+
+
+def parse_period_info(text: str, *, fallback_year: int | None = None, statement_type: str = "") -> PeriodInfo:
+    """Extract PeriodInfo from a header or row label."""
+    raw = unicodedata.normalize("NFKC", text or "").strip()
+    norm = to_simplified(raw)
+    if not norm:
+        return PeriodInfo()
+
+    balance_edge = ""
+    if re.search(r"年初|期初|opening|at\s+1\s+january|1\s+january|1月1日", norm, re.IGNORECASE):
+        balance_edge = "opening"
+    elif re.search(r"年末|期末|closing|at\s+31\s+december|31\s+december|12月31日", norm, re.IGNORECASE):
+        balance_edge = "closing"
+
+    is_duration_stmt = statement_type in {"利润表", "全面收益表", "现金流量表"}
+    has_duration_hint = bool(_PERIOD_HINT_RE.search(norm)) and not bool(
+        re.search(r"^\s*(?:at|as\s+at)\b", norm, re.IGNORECASE)
+    )
+
+    m = _CN_FULL_DATE_RE.search(norm)
+    if m and not re.search(r"止年度", norm):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        edge = balance_edge or ("opening" if (mo, d) == (1, 1) else ("closing" if (mo, d) == (12, 31) else ""))
+        return PeriodInfo(kind="point", label=f"{y:04d}-{mo:02d}-{d:02d}", year=y, end_date=f"{y:04d}-{mo:02d}-{d:02d}", balance_edge=edge)
+    if m and re.search(r"止年度", norm):
+        y = int(m.group(1))
+        return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31")
+
+    m = _ISO_DATE_RE.search(norm)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        edge = balance_edge or ("opening" if (mo, d) == (1, 1) else ("closing" if (mo, d) == (12, 31) else ""))
+        return PeriodInfo(kind="point", label=f"{y:04d}-{mo:02d}-{d:02d}", year=y, end_date=f"{y:04d}-{mo:02d}-{d:02d}", balance_edge=edge)
+
+    m = _EN_DMY_RE.search(norm)
+    if m:
+        d, m_name, y = int(m.group(1)), m.group(2).lower(), int(m.group(3))
+        mo = _MONTHS[m_name]
+        if has_duration_hint:
+            return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-{mo:02d}-{d:02d}")
+        edge = balance_edge or ("opening" if (mo, d) == (1, 1) else ("closing" if (mo, d) == (12, 31) else ""))
+        return PeriodInfo(kind="point", label=f"{y:04d}-{mo:02d}-{d:02d}", year=y, end_date=f"{y:04d}-{mo:02d}-{d:02d}", balance_edge=edge)
+
+    m = _EN_MDY_RE.search(norm)
+    if m:
+        m_name, d, y = m.group(1).lower(), int(m.group(2)), int(m.group(3))
+        mo = _MONTHS[m_name]
+        if has_duration_hint:
+            return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-{mo:02d}-{d:02d}")
+        edge = balance_edge or ("opening" if (mo, d) == (1, 1) else ("closing" if (mo, d) == (12, 31) else ""))
+        return PeriodInfo(kind="point", label=f"{y:04d}-{mo:02d}-{d:02d}", year=y, end_date=f"{y:04d}-{mo:02d}-{d:02d}", balance_edge=edge)
+
+    m = _CN_YEAR_RE.search(norm)
+    if m:
+        y = int(m.group(1))
+        return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31", balance_edge=balance_edge)
+
+    # Check bare year (e.g. "2025", "2024")
+    c = compact(norm)
+    if _YEAR_ONLY_RE.fullmatch(c):
+        y = int(c)
+        if is_duration_stmt:
+            return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31")
+        return PeriodInfo(kind="duration" if has_duration_hint else "year", label=f"{y:04d}", year=y, end_date=f"{y:04d}-12-31")
+
+    if balance_edge:
+        if fallback_year:
+            date_str = f"{fallback_year:04d}-01-01" if balance_edge == "opening" else f"{fallback_year:04d}-12-31"
+            return PeriodInfo(kind="point", label=date_str, year=fallback_year, end_date=date_str, balance_edge=balance_edge)
+        return PeriodInfo(kind="point", label=balance_edge, balance_edge=balance_edge)
+
+    return PeriodInfo()
+
+
+def detect_scope(text: str) -> str:
+    """Detect entity scope ('合并' | '母公司' | 'unknown') from a heading or column header."""
+    norm = to_simplified(text or "")
+    # Strip corporate entity legal suffixes so '股份有限公司' never triggers '母公司'.
+    norm = re.sub(
+        r"(?:股份|有限责任)?有限公司|co\.,?\s*ltd\.?|limited|corp\.?",
+        "",
+        norm,
+        flags=re.IGNORECASE,
+    )
+    c = compact(norm).lower()
+    if not c:
+        return "unknown"
+    has_cons = bool(re.search(r"合并|本集团|consolidated|\bgroup\b", c))
+    has_comp = bool(re.search(r"母公司|本公司|公司(?!名|法|章程|债|股|发|业|简)|(?<!\w)company(?!\s+name)", c))
+    if has_cons and has_comp:
+        # Both present (e.g. "合并及公司资产负债表") -> ambiguous at table level.
+        return "unknown"
+    if has_cons:
+        return "合并"
+    if has_comp:
+        return "母公司"
+    return "unknown"
+
+
+_UNIT_SCALE_TO_YUAN: dict[str, Decimal] = {
+    "元": Decimal("1"),
+    "千元": Decimal("1000"),
+    "万元": Decimal("10000"),
+    "十万元": Decimal("100000"),
+    "百万元": Decimal("1000000"),
+    "千万元": Decimal("10000000"),
+    "亿元": Decimal("100000000"),
+}
+
+
+def unit_scale_to_yuan(unit: str) -> Decimal | None:
+    if not unit:
+        return None
+    u = compact(unit)
+    return _UNIT_SCALE_TO_YUAN.get(u)
+
+
+def unit_multiplier(src_unit: str, dst_unit: str) -> Decimal | None:
+    """Return multiplier m such that value_in_src * m == value_in_dst."""
+    if not src_unit or not dst_unit or src_unit == dst_unit:
+        return Decimal("1")
+    s = unit_scale_to_yuan(src_unit)
+    d = unit_scale_to_yuan(dst_unit)
+    if s is None or d is None:
+        return None
+    return s / d

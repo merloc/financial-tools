@@ -1,0 +1,133 @@
+"""Logical merging of page-split physical tables for main statements and note continuations."""
+from __future__ import annotations
+
+import re
+
+from audit_v2.models.structure import ColumnRole, LogicalTable, TableArchetype
+from .table_parser import _classify_archetype, _detect_signed_expense
+from .text_utils import compact, to_simplified
+
+_MERGEABLE_MAIN_TYPES = {"资产负债表", "利润表", "全面收益表", "现金流量表"}
+_CONT_HINT_RE = re.compile(r"续|continued|cont\.", re.IGNORECASE)
+
+
+def _column_signature(table: LogicalTable) -> list[tuple[str, str, str, str]]:
+    """Semantic signature of AMOUNT columns for safe continuation merging."""
+    return [
+        (
+            c.scope,
+            c.period.label or "",
+            c.measure_role,
+            c.leaf_header,
+        )
+        for c in table.amount_columns
+    ]
+
+
+def _can_merge_pair(prev: LogicalTable, curr: LogicalTable) -> bool:
+    if prev.region != curr.region:
+        return False
+    # Never merge separate equity change tables (different years/column widths).
+    if prev.statement_type == "股东权益变动表" or curr.statement_type == "股东权益变动表":
+        return False
+    if len(prev.amount_columns) != len(curr.amount_columns) or not prev.amount_columns:
+        return False
+
+    if prev.region == "main":
+        if prev.statement_type != curr.statement_type or prev.statement_type not in _MERGEABLE_MAIN_TYPES:
+            return False
+        if prev.scope != curr.scope:
+            return False
+        # Must be consecutive physical tables (allow small gap for blank spacer only).
+        if curr.phys_table_nos[0] - prev.phys_table_nos[-1] > 1:
+            return False
+        # Compare scopes & periods if curr has explicit headers.
+        curr_periods = [c.period.label for c in curr.amount_columns if c.period.label]
+        prev_periods = [c.period.label for c in prev.amount_columns if c.period.label]
+        if curr_periods and prev_periods and curr_periods != prev_periods:
+            return False
+        return True
+
+    # For note tables: only merge when explicitly a continuation table or same note_path with matching columns & no new subtitle.
+    if prev.note_path != curr.note_path or not prev.note_path:
+        return False
+    if curr.phys_table_nos[0] - prev.phys_table_nos[-1] > 1:
+        return False
+    if curr.subtitle and curr.subtitle != prev.subtitle and not _CONT_HINT_RE.search(curr.subtitle):
+        return False
+    # Must match column semantics (e.g. same periods & measure roles, or curr has empty header).
+    curr_has_headers = any(c.header_path for c in curr.amount_columns)
+    if curr_has_headers:
+        if _column_signature(prev) != _column_signature(curr):
+            # Allow matching period+measure ignoring minor blank formatting differences.
+            p_pm = [(c.period.label, c.measure_role, compact(c.leaf_header)) for c in prev.amount_columns]
+            c_pm = [(c.period.label, c.measure_role, compact(c.leaf_header)) for c in curr.amount_columns]
+            if p_pm != c_pm:
+                return False
+    else:
+        if not _CONT_HINT_RE.search(curr.title) and not _CONT_HINT_RE.search(curr.subtitle):
+            return False
+    return True
+
+
+def _merge_two(prev: LogicalTable, curr: LogicalTable) -> LogicalTable:
+    # Align curr's amount columns positionally onto prev's column indices.
+    prev_amts = prev.amount_columns
+    curr_amts = curr.amount_columns
+    col_map: dict[int, int] = {
+        ca.col_idx: pa.col_idx for pa, ca in zip(prev_amts, curr_amts)
+    }
+    prev_notes = prev.note_ref_columns
+    curr_notes = curr.note_ref_columns
+    note_map: dict[int, int] = {}
+    if prev_notes and curr_notes:
+        for pn, cn in zip(prev_notes, curr_notes):
+            note_map[cn.col_idx] = pn.col_idx
+
+    next_row_idx = len(prev.rows)
+    # Propagate block name if curr starts without a block header in a rollforward table.
+    last_block = prev.rows[-1].block_name if prev.rows else ""
+    for row in curr.rows:
+        new_values = {col_map[k]: v for k, v in row.values.items() if k in col_map}
+        new_raw = {col_map[k]: v for k, v in row.raw_cells.items() if k in col_map}
+        new_styles = {col_map[k]: v for k, v in row.cell_styles.items() if k in col_map}
+        new_note_by_col = {note_map.get(k, k): v for k, v in row.note_ref_by_col.items()}
+        row.row_idx = next_row_idx
+        row.values = new_values
+        row.raw_cells = new_raw
+        row.cell_styles = new_styles
+        row.note_ref_by_col = new_note_by_col
+        if not row.block_name and last_block and not row.is_section_header:
+            row.block_name = last_block
+        elif row.block_name:
+            last_block = row.block_name
+        prev.rows.append(row)
+        next_row_idx += 1
+
+    prev.phys_table_nos = prev.phys_table_nos + curr.phys_table_nos
+    prev.archetype = _classify_archetype(prev.rows, prev.columns, prev.statement_type)
+    prev.is_signed_expense_presentation = (
+        prev.is_signed_expense_presentation
+        or _detect_signed_expense(prev.rows, prev.statement_type)
+    )
+    return prev
+
+
+def merge_main_tables(tables: list[LogicalTable]) -> list[LogicalTable]:
+    merged: list[LogicalTable] = []
+    for tbl in tables:
+        if merged and _can_merge_pair(merged[-1], tbl):
+            _merge_two(merged[-1], tbl)
+        else:
+            merged.append(tbl)
+    return merged
+
+
+def merge_note_tables(tables: list[LogicalTable]) -> list[LogicalTable]:
+    merged: list[LogicalTable] = []
+    for tbl in tables:
+        if merged and _can_merge_pair(merged[-1], tbl):
+            _merge_two(merged[-1], tbl)
+        else:
+            merged.append(tbl)
+    return merged
