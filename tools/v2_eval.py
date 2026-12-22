@@ -14,13 +14,16 @@ from audit_v2.pipeline import run_audit_v2
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate V2 structured audit engine on DOCX reports")
-    parser.add_argument("--input-dir", default="年报/word", help="Directory containing .docx files")
+    parser = argparse.ArgumentParser(description="Evaluate V2 structured audit engine on DOCX/PDF reports")
+    parser.add_argument("--input-dir", default="年报/word", help="Directory containing .docx or .pdf files")
     args = parser.parse_args()
 
-    files = sorted(p for p in Path(args.input_dir).glob("*.docx") if not p.name.startswith("~$"))
+    files = sorted(
+        p for p in Path(args.input_dir).iterdir()
+        if p.is_file() and p.suffix.lower() in {".docx", ".pdf"} and not p.name.startswith("~$")
+    )
     if not files:
-        raise SystemExit(f"No .docx files found in {args.input_dir}")
+        raise SystemExit(f"No .docx/.pdf files found in {args.input_dir}")
 
     print(f"V2 Structured Audit Evaluation ({len(files)} documents)")
     print("-" * 100)

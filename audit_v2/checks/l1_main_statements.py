@@ -438,11 +438,15 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
             if chk:
                 checks.append(chk)
 
-        # OCI sub-groups
+        # OCI sub-groups (order-agnostic: either 不能重分类 or 将重分类 may appear first).
         if oci_nonreclass and oci_reclass:
+            end_nr = min(
+                (r.row_idx for r in (oci_reclass, mi_oci, tci_tot) if r is not None and r.row_idx > oci_nonreclass.row_idx),
+                default=len(rows),
+            )
             nr_comps = [
                 (r, 1) for r in rows
-                if oci_nonreclass.row_idx < r.row_idx < oci_reclass.row_idx
+                if oci_nonreclass.row_idx < r.row_idx < end_nr
                 and not r.is_section_header and not r.is_memo
                 and r.values.get(cidx) is not None
             ]
@@ -453,9 +457,8 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
             if chk:
                 checks.append(chk)
 
-            # End boundary for reclassifiable OCI.
             end_rc = min(
-                (r.row_idx for r in (mi_oci, tci_tot) if r is not None and r.row_idx > oci_reclass.row_idx),
+                (r.row_idx for r in (oci_nonreclass, mi_oci, tci_tot) if r is not None and r.row_idx > oci_reclass.row_idx),
                 default=len(rows),
             )
             rc_comps = [
@@ -827,6 +830,8 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
                 ))
 
     # 2. Vertical rollforward check: Opening + Movements == Closing per column.
+    # Support multi-year stacked equity tables (e.g. 2024 open..close followed by 2025 open..close)
+    # by pairing each opening row with the immediately following closing row.
     open_rows = [
         r for r in table.rows
         if not r.is_section_header and re.search(r"1月1日|年初余额|期初余额|balanceat1january|at1january", normalize_acct_label(r.label))
@@ -835,57 +840,79 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
         r for r in table.rows
         if not r.is_section_header and re.search(r"12月31日|年末余额|期末余额|balanceat31december|at31december", normalize_acct_label(r.label))
     ]
-    if open_rows and close_rows:
-        open_r = open_rows[0]
-        close_r = close_rows[-1]
-        if open_r.row_idx < close_r.row_idx:
-            between = [
-                r for r in table.rows
-                if open_r.row_idx < r.row_idx < close_r.row_idx
-                and not r.is_section_header
-                and not r.is_memo
-            ]
-            # Check if there is a "本年增减变动金额" summary row (do not double count its children!).
-            movement_total_rows = [
-                r for r in between
-                if re.search(r"增减变动金额|本期增减|本年增减|totalchanges", normalize_acct_label(r.label))
-            ]
-            # Identify base indent of top-level movement items.
-            for col in amt_cols:
-                cidx = col.col_idx
-                ov = open_r.values.get(cidx)
-                cv = close_r.values.get(cidx)
-                if ov is None or cv is None:
+    rf_pairs: list[tuple[TableRow, TableRow]] = []
+    used_close: set[int] = set()
+    for open_r in open_rows:
+        next_close = next((cr for cr in close_rows if cr.row_idx > open_r.row_idx and cr.row_idx not in used_close), None)
+        if next_close is not None:
+            rf_pairs.append((open_r, next_close))
+            used_close.add(next_close.row_idx)
+    if not rf_pairs and open_rows and close_rows and open_rows[0].row_idx < close_rows[-1].row_idx:
+        rf_pairs.append((open_rows[0], close_rows[-1]))
+
+    for pair_idx, (open_r, close_r) in enumerate(rf_pairs):
+        between = [
+            r for r in table.rows
+            if open_r.row_idx < r.row_idx < close_r.row_idx
+            and not r.is_section_header
+            and not r.is_memo
+        ]
+        if not between:
+            continue
+        # Only treat a row as an all-movements summary when it isn't a wrapped label like "本年增减变动金额综合收益总额".
+        movement_total_rows = [
+            r for r in between
+            if re.search(r"增减变动金额|本期增减|本年增减|totalchanges", normalize_acct_label(r.label))
+            and not re.search(r"综合收益总额|totalcomprehensive", normalize_acct_label(r.label))
+        ]
+        tag = f"eq_v_rf_{pair_idx}" if len(rf_pairs) > 1 else "eq_v_rf"
+        yr_m = re.search(r"(20\d{2})", close_r.label)
+        pair_tag = f"({yr_m.group(1)})" if yr_m and len(rf_pairs) > 1 else ""
+        for col in amt_cols:
+            cidx = col.col_idx
+            ov = open_r.values.get(cidx)
+            cv = close_r.values.get(cidx)
+            if ov is None or cv is None:
+                continue
+            if movement_total_rows and movement_total_rows[0].values.get(cidx) is not None:
+                mv = movement_total_rows[0]
+                comps = [(open_r, 1), (mv, 1)]
+            else:
+                valid_between = [r for r in between if r.values.get(cidx) is not None]
+                if not valid_between:
                     continue
-                if movement_total_rows and movement_total_rows[0].values.get(cidx) is not None:
-                    mv = movement_total_rows[0]
-                    comps = [(open_r, 1), (mv, 1)]
-                else:
-                    # Exclude indented sub-details underneath top-level movement groups (e.g. "综合收益总额" or "利润分配").
-                    valid_between = [r for r in between if r.values.get(cidx) is not None]
-                    if not valid_between:
+                min_ind = min(r.indent for r in valid_between)
+                top_between = []
+                in_profit_dist = False
+                profit_dist_ind = 0
+                for r in valid_between:
+                    rn = normalize_acct_label(r.label)
+                    is_pd_child = bool(re.search(r"^(?:提取盈余公积|提取一般风险准备|对股东|对所有者|其他利润分配|appropriation)", rn))
+                    if is_pd_child and in_profit_dist:
                         continue
-                    # Group headers that act as parents: bold/known top-level lines whose following rows are strictly more indented.
-                    min_ind = min(r.indent for r in valid_between)
-                    top_between = []
-                    for r in valid_between:
-                        # Skip lines clearly under a named section header like "综合收益总额" or "利润分配" when those are parent rows.
-                        norm = normalize_acct_label(r.label)
-                        if r.indent > min_ind and any(
-                            re.search(r"综合收益总额|利润分配|所有者投入|与所有者", normalize_acct_label(p.label))
-                            and p.indent == min_ind and p.row_idx < r.row_idx
-                            for p in valid_between
-                        ):
-                            continue
+                    if re.search(r"^利润分配$|profitdistribution", rn):
+                        in_profit_dist = True
+                        profit_dist_ind = r.indent
                         top_between.append(r)
-                    # Also exclude "其中：" or duplicate parent lines if a section header "利润分配" is a row WITH amounts equal to children.
-                    comps = [(open_r, 1)] + [(r, 1) for r in top_between]
-                chk = _sum_check_for_rows(
-                    table=table, col=col, total_row=close_r, components=comps,
-                    category="权益表纵向勾稽", title=f"{col.leaf_header or col.col_idx} 年初+变动=年末", tolerance=tolerance, id_tag="eq_v_rf",
-                )
-                if chk:
-                    checks.append(chk)
+                        continue
+                    if in_profit_dist and r.indent <= profit_dist_ind and not is_pd_child:
+                        in_profit_dist = False
+                    if r.indent > min_ind and any(
+                        re.search(r"综合收益总额|利润分配|所有者投入|与所有者", normalize_acct_label(p.label))
+                        and p.indent < r.indent and p.row_idx < r.row_idx
+                        for p in valid_between
+                    ):
+                        continue
+                    top_between.append(r)
+                comps = [(open_r, 1)] + [(r, 1) for r in top_between]
+            chk = _sum_check_for_rows(
+                table=table, col=col, total_row=close_r, components=comps,
+                category="权益表纵向勾稽",
+                title=f"{col.leaf_header or col.col_idx} 年初+变动=年末{pair_tag}",
+                tolerance=tolerance, id_tag=tag,
+            )
+            if chk:
+                checks.append(chk)
     return checks
 
 

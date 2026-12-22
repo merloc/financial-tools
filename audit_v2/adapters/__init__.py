@@ -11,11 +11,12 @@ from typing import Protocol, runtime_checkable
 from audit_v2.models.udm import DocumentModel
 
 from .docx_reader import read_docx
+from .pdf_reader import PdfAdapter, read_pdf
 
 
 @runtime_checkable
 class DocumentAdapter(Protocol):
-    """Protocol implemented by every format adapter (DOCX, future PDF, etc.)."""
+    """Protocol implemented by every format adapter (DOCX, PDF, etc.)."""
 
     def parse(self, path: str | Path) -> DocumentModel:
         """Parse an input document file into a format-agnostic :class:`DocumentModel`."""
@@ -29,4 +30,4 @@ class DocxAdapter:
         return read_docx(path)
 
 
-__all__ = ["DocumentAdapter", "DocxAdapter", "read_docx"]
+__all__ = ["DocumentAdapter", "DocxAdapter", "PdfAdapter", "read_docx", "read_pdf"]

@@ -6,7 +6,7 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
-from audit_v2.adapters.docx_reader import read_docx
+from audit_v2.adapters import DocxAdapter, PdfAdapter
 from audit_v2.checks import run_l1_checks, run_l2_checks, run_l3_checks
 from audit_v2.models.checks import DocumentAuditResult
 from audit_v2.structure.outline import build_structure
@@ -17,10 +17,12 @@ def run_audit_v2(
     *,
     tolerance: Decimal = Decimal("1"),
 ) -> DocumentAuditResult:
-    """Run the full V2 extraction + structure + L1/L2/L3 audit pipeline on a DOCX file."""
+    """Run the full V2 extraction + structure + L1/L2/L3 audit pipeline on a DOCX or text PDF file."""
     started = time.perf_counter()
     doc_path = Path(path)
-    doc = read_docx(doc_path)
+    ext = doc_path.suffix.lower()
+    adapter = PdfAdapter() if ext == ".pdf" else DocxAdapter()
+    doc = adapter.parse(doc_path)
     structure = build_structure(doc)
     l1 = run_l1_checks(structure, tolerance=tolerance)
     l3 = run_l3_checks(structure, tolerance=tolerance)
