@@ -142,11 +142,13 @@ jobs:
               "audit_v2.checks.l2_main_to_note",
               "audit_v2.checks.l3_note_tables",
               "audit_v2.integration.envelope_adapter",
-              "lxml.etree",
           ]
           missing = [m for m in required_modules if m not in pyz.toc]
           assert not missing, f"Missing modules in EXE PYZ: {missing}"
-          print("PYZ VERIFIED: all required audit_v2 and lxml modules present.")
+          carchive_entries = [str(k).replace("\\", "/").lower() for k in reader.toc]
+          lxml_pyd = [k for k in carchive_entries if k.startswith("lxml/etree") and k.endswith(".pyd")]
+          assert lxml_pyd, f"Missing compiled lxml.etree .pyd binary in EXE CArchive; lxml entries={[k for k in carchive_entries if 'lxml' in k][:10]}"
+          print(f"PYZ & BINARY VERIFIED: all required audit_v2 modules present, lxml binary={lxml_pyd}.")
 
           sha_file = vol_dir / "SHA256SUMS.txt"
           if sha_file.is_file():
