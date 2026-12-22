@@ -84,7 +84,7 @@ _ROLLFORWARD_ROW_RE = re.compile(
     re.IGNORECASE,
 )
 _ROLLFORWARD_BLOCK_RE = re.compile(
-    r"^(?:原值|原价|成本|账面原值|累计折旧(?:和摊销|及摊销)?|累计摊销|减值准备|信用损失准备|账面价值|账面净值|"
+    r"^(?:原值|原价|成本|账面原值|累计折旧(?:和摊销|及摊销)?|累计摊销|(?:资产)?减值准备|信用损失准备|账面价值|账面净值|净额|净值|公允价值|"
     r"cost|accumulated\s+depreciation(?:[^a-z]*amortisation)?|accumulated\s+amorti[sz]ation|"
     r"impairment(?:\s+provision|\s+losses?)?|net\s+book\s+value|carrying\s+amount)\s*[：:]?\s*$",
     re.IGNORECASE,

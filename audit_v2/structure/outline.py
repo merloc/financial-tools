@@ -323,6 +323,10 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
             note_index[canonical_path].append(node)
         return node
 
+    # Monotonicity guard per chapter (e.g. under "十、", seeing "1. 保险合同负债" right after "23. 保险合同"
+    # means it's a nested child 10.23.1, NOT a reset back to 10.1!).
+    last_lvl2_by_chapter: dict[str, int] = {}
+
     for block in doc.blocks:
         if block.section_idx != last_sec_idx:
             last_sec_idx = block.section_idx
@@ -360,6 +364,17 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
                 parsed_h = _parse_note_heading(block)
                 if parsed_h is not None:
                     lvl, raw_num, title, seg = parsed_h
+                    # If lvl == 2 is a bare integer that restarts at 1..5 inside a chapter already at >= 8,
+                    # demote it to lvl == 3 (child of the current lvl-2 note item).
+                    if lvl == 2 and seg.isdigit():
+                        chap_node = next((n for n in reversed(stack) if n.level == 1), None)
+                        if chap_node is not None:
+                            n_val = int(seg)
+                            prev_n = last_lvl2_by_chapter.get(chap_node.node_id, 0)
+                            if prev_n >= 8 and n_val <= 5 and n_val < prev_n:
+                                lvl = 3
+                            else:
+                                last_lvl2_by_chapter[chap_node.node_id] = max(prev_n, n_val)
                     # Pop stack to find parent strictly shallower than lvl.
                     while stack and stack[-1].level >= lvl:
                         stack.pop()

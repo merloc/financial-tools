@@ -94,7 +94,7 @@ _AUX_NOTE_TABLE_RE = re.compile(
     r"loss\s+allowance\s+for|tax\s+rate",
     re.IGNORECASE,
 )
-_SUBSIDIARY_QUALIFIER_RE = re.compile(r"^(?:其他|其中|包括|除|other)|分出|摊回", re.IGNORECASE)
+_SUBSIDIARY_QUALIFIER_RE = re.compile(r"^(?:其他|其中|包括|除|other)|分出|摊回|^(?:法定|任意)", re.IGNORECASE)
 _DEFERRED_TAX_TEMP_DIFF_RE = re.compile(r"暂时性差异|temporarydifference", re.IGNORECASE)
 _NET_PRESENTED_ROW_RE = re.compile(r"列示净额|净额$|^net(?:deferred|insurance|reinsurance)", re.IGNORECASE)
 _ROW_OPENING_DATE_RE = re.compile(
@@ -108,7 +108,7 @@ _ROW_CLOSING_DATE_RE = re.compile(
 _AFTER_TAX_NET_COL_RE = re.compile(r"税后净额|税后归属于母公司|netoftax|attributabletoowners|attributabletoshareholders", re.IGNORECASE)
 _PRE_TAX_COL_RE = re.compile(r"税前|本年转出|所得税影响|减值损失|减[：:]所得税|incometax|beforetax|reclassification", re.IGNORECASE)
 _NBV_BLOCK_RE = re.compile(
-    r"账面价值|账面净值|carrying\s+amount|net\s+book\s+value",
+    r"账面价值|账面净值|^净额$|^净值$|carrying\s+amount|net\s+book\s+value",
     re.IGNORECASE,
 )
 _COST_BLOCK_RE = re.compile(r"原值|原价|成本|cost", re.IGNORECASE)
@@ -659,6 +659,22 @@ def _locate_in_table(
                 if r.values.get(c.col_idx) is not None:
                     m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
                     label_hits.append((table, r, c, lscore + (5 if r.is_total else 0) + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus + row_adj))
+
+    # For compound equity/reserve tables (e.g. "盈余公积及一般风险准备"), if prefixed children
+    # like 法定盈余公积 / 任意盈余公积 precede a 小计 row (before the grand 合计), select that 小计 row.
+    if not has_exact_specific_row and "及" in to_simplified(table.title) and main_lbl_norm in compact(to_simplified(table.title)):
+        sub_rows = [r for r in table.rows if not r.is_section_header and r.is_subtotal]
+        if sub_rows:
+            first_sub = sub_rows[0]
+            preceding = [r for r in table.rows if r.row_idx < first_sub.row_idx and not r.is_section_header]
+            if preceding and all(main_lbl_norm in compact(to_simplified(r.label)) for r in preceding):
+                out = []
+                for c in best_cols:
+                    if first_sub.values.get(c.col_idx) is not None:
+                        m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                        out.append((table, first_sub, c, 108 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus))
+                if out:
+                    return out
 
     # For single-item notes or title-matched notes (e.g. Note '利息收入' / '投资收益' / '其他综合收益'),
     # prefer the grand total row over detail rows that merely share a suffix (unless a strong specific row matches).

@@ -78,8 +78,8 @@ _WS_TRANS = str.maketrans({"\uffa0": " ", "\u00a0": " ", "\u3000": " ", "\u200b"
 
 _NON_WRAP_PREV_RE = re.compile(
     r"(?:[：:]\s*$|^资产$|^负债$|^股东权益$|^所有者权益$|^原值$|^原价$|^成本$|"
-    r"^累计折旧|^累计摊销|^减值准备|^账面价值$|^账面净值$|^其中|^包括|"
-    r"^[一二三四五六七八九十]+[、.．]|^加[：:]|^减[：:]|合计$|总计$|小计$|"
+    r"^净额$|^净值$|^累计折旧|^累计摊销|^减值准备|^账面价值$|^账面净值$|^其中|^包括|"
+    r"^[一二三四五六七八九十]+[、.．]|^加[：:]|^减[：:]|合计$|总计$|小计$|其他综合收益$|"
     r"^assets$|^liabilities$|^equity$|^total\b|^cost$)",
     re.IGNORECASE,
 )
@@ -706,9 +706,10 @@ def _build_body_grid_rows(
                 and nxt_bkts[0][0].x0 >= bkts[0][0].x0 - 1.0
                 and not _NON_WRAP_PREV_RE.search(nxt_col0_txt)
                 and not nxt_col0_txt.endswith(("：", ":"))
+                and not re.fullmatch(r"(?:资产)?减值准备|信用损失准备|公允价值|净额|净值|账面价值|累计折旧|累计摊销|原价|原值", nxt_col0_txt)
                 and len(nxt_col0_txt) <= 18
                 and (
-                    nxt_col0_txt.startswith(("的", "及", "和", "与", "或", "损益", "净额", "负债", "资产", "收入", "费用", "现金", "利润", "收益", "准备金", "余额", "合同"))
+                    nxt_col0_txt.startswith(("的", "及", "和", "与", "或", "损益", "负债", "资产", "收入", "费用", "现金", "利润", "收益", "准备金", "余额", "合同"))
                 )
             ):
                 comb_lines = [col0_txt, nxt_col0_txt]
@@ -811,10 +812,21 @@ def _segment_page_tables(
         b_top = full_bands[i]
         b_hdr = full_bands[i + 1]
         between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
-        # Valid header region: non-empty, <= 6 rows, header-like (no large amounts).
-        if not between_th or len(between_th) > 6 or not any(_row_is_header_like(r) for r in between_th):
+        # Valid header region: non-empty, <= 6 rows, no large comma-formatted amounts.
+        # Single-column asset-class headers (e.g. "房屋及建筑物") are valid when followed by numeric body rows.
+        has_big_in_th = any(
+            re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text)
+            for r in between_th for t in r.tokens
+        )
+        if not between_th or len(between_th) > 6 or has_big_in_th:
             i += 1
             continue
+        if not any(_row_is_header_like(r) for r in between_th):
+            next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
+            peek_body = [r for r in rows if b_hdr.y < r.origin_y <= next_b_y + 1.0]
+            if not any(_row_has_numeric(r) for r in peek_body[:6]):
+                i += 1
+                continue
         # Advance to find the closing bottom rule of this table.
         j = i + 2
         bot_idx: int | None = None

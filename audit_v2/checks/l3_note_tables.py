@@ -37,7 +37,7 @@ _NON_ADDITIVE_TOTAL_RE = re.compile(r"平均|均值|加权|每股|率|比例|占
 _COST_BLOCK_RE = re.compile(r"原值|原价|账面原值|成本|cost", re.IGNORECASE)
 _DEP_BLOCK_RE = re.compile(r"累计折旧|累计摊销|depreciation|amorti[sz]ation", re.IGNORECASE)
 _IMP_BLOCK_RE = re.compile(r"减值准备|信用损失准备|impairment|allowance", re.IGNORECASE)
-_NBV_BLOCK_RE = re.compile(r"账面价值|账面净值|carrying\s+amount|net\s+book\s+value", re.IGNORECASE)
+_NBV_BLOCK_RE = re.compile(r"账面价值|账面净值|^净额$|^净值$|carrying\s+amount|net\s+book\s+value", re.IGNORECASE)
 _CARRYING_ROW_RE = re.compile(r"^(?:账面价值|账面净值|净值|netbookvalue|carryingamount)", re.IGNORECASE)
 
 
@@ -79,9 +79,10 @@ def _check_vertical_totals(table: LogicalTable, tolerance: Decimal) -> list[Audi
     _BALANCE_EDGE_RE = re.compile(
         r"^(?:年初|期初|年末|期末)|(?:年初|期初|年末|期末)(?:余额|的|账面|$)|"
         r"^(?:opening|closing)|at1january|at31december|asat1january|asat31december|"
-        r"^20\d{2}年(?:1月1日|12月31日)$",
+        r"^20\d{2}年(?:1月1日|12月31日)(?:$|的)",
         re.IGNORECASE,
     )
+    _INV_COMP_RE = re.compile(r"^(?:投资成分|investmentcomponents?)$", re.IGNORECASE)
     _CURRENCY_BREAKDOWN_RE = re.compile(r"^(?:人民币|美元|港币|欧元|日元|英镑|其他外币|其他币种)$")
 
     for col in table.amount_columns:
@@ -205,25 +206,28 @@ def _check_vertical_totals(table: LogicalTable, tolerance: Decimal) -> list[Audi
                 else:
                     comps = detail_buf
                 if len(comps) >= 2 and not (row.raw_label == "" and all(r.raw_label == "" for r, _ in comps)):
-                    calc = sum((r.values[cidx] * s for r, s in comps if r.values.get(cidx) is not None), Decimal("0"))
-                    terms = [(r.label, r.values[cidx], s) for r, s in comps if r.values.get(cidx) is not None]
-                    ev = [row_ev(r, cidx, "component") for r, _ in comps] + [row_ev(row, cidx, "total")]
-                    checks.append(build_numeric_check(
-                        level=CheckLevel.L3,
-                        category="附注纵向合计",
-                        statement_or_note=_table_label(table),
-                        scope=col.scope if col.scope != "unknown" else table.scope,
-                        period=format_col_period(col),
-                        title=f"{table.title[:20]} · {row.label}",
-                        formula=format_sum_formula(terms),
-                        calculated=calc,
-                        disclosed=val,
-                        tolerance=tolerance,
-                        currency=col.currency or table.currency,
-                        unit=col.unit or table.unit,
-                        evidence=ev,
-                        id_parts=(table.table_id, cidx, row.row_idx, "v_tot"),
-                    ))
+                    if re.search(r"现金流量合计|totalcashflows", norm_lbl, re.IGNORECASE):
+                        comps = [(r, s) for r, s in comps if not _INV_COMP_RE.search(normalize_acct_label(r.label))]
+                    if len(comps) >= 2:
+                        calc = sum((r.values[cidx] * s for r, s in comps if r.values.get(cidx) is not None), Decimal("0"))
+                        terms = [(r.label, r.values[cidx], s) for r, s in comps if r.values.get(cidx) is not None]
+                        ev = [row_ev(r, cidx, "component") for r, _ in comps] + [row_ev(row, cidx, "total")]
+                        checks.append(build_numeric_check(
+                            level=CheckLevel.L3,
+                            category="附注纵向合计",
+                            statement_or_note=_table_label(table),
+                            scope=col.scope if col.scope != "unknown" else table.scope,
+                            period=format_col_period(col),
+                            title=f"{table.title[:20]} · {row.label}",
+                            formula=format_sum_formula(terms),
+                            calculated=calc,
+                            disclosed=val,
+                            tolerance=tolerance,
+                            currency=col.currency or table.currency,
+                            unit=col.unit or table.unit,
+                            evidence=ev,
+                            id_parts=(table.table_id, cidx, row.row_idx, "v_tot"),
+                        ))
                 detail_buf.clear()
                 sub_buf.clear()
                 has_seen_non_curr_sub = False
@@ -238,6 +242,12 @@ def _check_vertical_totals(table: LogicalTable, tolerance: Decimal) -> list[Audi
             # Skip upstream CAS 25 earned-premium components when 已赚保费 is present in the same table.
             if has_earned_prem and norm_lbl in earned_prem_children:
                 continue
+
+            # Under IFRS 17 initial recognition tables, "未来现金流出现值的估计" is preceded by its
+            # components ("保险获取现金流量", "其他") without a section header; treat it as replacing those children.
+            if norm_lbl == "未来现金流出现值的估计" and detail_buf:
+                while detail_buf and normalize_acct_label(detail_buf[-1][0].label) in {"保险获取现金流量", "其他"}:
+                    detail_buf.pop()
 
             # Regular additive detail row.
             eff_sign = 1 if use_algebraic_sign else (-1 if (row.sign_hint < 0 and val > 0) else 1)
@@ -256,6 +266,19 @@ def _check_horizontal_totals(table: LogicalTable, tolerance: Decimal) -> list[Au
     by_group: dict[tuple[str, ...], list[TableColumn]] = defaultdict(list)
     for c in amt_cols:
         by_group[c.group_key].append(c)
+
+    # Fold stray single-column year-tagged group (e.g. a segment header row where one column carried "2024年度")
+    # back into the flat root group () when the root group already contains a total column.
+    if () in by_group and any(c.is_total_col for c in by_group[()]):
+        stray_keys = [
+            gk for gk, gcols in by_group.items()
+            if len(gk) == 1 and len(gcols) == 1
+            and not gcols[0].is_total_col and not gcols[0].is_subtotal_col
+            and re.match(r"^20\d{2}年度?$", gk[0].replace(" ", ""))
+        ]
+        for gk in stray_keys:
+            by_group[()].extend(by_group.pop(gk))
+        by_group[()].sort(key=lambda c: c.col_idx)
 
     # Track direct child-group subtotal columns so a grand total sums direct leaves + child subtotals (never double-counting).
     subtotal_col_by_group: dict[tuple[str, ...], list[TableColumn]] = {
@@ -296,6 +319,11 @@ def _check_horizontal_totals(table: LogicalTable, tolerance: Decimal) -> list[Au
             left_sibs = [c for c in sibs if c.col_idx < tcol.col_idx]
             comp_cols = left_sibs if len(left_sibs) >= 2 else sibs
             if len(comp_cols) < 2:
+                continue
+            # Guard against multi-period tables whose column groups collapsed with duplicate leaf labels
+            # (e.g. two '非亏损合同' + two '亏损合同' across 2025 and 2024).
+            leaf_names = [compact(to_simplified(c.leaf_header)).lower() for c in comp_cols if c.leaf_header.strip()]
+            if len(leaf_names) != len(set(leaf_names)):
                 continue
             for row in table.rows:
                 if row.is_section_header or _NON_ADDITIVE_TOTAL_RE.search(row.label):

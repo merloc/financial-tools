@@ -1,6 +1,6 @@
 # V2 `PdfAdapter` 适配方案设计（以中国人寿为例）
 
-- **状态**：架构设计稿（待确认后启动 PDF Phase A 开发）
+- **状态**：PDF Phase A / B / C 已完成（中国人寿 2025 / 2024 实测通过）；待扩展 PDF Phase D（其余上市/非上市险企 PDF 泛化）
 - **定位**：严格实现 `audit_v2.adapters.DocumentAdapter` Protocol（`parse(path) -> DocumentModel`），输出与 `DocxAdapter` 完全同构的统一文档模型，**零改动复用** `audit_v2/structure/`、`audit_v2/checks/`（L1 / L2 / L3）及 `audit_v2/integration/` 全链路。
 - **通用性红线**：中国人寿 2025 / 2024 年报 PDF 仅作首发基准样本；`audit_v2/adapters/pdf_reader.py` 中严禁出现任何公司名、文件名、固定页码或特定附注编号硬编码。
 
