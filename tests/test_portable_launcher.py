@@ -29,6 +29,12 @@ class PortableLauncherTests(unittest.TestCase):
             .issubset(SOURCE_DIRECTORIES)
         )
 
+    def test_rule_catalog_returns_empty_when_template_missing(self):
+        from presentation.rule_catalog import load_rules
+
+        with TemporaryDirectory() as temporary:
+            self.assertEqual([], load_rules(Path(temporary) / "missing.xlsx"))
+
     def test_missing_ocr_is_not_downloaded_after_user_declines(self):
         with (
             patch(

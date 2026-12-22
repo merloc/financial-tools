@@ -8,6 +8,8 @@ from openpyxl import load_workbook
 
 
 def load_rules(template: Path) -> list[dict[str, Any]]:
+    if not template or not Path(template).is_file():
+        return []
     workbook = load_workbook(template, read_only=True, data_only=True)
     try:
         sheet = workbook.worksheets[0]

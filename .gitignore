@@ -4,6 +4,7 @@
 !*/
 !.gitignore
 !.gitattributes
+!.github/workflows/*.yml
 !*.md
 !*.py
 !*.js
