@@ -25,7 +25,7 @@ class PortableLauncherTests(unittest.TestCase):
 
     def test_portable_source_includes_runtime_packages(self):
         self.assertTrue(
-            {"application", "audit_core", "config", "observability", "presentation", "web"}
+            {"application", "audit_core", "audit_v2", "config", "observability", "presentation", "web"}
             .issubset(SOURCE_DIRECTORIES)
         )
 

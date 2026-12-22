@@ -7,14 +7,16 @@ $Archive = Join-Path $Output "AnnualReportCheck-source-v$Version.zip"
 $RootFiles = @(
     "VERSION", "README.md", "overview.md", "客户源码交付说明.md", "使用说明.txt",
     "requirements.txt", "requirements-build.txt",
-    "app.py", "report_profiles.py", "local_server.py", "launcher.py", "desktop.py", "启动工具.bat",
+    "app.py", "report_profiles.py", "local_server.py", "portable_start.py", "launcher.py", "desktop.py", "启动工具.bat",
     "打包客户版本.ps1", "打包客户源码.ps1", "合并并启动客户版本.bat"
 )
 $TreeFilters = @{
     "application" = "*.py"
     "audit_core" = "*.py"
+    "audit_v2" = "*.py"
     "config" = "*.json"
     "hooks" = "*.py"
+    "observability" = "*.py"
     "presentation" = "*.py"
     "tests" = "*.py"
     "web" = "*.html", "*.css", "*.js"

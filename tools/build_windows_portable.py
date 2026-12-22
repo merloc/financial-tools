@@ -38,6 +38,7 @@ SOURCE_FILES = (
 SOURCE_DIRECTORIES = (
     "application",
     "audit_core",
+    "audit_v2",
     "config",
     "observability",
     "presentation",
@@ -134,6 +135,67 @@ def _prepare_runtime(
         shutil.rmtree(cache, ignore_errors=True)
     for compiled in site_packages.rglob("*.py[co]"):
         compiled.unlink(missing_ok=True)
+
+
+def _reuse_runtime_from(package_root: Path, source_path: Path) -> None:
+    """Extract a verified Windows ``runtime/`` directory from a previous portable package or split parts."""
+    if not source_path.exists():
+        raise FileNotFoundError(f"Runtime source does not exist: {source_path}")
+    runtime_dst = package_root / "runtime"
+    runtime_dst.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="annual-check-reuse-") as tmp:
+        tmp_dir = Path(tmp)
+        if source_path.is_dir():
+            parts = sorted(source_path.glob("*.zip.part.*"))
+            zips = sorted(source_path.glob("*.zip"))
+            if parts:
+                # Group by prefix before .zip.part. so unrelated zips aren't mixed.
+                prefix = parts[0].name.split(".zip.part.")[0]
+                matched_parts = [p for p in parts if p.name.startswith(f"{prefix}.zip.part.")]
+                joined = tmp_dir / "source_portable.zip"
+                with joined.open("wb") as out:
+                    for part in matched_parts:
+                        with part.open("rb") as inp:
+                            shutil.copyfileobj(inp, out)
+                archive = joined
+            elif zips:
+                archive = zips[0]
+            else:
+                direct_rt = source_path / "runtime"
+                if not direct_rt.is_dir():
+                    raise RuntimeError(f"No portable zip/parts/runtime found under: {source_path}")
+                _copy_tree(direct_rt, runtime_dst)
+                archive = None
+        else:
+            archive = source_path
+
+        if archive is not None:
+            with zipfile.ZipFile(archive, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    rel = info.filename
+                    if rel.startswith("runtime/"):
+                        sub = rel[len("runtime/"):]
+                    else:
+                        idx = rel.find("/runtime/")
+                        if idx < 0:
+                            continue
+                        sub = rel[idx + len("/runtime/"):]
+                    if not sub or ".." in Path(sub).parts:
+                        continue
+                    target = runtime_dst / sub
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+
+    for required in ("python.exe", "python311.dll", "python311.zip", "python311._pth"):
+        if not (runtime_dst / required).is_file():
+            raise RuntimeError(f"Reused runtime is incomplete; missing: runtime/{required}")
+    lxml_dir = runtime_dst / "Lib" / "site-packages" / "lxml"
+    if not lxml_dir.is_dir():
+        raise RuntimeError(f"Reused runtime is missing required lxml package: {lxml_dir}")
 
 
 def _copy_application(package_root: Path) -> None:
@@ -346,54 +408,99 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wheel-dir", type=Path)
     parser.add_argument("--python-embed-zip", type=Path)
-    parser.add_argument("--part-size", type=int, default=19_000_000)
+    parser.add_argument("--reuse-runtime-from", type=Path)
+    parser.add_argument("--part-size", type=int, default=39_000_000)
+    parser.add_argument("--force-split", action="store_true")
+    parser.add_argument("--package-tag", type=str, default="")
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
-    if args.part_size <= 0 or args.part_size > 20_000_000:
-        parser.error("--part-size must be between 1 and 20,000,000 bytes")
+    if args.part_size <= 0 or args.part_size > 40_000_000:
+        parser.error("--part-size must be between 1 and 40,000,000 bytes")
 
     version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
-    package_name = f"AnnualReportCheck-portable-v{version}"
+    tag = args.package_tag.strip()
+    suffix = f"-{tag}" if tag else ""
+    package_name = f"AnnualReportCheck-portable-v{version}{suffix}"
     output = (
         args.output_dir
         if args.output_dir
-        else ROOT / "产出" / "客户邮件分卷" / f"v{version}-portable"
+        else ROOT / "产出" / "客户邮件分卷" / f"v{version}{suffix}-portable"
     )
     output.mkdir(parents=True, exist_ok=True)
-    for old in output.glob(f"{package_name}.zip.part.*"):
+    for old in output.glob(f"{package_name}.zip*"):
         old.unlink()
+    for old_name in ("AssembleAndStart.bat", "README-邮件使用说明.txt", "SHA256SUMS.txt"):
+        old_file = output / old_name
+        if old_file.is_file():
+            old_file.unlink()
 
     with tempfile.TemporaryDirectory(prefix="annual-check-portable-") as temporary:
         work = Path(temporary)
         package_root = work / package_name
         package_root.mkdir(parents=True)
-        wheels = _prepare_wheels(work, args.wheel_dir)
-        _prepare_runtime(package_root, work, wheels, args.python_embed_zip)
+        if args.reuse_runtime_from:
+            _reuse_runtime_from(package_root, args.reuse_runtime_from)
+        else:
+            wheels = _prepare_wheels(work, args.wheel_dir)
+            _prepare_runtime(package_root, work, wheels, args.python_embed_zip)
         _copy_application(package_root)
-        _write_launchers(package_root, version)
+        _write_launchers(package_root, f"{version}{suffix}")
         archive = work / f"{package_name}.zip"
         _build_archive(package_root, archive)
+        archive_size = archive.stat().st_size
         archive_sha = _sha256(archive)
+
+        if not args.force_split and archive_size <= args.part_size:
+            single_zip = output / f"{package_name}.zip"
+            shutil.copy2(archive, single_zip)
+            delivered = [single_zip]
+            (output / f"{package_name}.zip.sha256").write_text(
+                archive_sha + "\n", encoding="ascii",
+            )
+            (output / "SHA256SUMS.txt").write_text(
+                f"{archive_sha}  {single_zip.name}\n", encoding="ascii",
+            )
+            email_readme = f"""年报勾稽审计辅助工具便携版 {version}{suffix}（邮件直发单文件版）
+
+压缩包：{single_zip.name}（{archive_size:,} 字节，低于 40 MB 邮件附件上限）
+SHA-256：{archive_sha}
+
+使用步骤（Windows，无需预装 Python）：
+1. 将 {single_zip.name} 完整解压到本地任意不含特殊符号的文件夹。
+2. 双击解压目录中的 Start.bat 启动工具，浏览器将自动打开本地工作台。
+3. Word（.docx）文档默认启用 V2 结构化原生审计引擎（无需 OCR、无需联网、纯离线运行）。
+   如需对比旧版引擎，可在启动前设置环境变量 AUDIT_ENGINE=v1。
+4. 如需处理扫描版 PDF，首次启动时按提示选择是否安装 Tesseract OCR；跳过不影响 Word 与文本型 PDF。
+
+说明：本工具完全在本机运行，不上传任何年报数据至外部服务。
+"""
+            (output / "README-邮件使用说明.txt").write_text(email_readme, encoding="utf-8")
+            print(f"Single-file email package: {output}")
+            print(f"{archive_size:>11}  {single_zip.name}")
+            print(f"Archive SHA256: {archive_sha}")
+            return 0
+
         parts = _split_archive(archive, output, package_name, args.part_size)
+        delivered = sorted(parts)
 
     _write_assembly(
         output,
         package_name,
         archive_sha,
-        [part.name for part in sorted(parts)],
+        [part.name for part in delivered],
     )
     (output / f"{package_name}.zip.sha256").write_text(
         archive_sha + "\n", encoding="ascii",
     )
     checksums = [
-        f"{_sha256(part)}  {part.name}" for part in sorted(parts)
+        f"{_sha256(part)}  {part.name}" for part in delivered
     ]
     (output / "SHA256SUMS.txt").write_text(
         "\n".join(checksums) + "\n", encoding="ascii",
     )
     print(f"Portable package parts: {output}")
-    print(f"Parts: {len(parts)}")
-    for part in sorted(parts):
+    print(f"Parts: {len(delivered)}")
+    for part in delivered:
         print(f"{part.stat().st_size:>11}  {part.name}")
     print(f"Archive SHA256: {archive_sha}")
     return 0
