@@ -43,6 +43,8 @@ jobs:
     env:
       PART_SIZE_MB: ${{ inputs.part_size_mb || '39' }}
       INCLUDE_OCR: ${{ inputs.include_ocr || false }}
+      PYTHONUTF8: "1"
+      ANNUAL_CHECK_OCR_AUTO_INSTALL: "0"
 
     steps:
       - name: Checkout repository
@@ -62,7 +64,7 @@ jobs:
           pip install -r requirements-build.txt
 
       - name: Run startup and packager smoke tests
-        shell: pwsh
+        shell: cmd
         run: |
           python -m unittest tests/test_startup.py tests/test_portable_launcher.py
 
