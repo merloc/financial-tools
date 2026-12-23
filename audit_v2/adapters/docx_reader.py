@@ -43,17 +43,17 @@ _HEADING_STYLE_RE = re.compile(r"heading|header|标题|標題", re.IGNORECASE)
 _CHINESE_DIGITS = "〇一二三四五六七八九"
 
 _CURRENCY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"人民币|人民幣|\bRMB\b|\bCNY\b|￥|¥", re.IGNORECASE), "人民币"),
-    (re.compile(r"港元|港币|港幣|\bHKD\b|HK\$", re.IGNORECASE), "港元"),
-    (re.compile(r"美元|\bUSD\b|US\$", re.IGNORECASE), "美元"),
+    (re.compile(r"人民币|人民幣|\bRMB\b|\bCNY\b|renminbi|￥|¥", re.IGNORECASE), "人民币"),
+    (re.compile(r"港元|港币|港幣|\bHKD\b|HK\$|hong\s+kong\s+dollars?", re.IGNORECASE), "港元"),
+    (re.compile(r"美元|\bUSD\b|US\$|u\.?s\.?\s+dollars?|united\s+states\s+dollars?", re.IGNORECASE), "美元"),
     (re.compile(r"欧元|歐元|\bEUR\b", re.IGNORECASE), "欧元"),
 )
 
 _UNIT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"百万元|百萬元|\bin\s+millions?\b|['’]000,000|\bmillion\b", re.IGNORECASE), "百万元"),
+    (re.compile(r"百万元|百萬元|百万美元|百萬美元|百万港元|百萬港元|百万港币|百萬港幣|百万人民币|百萬人民幣|\bin\s+millions?\b|['’]000,000|\bmillion\b|\b(?:US|HK)\$M\b", re.IGNORECASE), "百万元"),
     (re.compile(r"十万元|十萬元", re.IGNORECASE), "十万元"),
     (re.compile(r"万元|萬元", re.IGNORECASE), "万元"),
-    (re.compile(r"千元|千港元|千美元|['’]000\b|\bin\s+thousands?\b|\bthousands?\b", re.IGNORECASE), "千元"),
+    (re.compile(r"千元|千港元|千港币|千港幣|千美元|千人民币|千人民幣|\$['’]000\b|['’]000\b|\bin\s+thousands?\b|\bthousands?\b", re.IGNORECASE), "千元"),
     (re.compile(r"单位[均为为：:\s]*(?:人民币|人民幣|港元|港币|美元)?元(?![万千百亿])|以(?:人民币|人民幣)元为单位", re.IGNORECASE), "元"),
 )
 

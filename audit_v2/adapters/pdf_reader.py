@@ -41,9 +41,21 @@ _FIN_TOC_START_RE = re.compile(
     re.IGNORECASE,
 )
 _FIN_TOC_END_RE = re.compile(
-    r"备查文件|释义|公司资料|documents?\s+available\s+for\s+inspection|definitions|corporate\s+information",
+    r"备查文件|释义|公司资料|5年财务概要|五年财务概要|财务概要|内涵价值补充资料|内含价值补充资料|"
+    r"documents?\s+available\s+for\s+inspection|definitions|corporate\s+information|"
+    r"five[- ]year\s+financial\s+summary|embedded\s+value",
     re.IGNORECASE,
 )
+_AUDITOR_START_RE = re.compile(
+    r"^(?:独立核数师报告|审计报告|independent\s+auditor['’]?s?\s+report)$",
+    re.IGNORECASE,
+)
+_NON_FIN_END_BANNER_RE = re.compile(
+    r"^(?:内涵价值补充资料|内含价值补充资料|内涵价值补充资料的独立核数师报告|内含价值补充资料的独立核数师报告|"
+    r"5年财务概要|五年财务概要|释义|备查文件)$",
+    re.IGNORECASE,
+)
+_SUMMARY_VAR_HDR_RE = re.compile(r"变动[（(]实质汇率[)）]|变动[（(]固定汇率[)）]|%\s*change", re.IGNORECASE)
 _BS_BODY_MARKER_RE = re.compile(
     r"货币资金|现金及|资产总计|总资产|负债合计|定期存款|金融投资|cash\s+and\s+cash|total\s+assets",
     re.IGNORECASE,
@@ -53,9 +65,9 @@ _MAIN_TITLE_RE = re.compile(
     r"^(?:[（(][一二三四五六七八九十]+[)）]\s*)?"
     r"(?:(?:\d{4}\s*年\s*(?:\d{1,2}\s*月\s*\d{1,2}\s*日|度))?\s*)?"
     r"(?:合并及公司|合并及母公司|合并及银行|合并|综合|公司|母公司|银行)?"
-    r"(?:资产负债表|财务状况表|利润表|损益表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|权益变动表|现金流量表)"
+    r"(?:资产负债表|财务状况表|利润表|损益表|收入表|损益及其他综合收益表|全面收益表|全面收入表|综合收益表|股东权益变动表|所有者权益变动表|权益变动表|现金流量表)"
     r"(?:\s*[（(]续[)）])?$"
-    r"|^(?:consolidated\s+)?(?:balance\s+sheet|statement\s+of\s+(?:financial\s+position|profit\s+or\s+loss|comprehensive\s+income|changes\s+in\s+equity|cash\s+flows))",
+    r"|^(?:consolidated\s+)?(?:balance\s+sheet|statement\s+of\s+(?:financial\s+position|profit\s+or\s+loss(?:\s+and\s+other\s+comprehensive\s+income)?|comprehensive\s+income|changes\s+in\s+equity|cash\s+flows))",
     re.IGNORECASE,
 )
 _NOTE_SECTION_BANNER_RE = re.compile(
@@ -68,7 +80,17 @@ _GROUP_HEADER_HINT_RE = re.compile(
 )
 _TRAILING_TOTAL_RE = re.compile(r"^(?:减|加)\s*[：:]|合计|总计|小计|^(?:其中)\s*[：:]")
 _UNIT_LINE_RE = re.compile(
-    r"金额单位|除特别注明外|除另有说明外|人民币(?:百万元|万元|千元|亿元|元)|in\s+(?:rmb|hkd|usd)\s*(?:millions?|thousands?)",
+    r"金额单位|除特别注明外|除另有说明外|人民币(?:百万元|万元|千元|亿元|元)|"
+    r"以港元列示|以美元列示|以人民币列示|"
+    r"expressed\s+in\s+(?:hong\s+kong\s+dollars?|u\.?s\.?\s+dollars?|renminbi)|"
+    r"in\s+(?:rmb|hkd|usd)\s*(?:millions?|thousands?)",
+    re.IGNORECASE,
+)
+_PAGE_UNIT_DETECT_RE = re.compile(
+    r"金额单位|除特别注明外|除另有说明外|人民币(?:百万元|万元|千元|亿元|元)|"
+    r"百万美元|百万港元|千美元|千港元|以港元列示|以美元列示|以人民币列示|"
+    r"expressed\s+in\s+(?:hong\s+kong\s+dollars?|u\.?s\.?\s+dollars?|renminbi)|"
+    r"in\s+(?:rmb|hkd|usd)\s*(?:millions?|thousands?)|\$['’]000",
     re.IGNORECASE,
 )
 _FOOTNOTE_SIGN_RE = re.compile(
@@ -226,21 +248,66 @@ def _locate_financial_window(doc: pymupdf.Document) -> tuple[int, int]:
             break
 
     if start_idx is None:
-        # Fallback: scan for first real balance sheet page (short standalone title + BS body markers).
+        # Fallback for PDFs without bookmarks: distinguish formal audited statements
+        # from management-discussion IFRS summary tables.
+        auditor_starts: list[int] = []
+        bs_pages: list[tuple[int, bool]] = []
+        title_pages: list[int] = []
         for i in range(n):
             raw_txt = doc[i].get_text("text")
             if _DOT_LEADER_RE.search(raw_txt):
                 continue
             txt_simp = to_simplified_chars(raw_txt)
-            if not _BS_BODY_MARKER_RE.search(txt_simp):
+            top_lines = [_norm_text(line) for line in txt_simp.splitlines()[:25]]
+            nonempty_top = [ln for ln in top_lines if ln]
+            head15 = nonempty_top[:15]
+            head15_join = " ".join(head15)
+            if (
+                any(_AUDITOR_START_RE.match(ln) for ln in head15)
+                and not re.search(r"内涵价值|内含价值|审阅报告|embedded\s+value", head15_join, re.IGNORECASE)
+            ):
+                auditor_starts.append(i)
+            has_main_title = any(
+                0 < len(ln) <= 45 and not re.search(r"[。；，]", ln) and _MAIN_TITLE_RE.match(ln)
+                for ln in nonempty_top[:18]
+            )
+            if has_main_title:
+                title_pages.append(i)
+            if has_main_title and _BS_BODY_MARKER_RE.search(txt_simp):
+                has_note_col = any(
+                    re.fullmatch(r"(?:附注|notes?)", ln, re.IGNORECASE) for ln in nonempty_top
+                ) and not bool(_SUMMARY_VAR_HDR_RE.search(txt_simp[:500]))
+                bs_pages.append((i, has_note_col))
+
+        # Priority 1: first formal main statement immediately after an Independent Auditor's Report.
+        for aud_p in auditor_starts:
+            nearby_bs = [bp for bp in bs_pages if aud_p < bp[0] <= aud_p + 20]
+            if not nearby_bs:
                 continue
-            for line in txt_simp.splitlines()[:18]:
-                ln = _norm_text(line)
-                if 0 < len(ln) <= 45 and not re.search(r"[。；，]", ln) and _MAIN_TITLE_RE.match(ln):
-                    start_idx = max(0, i - 6)
+            target_bs = next((bp[0] for bp in nearby_bs if bp[1]), nearby_bs[0][0])
+            post_titles = [tp for tp in title_pages if aud_p < tp <= target_bs]
+            start_idx = post_titles[0] if post_titles else target_bs
+            break
+
+        # Priority 2: formal balance sheet with explicit note-ref column.
+        if start_idx is None:
+            noted_bs = [bp[0] for bp in bs_pages if bp[1]]
+            if noted_bs:
+                start_idx = max(0, noted_bs[0] - 6)
+            elif bs_pages:
+                start_idx = max(0, bs_pages[0][0] - 6)
+
+        # Truncate trailing non-statutory sections (e.g. Embedded Value supplementary report).
+        if start_idx is not None:
+            for j in range(start_idx + 20, n):
+                raw_txt = doc[j].get_text("text")
+                if _DOT_LEADER_RE.search(raw_txt):
+                    continue
+                txt_simp = to_simplified_chars(raw_txt)
+                head10 = [_norm_text(line) for line in txt_simp.splitlines()[:12]]
+                if any(_NON_FIN_END_BANNER_RE.match(ln) for ln in head10 if ln):
+                    end_idx = j - 1
                     break
-            if start_idx is not None:
-                break
     if start_idx is None:
         start_idx = 0
     return start_idx, end_idx
@@ -1762,16 +1829,17 @@ def read_pdf(path: str | Path) -> DocumentModel:
         page_header = ""
         page_curr = ""
         page_unit = ""
-        for r in vrows[:5]:
+        for r_i, r in enumerate(vrows[:8]):
             t = _norm_text(r.text)
-            if not page_header and _MAIN_TITLE_RE.match(t):
-                page_header = t
-                last_main_header = t
-            elif _NOTE_SECTION_BANNER_RE.search(t):
-                if not page_header:
+            if r_i < 5:
+                if not page_header and _MAIN_TITLE_RE.match(t):
                     page_header = t
-                seen_note_section = True
-            if _UNIT_LINE_RE.search(t):
+                    last_main_header = t
+                elif _NOTE_SECTION_BANNER_RE.search(t):
+                    if not page_header:
+                        page_header = t
+                    seen_note_section = True
+            if _PAGE_UNIT_DETECT_RE.search(t):
                 c, u = detect_currency_unit(t)
                 if c:
                     page_curr = c
@@ -1816,9 +1884,16 @@ def read_pdf(path: str | Path) -> DocumentModel:
                 )
                 if is_cont_banner:
                     continue
-                if _MAIN_TITLE_RE.match(txt) and vr.origin_y <= ph * 0.16:
+                is_bullet_or_prose = bool(
+                    re.match(r"^[•·▪\-–—]", txt) or re.search(r"(?:；及|；|。)\s*$", txt)
+                )
+                if _MAIN_TITLE_RE.match(txt) and vr.origin_y <= ph * 0.16 and not is_bullet_or_prose:
                     last_heading = txt
-                elif len(txt) <= 80 and (_STANDALONE_HEADING_RE.match(txt) or (vr.bold and not _UNIT_LINE_RE.search(txt))):
+                elif (
+                    not is_bullet_or_prose
+                    and len(txt) <= 80
+                    and (_STANDALONE_HEADING_RE.match(txt) or (vr.bold and not _UNIT_LINE_RE.search(txt)))
+                ):
                     last_heading = txt
                 recent_ctx.append(txt)
                 if len(recent_ctx) > 8:

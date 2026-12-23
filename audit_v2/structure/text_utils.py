@@ -82,6 +82,23 @@ _TRAD_TO_SIMP = str.maketrans({
     "揮": "挥", "擾": "扰", "暢": "畅", "滲": "渗", "貪": "贪", "勁": "劲",
     "賴": "赖", "詮": "诠", "艷": "艳", "薦": "荐", "萊": "莱", "騷": "骚",
     "馮": "冯", "劉": "刘",
+    "術": "术", "躍": "跃", "暫": "暂", "遠": "远", "潛": "潜", "課": "课",
+    "許": "许", "彌": "弥", "農": "农", "跡": "迹", "難": "难", "盧": "卢",
+    "趨": "趋", "訴": "诉", "賓": "宾", "訟": "讼", "氣": "气", "爾": "尔",
+    "蘭": "兰", "韓": "韩", "慣": "惯", "幾": "几", "盤": "盘", "儘": "尽",
+    "盡": "尽", "絕": "绝", "鑒": "鉴", "啟": "启", "頻": "频", "歐": "欧",
+    "賦": "赋", "屆": "届", "蝕": "蚀", "銖": "铢", "偉": "伟", "擴": "扩",
+    "倉": "仓", "蘇": "苏", "傑": "杰", "灣": "湾", "樂": "乐", "榮": "荣",
+    "雜": "杂", "轄": "辖", "猶": "犹", "隱": "隐", "貴": "贵", "鈎": "钩",
+    "惡": "恶", "貿": "贸", "澤": "泽", "曉": "晓", "尋": "寻", "傢": "家",
+    "龍": "龙", "寧": "宁", "島": "岛", "櫃": "柜", "雖": "虽", "緬": "缅",
+    "憑": "凭", "謝": "谢", "崗": "岗", "孫": "孙", "陸": "陆", "薩": "萨",
+    "奧": "奥", "側": "侧", "輕": "轻", "驟": "骤", "毀": "毁", "滾": "滚",
+    "衝": "冲", "棄": "弃", "鎊": "镑", "駐": "驻", "恆": "恒", "爭": "争",
+    "陣": "阵", "請": "请", "滯": "滞", "寬": "宽", "豐": "丰", "貶": "贬",
+    "楊": "杨", "鳳": "凤", "溫": "温", "罷": "罢", "颱": "台", "攬": "揽",
+    "愛": "爱", "絀": "绌", "滅": "灭", "鑽": "钻", "飛": "飞", "隻": "只",
+    "篩": "筛", "糾": "纠", "談": "谈", "諸": "诸",
 })
 
 _CHINESE_NUM_MAP = {
@@ -270,6 +287,18 @@ def parse_cell_value(text: str) -> tuple[Decimal | None, str]:
     return val, ("percent" if is_pct else "amount")
 
 
+_UNIT_SUFFIX_RE = re.compile(
+    r"(?:(?:HK|US|RMB|CNY)\s*\$?\s*['’]000(?:,000)?|\$\s*['’]000(?:,000)?|"
+    r"(?:百万|十万|万|千)?(?:美元|港元|港币|人民币|元)|"
+    r"(?:in\s+)?(?:millions?|thousands?)|\b(?:HKD|USD|RMB|CNY)\b)",
+    re.IGNORECASE,
+)
+
+
+def _strip_currency_unit_suffix(text: str) -> str:
+    return _UNIT_SUFFIX_RE.sub(" ", text or "")
+
+
 def is_date_or_period_header(text: str) -> bool:
     raw = unicodedata.normalize("NFKC", text or "").strip()
     if not raw:
@@ -279,6 +308,9 @@ def is_date_or_period_header(text: str) -> bool:
     if _CN_YEAR_RE.search(raw):
         return True
     if _YEAR_ONLY_RE.fullmatch(compact(raw)):
+        return True
+    stripped_unit = compact(_strip_currency_unit_suffix(to_simplified(raw)))
+    if _YEAR_ONLY_RE.fullmatch(stripped_unit):
         return True
     if re.fullmatch(r"(?:年初|年末|期初|期末)(?:余额|餘額)?", compact(raw)):
         return True
@@ -343,12 +375,15 @@ def parse_period_info(text: str, *, fallback_year: int | None = None, statement_
         y = int(m.group(1))
         return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31", balance_edge=balance_edge)
 
-    # Check bare year (e.g. "2025", "2024")
+    # Check bare year (e.g. "2025", "2024", or "2025 $’000 千元")
     c = compact(norm)
-    if _YEAR_ONLY_RE.fullmatch(c):
-        y = int(c)
+    c_year = c if _YEAR_ONLY_RE.fullmatch(c) else compact(_strip_currency_unit_suffix(norm))
+    if _YEAR_ONLY_RE.fullmatch(c_year):
+        y = int(c_year)
         if is_duration_stmt:
             return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31")
+        if statement_type == "资产负债表":
+            return PeriodInfo(kind="point", label=f"{y:04d}-12-31", year=y, end_date=f"{y:04d}-12-31", balance_edge="closing")
         return PeriodInfo(kind="duration" if has_duration_hint else "year", label=f"{y:04d}", year=y, end_date=f"{y:04d}-12-31")
 
     if balance_edge:

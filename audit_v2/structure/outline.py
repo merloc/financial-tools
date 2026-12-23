@@ -25,7 +25,8 @@ from .text_utils import (
 )
 
 _MAIN_STMT_TITLE_RE = re.compile(
-    r"资产负债表|财务状况表|利润表|损益表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|权益变动表|现金流量表|"
+    r"资产负债表|财务状况表|利润表|损益表|收入表|全面收益表|全面收入表|综合收益表|综合损益及其他综合收益表|"
+    r"股东权益变动表|所有者权益变动表|权益变动表|现金流量表|"
     r"balance\s+sheet|statement\s+of\s+financial\s+position|"
     r"statement\s+of\s+profit\s+or\s+loss|income\s+statement|"
     r"statement\s+of\s+comprehensive\s+income|"
@@ -94,31 +95,52 @@ def _classify_main_statement_type(raw: RawTable) -> str:
     # 2. Cash flow statement (distinctive operating/investing/financing markers).
     if re.search(
         r"经营活动产生的现金流量|投资活动产生的现金流量|筹资活动(?:产生|使用)的现金流量|"
+        r"来自经营活动的现金流量|来自投资活动的现金流量|来自融资活动的现金流量|"
+        r"经营活动提供的现金净额|投资活动使用的现金净额|融资活动使用的现金净额|"
         r"现金及现金等价物净增加|收到原保险合同保费取得的现金|"
         r"cash\s+flows?\s+from\s+operating|net\s+cash\s+(?:generated\s+from|used\s+in|from)|"
         r"cash\s+and\s+cash\s+equivalents\s+at\s+(?:the\s+)?end",
         lower_all,
+    ) or (
+        re.search(r"现金流量表|cash\s+flows", hint)
+        and re.search(
+            r"operating\s+activities|investing\s+activities|financing\s+activities|"
+            r"经营活动|投资活动|融资活动|筹资活动|经营业务|投资业务|融资业务",
+            lower_all,
+        )
     ):
         return "现金流量表"
 
     # 3. Balance sheet (assets / liabilities / equity totals).
-    if re.search(
-        r"资产总计|资产合计|负债合计|负债及股东权益总计|负债和股东权益总计|"
-        r"负债及权益总计|负债和权益合计|权益合计|"
-        r"total\s+assets|total\s+liabilities|equity\s+and\s+liabilities|total\s+equity\s+and\s+liabilities",
-        lower_all,
-    ) or (
-        re.search(r"^(?:资产|assets)\b", first_col_text, re.IGNORECASE)
-        and re.search(r"货币资金|cash\s+and", lower_all)
+    has_cf_marker = bool(re.search(r"来自经营活动|operating\s+activities", lower_all))
+    if (
+        re.search(
+            r"资产总计|资产合计|负债合计|负债及股东权益总计|负债和股东权益总计|"
+            r"负债及权益总计|负债和权益合计|权益合计|"
+            r"total\s+assets|total\s+liabilities|equity\s+and\s+liabilities|total\s+equity\s+and\s+liabilities",
+            lower_all,
+        )
+        or (
+            not has_cf_marker
+            and re.search(r"总资产|总负债|总权益|净资产|\bnet\s+assets\b", lower_all)
+        )
+        or (
+            re.search(r"^(?:资产|assets)\b", first_col_text, re.IGNORECASE)
+            and re.search(r"货币资金|cash\s+and", lower_all)
+        )
     ):
         return "资产负债表"
 
     # 4. Separate statement of comprehensive income (HKFRS style).
     if (
-        re.search(r"other\s+comprehensive\s+income\s+for\s+the\s+year|total\s+comprehensive\s+income\s+for\s+the\s+year", lower_all)
-        or re.search(r"综合收益表|全面收益表", hint)
+        re.search(
+            r"other\s+comprehensive\s+income\s+for\s+the\s+year|total\s+comprehensive\s+income\s+for\s+the\s+year|"
+            r"其他全面收入|年度全面收入总额|全面收入总额",
+            lower_all,
+        )
+        or re.search(r"综合收益表|全面收益表|全面收入表|综合损益及其他综合收益表", hint)
     ) and not re.search(
-        r"insurance\s+revenue|profit\s+before\s+income\s+tax|营业收入|营业利润|保险服务收入|税前利润|利润总额",
+        r"insurance\s+revenue|profit\s+before\s+income\s+tax|营业收入|营业利润|保险服务收入|保险收益|税前利润|利润总额|除税前溢利|税前溢利",
         lower_all,
     ):
         return "全面收益表"
@@ -126,9 +148,9 @@ def _classify_main_statement_type(raw: RawTable) -> str:
     # 5. Income statement.
     if re.search(
         r"营业收入|营业支出|营业利润|利润总额|净利润|基本每股收益|"
-        r"保险服务收入|保险服务业绩|税前利润|除税前溢利|年度溢利|"
-        r"insurance\s+revenue|insurance\s+service\s+expenses|profit\s+before\s+income\s+tax|"
-        r"net\s+profit\s+for\s+the\s+year|earnings\s+per\s+share",
+        r"保险服务收入|保险服务业绩|保险收益|保险服务开支|税前利润|除税前溢利|税前溢利|年度溢利|纯利|"
+        r"insurance\s+revenue|insurance\s+service\s+expenses|profit\s+before\s+(?:income\s+)?tax(?:ation)?|"
+        r"profit\s+after\s+taxation|net\s+profit\s+for\s+the\s+year|earnings\s+per\s+share",
         lower_all,
     ):
         return "利润表"
@@ -140,9 +162,9 @@ def _classify_main_statement_type(raw: RawTable) -> str:
         return "现金流量表"
     if re.search(r"资产负债表|财务状况表|balance\s+sheet|financial\s+position", hint):
         return "资产负债表"
-    if re.search(r"全面收益表|综合收益表|comprehensive\s+income", hint):
+    if re.search(r"全面收益表|全面收入表|综合收益表|comprehensive\s+income", hint):
         return "全面收益表"
-    if re.search(r"利润表|损益表|profit\s+or\s+loss|income\s+statement", hint):
+    if re.search(r"利润表|损益表|收入表|profit\s+or\s+loss|income\s+statement", hint):
         return "利润表"
     return "主表"
 
@@ -166,7 +188,7 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     # Skip prose sentences ending with Chinese/English sentence terminators.
     if txt.endswith(("。", "；", ";")) or "如下" in txt and txt.endswith(("：", ":")):
         return None
-    if re.search(r"百万元|万元|千元|人民币\d|\d{1,3},\d{3}", txt):
+    if re.search(r"百万元|百万美元|百万港元|万元|千元|亿元|亿美元|亿港元|人民币\d|美元\d|港元\d|\d{1,3},\d{3}", txt):
         return None
 
     # Use resolved Word numbering label if paragraph text doesn't already start with a number.
@@ -193,8 +215,17 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     if m:
         num_str = m.group(1)
         title = m.group(2).strip(" ：:")
-        # Reject dates like "2025年..." or numeric lines like "31 December..."
+        segs = num_str.split(".")
+        # Reject dates ("2025年...", "31 December..."), zero/leading-zero fragments, decimals/percentages/amounts.
         if re.match(r"^(?:19|20)\d{2}", num_str):
+            return None
+        if any(s == "0" or (len(s) > 1 and s.startswith("0")) for s in segs):
+            return None
+        if re.match(r"^\d+\.\d+(?:[%亿万千百美元港元人民币]|$)", stripped):
+            return None
+        if re.match(r"^\d+(?:%|亿美元|亿港元|亿元|百万|万元|千元|美元|港元|元|个基点)", title):
+            return None
+        if re.match(r"^(?:january|february|march|april|may|june|july|august|september|october|november|december)\b", title, re.IGNORECASE):
             return None
         if title and not re.match(r"^(?:年|月|日|%|元)", title) and (
             p.outline_lvl is not None
@@ -203,7 +234,6 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
             or len(title) <= 50
             and not title.endswith(".")
         ):
-            segs = num_str.split(".")
             lvl = 1 + len(segs) if len(segs) > 1 else 2
             return lvl, num_str, title, num_str
 
@@ -212,7 +242,13 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     if m:
         num_str = m.group(1)
         title = strip_continuation_suffix(m.group(2)).strip(" ：:")
-        if title and len(title) <= 60 and not re.match(r"^(?:年|月|日|%|个|项|名|家|天|倍|次|页)", title):
+        if (
+            num_str != "0"
+            and not (len(num_str) > 1 and num_str.startswith("0"))
+            and title
+            and len(title) <= 60
+            and not re.match(r"^(?:年|月|日|%|个|项|名|家|天|倍|次|页|亿|万|千|百|元|美元|港元)", title)
+        ):
             if p.outline_lvl is not None or p.bold or p.style_name.lower().startswith(("head", "标题")):
                 return 2, num_str, title, num_str
 
@@ -221,7 +257,13 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     if m:
         inner = m.group(1)
         title = m.group(2).strip(" ：:")
-        if title and len(title) <= 60 and not re.match(r"^(?:指|见|上述|本集团|本公司|于\d|20\d{2}年)", title):
+        if (
+            title
+            and len(title) <= 60
+            and not re.fullmatch(r"(?:[（(]\s*\d{1,2}\s*[）)]\s*)+", title)
+            and not re.match(r"^\d+(?:\.\d+)?\s*(?:亿|万|百万|美元|港元|元|%)", title)
+            and not re.match(r"^(?:指|见|上述|本集团|本公司|于\d|20\d{2}年)", title)
+        ):
             if inner.isdigit() or (not inner.isascii() and chinese_or_arabic_to_int(inner) is not None):
                 num_val = chinese_or_arabic_to_int(inner)
                 canon = f"({num_val})" if num_val is not None else f"({inner.lower()})"
@@ -616,6 +658,16 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
             tbl.scope = "单主体"
             for c in tbl.amount_columns:
                 c.scope = "单主体"
+
+    # Backfill default currency/unit from parsed main tables when section banners omitted them.
+    if not current_currency:
+        mc = [t.currency for t in merged_main if t.currency]
+        if mc:
+            current_currency = max(set(mc), key=mc.count)
+    if not current_unit:
+        mu = [t.unit for t in merged_main if t.unit]
+        if mu:
+            current_unit = max(set(mu), key=mu.count)
 
     return DocumentStructure(
         document=doc,

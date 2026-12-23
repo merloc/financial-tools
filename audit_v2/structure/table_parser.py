@@ -566,16 +566,18 @@ def _detect_signed_expense(rows: list[TableRow], statement_type: str) -> bool:
 
 
 _EXPLICIT_UNIT_DECL_RE = re.compile(
-    r"(?:单位|列示|以.+?元(?:为?单位|列示)?|"
+    r"(?:单位|列示|以.+?(?:元|港元|港币|美元)(?:为?单位|列示)?|"
+    r"expressed\s+in\s+(?:hong\s+kong\s+dollars?|u\.?s\.?\s+dollars?|renminbi)|"
     r"in\s+(?:millions?|thousands?)|['’]000|"
-    r"[（(]\s*(?:人民币|人民幣|港元|港币|港幣|美元|RMB|CNY|HKD|USD)?\s*(?:百万|百萬元|十万|十萬元|万|萬元|千)?元\s*[）)])",
+    r"^(?:百万|十万|万|千)(?:美元|港元|港币|人民币|元)(?:[，,、\s].*)?$|"
+    r"[（(]\s*(?:人民币|人民幣|港元|港币|港幣|美元|RMB|CNY|HKD|USD)?\s*(?:百万|百萬元|十万|十萬元|万|萬元|千)?(?:美元|港元|港币|港幣|元)\s*[）)])",
     re.IGNORECASE,
 )
 _NARRATIVE_AMOUNT_UNIT_RE = re.compile(
-    r"\d[\d,.，]*\s*(?:百万|十万|万|千|亿)?元",
+    r"\d[\d,.，]*\s*(?:百万|十万|万|千|亿)?(?:美元|港元|港币|港幣|人民币|人民幣|元)",
     re.IGNORECASE,
 )
-_BROKEN_UNIT_FRAG_RE = re.compile(r"^[万萬元千百亿]*元[）)。，、]")
+_BROKEN_UNIT_FRAG_RE = re.compile(r"^[万萬元千百亿]*(?:美元|港元|港币|元)[）)。，、]")
 
 
 def _detect_table_currency_unit(active_header: str, context_lines: tuple[str, ...]) -> tuple[str, str]:
@@ -630,6 +632,29 @@ def parse_raw_table(
         default_unit=eff_unit,
         inherited_note_cols=inherited_note_cols,
     )
+    # Backfill currency/unit from explicit header declarations (e.g. "百万美元" or "2025 $’000 千元")
+    # when table header / context / defaults left them empty.
+    if not eff_curr or not eff_unit:
+        for col in columns:
+            if col.role not in {ColumnRole.LABEL, ColumnRole.AMOUNT}:
+                continue
+            for hpart in col.header_path:
+                hs = " ".join((hpart or "").split()).strip()
+                if not hs or _NARRATIVE_AMOUNT_UNIT_RE.search(hs):
+                    continue
+                if _EXPLICIT_UNIT_DECL_RE.search(hs):
+                    hc, hu = detect_currency_unit(hs)
+                    if hc and not eff_curr:
+                        eff_curr = hc
+                    if hu and not eff_unit:
+                        eff_unit = hu
+        if eff_curr or eff_unit:
+            for col in columns:
+                if col.role == ColumnRole.AMOUNT:
+                    if not col.currency and eff_curr:
+                        col.currency = eff_curr
+                    if not col.unit and eff_unit:
+                        col.unit = eff_unit
     amt_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.AMOUNT}
     note_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.NOTE_REF}
 
