@@ -59,7 +59,7 @@ _MEASURE_PRIORITY = {
 
 _EXPENSE_LABEL_RE = re.compile(
     r"支付|分出保费|提取.*准备金|赔付支出|退保金|保单红利|分保费用|手续费|佣金|管理费|"
-    r"费用|支出|成本|损失|税金|所得税|减值|财务损失|净流出|"
+    r"费用|支出|成本|损失|税金|所得税|减值|财务损失|财务损益|净流出|^减[：:]|"
     r"expenses?|costs?|losses?|loss|income\s+tax|finance\s+expenses?|impairment|"
     r"cash\s+paid|outflows?",
     re.IGNORECASE,
@@ -70,26 +70,33 @@ _LIABILITY_OFFSET_RE = re.compile(
 )
 _CLOSING_ROW_RE = re.compile(
     r"^(?:年末|期末)(?:余额|未分配利润|账面价值|净值|金额)?$|^(?:at|asat)?31december|^closing|"
-    r"年末账面价值|期末账面价值|^20\d{2}年12月31日$|^20\d{2}[-/.]12[-/.]31$",
+    r"年末账面价值|期末账面价值|^20\d{2}年12月31日$|^20\d{2}[-/.]12[-/.]31$|^12月31日$",
     re.IGNORECASE,
 )
 _OPENING_ROW_RE = re.compile(
     r"^(?:年初|期初)(?:余额|未分配利润|账面价值|净值|金额)?$|^(?:at|asat)?1january|^opening|"
-    r"^20\d{2}年1月1日$|^20\d{2}[-/.]0?1[-/.]0?1$",
+    r"^20\d{2}年1月1日$|^20\d{2}[-/.]0?1[-/.]0?1$|^1月1日$",
     re.IGNORECASE,
 )
 _POINT_CLOSING_COL_RE = re.compile(
-    r"年末余额|期末余额|年末数|期末数|closing|at31december|asat31december|12月31日",
+    r"年末余额|期末余额|年末净额|期末净额|年末账面价值|期末账面价值|年末净值|期末净值|"
+    r"年末数|期末数|closing|at31december|asat31december|12月31日",
     re.IGNORECASE,
 )
 _POINT_MOVEMENT_COL_RE = re.compile(
-    r"年初余额|期初余额|年初数|期初数|本年增加|本期增加|本年减少|本期减少|"
+    r"年初余额|期初余额|年初净额|期初净额|年初数|期初数|本年增加|本期增加|本年减少|本期减少|"
+    r"本年转入|本期转入|本年转出|本期转出|转入|转出|"
     r"赔付|转回|核销|其他变动|opening|additions|disposals|movements",
     re.IGNORECASE,
 )
 _AUX_NOTE_TABLE_RE = re.compile(
     r"减值准备(?:余额)?变动|坏账准备(?:余额)?变动|信用损失准备|未确认(?:的)?递延所得税|"
     r"逾期|账龄|到期期限|重要联营|主要财务信息|税率调节|租赁负债|"
+    r"合同服务边际(?:余额调节表|的分析)|当期初始确认|初始确认时|基础项目|直接参与分红特征|"
+    r"履约现金流量和合同服务边际|保险合同金融变动额的分析|"
+    r"以公允价值计量且其变动计入其他综合收益的金融资产确定的|"
+    r"法定税率|实际税率|利润总额的关系|税项支出调节|"
+    r"筹资活动引起的负债变动|(?:贷款|应收|金融资产)减值准备$|"
     r"reconciliation|allowance\s+movement|unrecogni[sz]ed|maturity|financial\s+information\s+of|"
     r"loss\s+allowance\s+for|tax\s+rate",
     re.IGNORECASE,
@@ -142,9 +149,34 @@ _CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
         "期末现金及现金等价物余额",
         "现金及现金等价物的年末余额",
         "现金及现金等价物的期末余额",
+        "现金及现金等价物期末余额",
+        "现金及现金等价物年末余额",
         "cashandcashequivalentsattheend",
         "cashandcashequivalentsattheendoftheyear",
         "cashandcashequivalents",
+    ),
+    "openingcash": (
+        "期初现金及现金等价物余额",
+        "年初现金及现金等价物余额",
+        "现金及现金等价物期初余额",
+        "现金及现金等价物的期初余额",
+        "现金及现金等价物年初余额",
+        "cashandcashequivalentsatthebeginning",
+        "cashandcashequivalentsatthebeginningoftheyear",
+    ),
+    "deferredtaxasset": (
+        "递延所得税资产",
+        "递延税项资产",
+        "递延税项资产净额",
+        "deferredincometaxassets",
+        "deferredtaxassets",
+    ),
+    "deferredtaxliability": (
+        "递延所得税负债",
+        "递延税项负债",
+        "递延税项负债净额",
+        "deferredincometaxliabilities",
+        "deferredtaxliabilities",
     ),
     "oci": (
         "其他综合收益的税后净额",
@@ -165,8 +197,35 @@ _CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
     ),
     "otherincome": ("其他收益", "其他业务收入", "otherincome"),
     "incometax": ("所得税费用", "所得税", "incometaxexpense", "incometax"),
-    "insurancefinance": ("承保财务损失", "承保财务损益", "insurancefinanceexpenses", "insurancefinanceincome"),
+    "insurancefinance_pl": (
+        "承保财务损失",
+        "承保财务损益",
+        "在损益中确认的保险合同金融变动额",
+        "insurancefinanceexpenses",
+        "insurancefinanceincome",
+    ),
+    "reinsfinance_pl": (
+        "分出再保险财务收益",
+        "分出再保险财务损益",
+        "分出再保险财务费用",
+        "在损益中确认的分出再保险合同金融变动额",
+    ),
 }
+
+_CARRYING_ROW_RE = re.compile(
+    r"(?:账面价值|账面净值|carryingamount|netbookvalue)$",
+    re.IGNORECASE,
+)
+_INS_CONTRACT_LINE_RE = re.compile(
+    r"^(?:签发的)?(?:分出再)?保险合同(?:资产|负债)$",
+    re.IGNORECASE,
+)
+_NON_GMM_MODEL_RE = re.compile(r"未采用保费分配法|非保费分配法|general\s+model|通用模型", re.IGNORECASE)
+_PAA_MODEL_RE = re.compile(r"(?<!未)(?<!非)采用保费分配法|premium\s+allocation\s+approach|\bPAA\b", re.IGNORECASE)
+_CSM_OR_INITIAL_RE = re.compile(
+    r"履约现金流量和合同服务边际|合同服务边际(?:余额调节表|的分析)|当期初始确认|初始确认时|基础项目|直接参与分红特征",
+    re.IGNORECASE,
+)
 
 _NARRATIVE_AMT_RE = re.compile(
     r"(?:人民币|RMB|CNY|港元|HKD|美元|USD)?\s*([（(]?[-−]?\d{1,3}(?:[,，]\d{3})*(?:\.\d+)?[)）]?)\s*(百万元|万元|千元|亿元|元|million|thousand)?",
@@ -241,11 +300,37 @@ def _generate_note_queries(structure: DocumentStructure) -> list[NoteQuery]:
     return queries
 
 
+@dataclass
+class _L2CompositeTarget:
+    """Deterministic multi-source target (e.g. IFRS 17 GMM + PAA exact partition)."""
+    tables: tuple[LogicalTable, ...]
+    rows: tuple[TableRow, ...]
+    cols: tuple[TableColumn, ...]
+    score: int
+    formula_note: str = ""
+
+
 def _collect_node_and_descendants(
     structure: DocumentStructure,
     canon_path: str,
 ) -> tuple[list[OutlineNode], list[LogicalTable], list[Any]]:
     nodes = list(structure.note_index.get(canon_path, ()))
+    if not nodes and "," in canon_path:
+        # Support explicit comma-separated compound note refs (e.g. '11,26') without fabricating refs.
+        parts = [canonicalize_note_path(p.strip()) for p in canon_path.split(",") if p.strip()]
+        seen_nids: set[str] = set()
+        for part in parts:
+            for n in structure.note_index.get(part, ()):
+                if n.node_id not in seen_nids:
+                    seen_nids.add(n.node_id)
+                    nodes.append(n)
+            if not any(structure.note_index.get(part, ())):
+                for key, nlist in structure.note_index.items():
+                    if key.endswith(f".{part}"):
+                        for n in nlist:
+                            if n.node_id not in seen_nids:
+                                seen_nids.add(n.node_id)
+                                nodes.append(n)
     if not nodes:
         # Try stripping leading chapter number if note index doesn't carry it (or vice versa).
         for key, nlist in structure.note_index.items():
@@ -351,21 +436,30 @@ def _label_match_score(main_label: str, note_label: str, subtitle: str = "") -> 
     # Exact concept synonym equivalence (guard against reinsurance qualifiers crossing over!).
     ml_has_reins = bool(re.search(r"分出|摊回|reinsurance", ml))
     nl_has_reins = bool(re.search(r"分出|摊回|reinsurance", nl))
+    nl_core = re.sub(r"(?:合计|小计|净额|总额|余额)$", "", nl)
     if ml_has_reins == nl_has_reins:
         ml_has_other = bool(re.match(r"^(?:其他|other)", ml))
         nl_has_other = bool(re.match(r"^(?:其他|other)", nl))
         if ml_has_other == nl_has_other:
             for _canon, syns in _CONCEPT_SYNONYMS.items():
                 s_norm = [compact(to_simplified(x)).lower() for x in syns]
-                if any(s == ml or (len(s) >= 6 and s in ml) for s in s_norm):
-                    if any(s == nl or (len(s) >= 6 and s in nl) for s in s_norm):
+                ml_hit = any(s == ml or (len(s) >= 6 and s == re.sub(r"(?:合计|小计|净额|总额|余额)$", "", ml)) for s in s_norm)
+                if ml_hit:
+                    if any(
+                        s == nl or (nl_core and s == nl_core) or (len(s) >= 6 and len(nl) <= len(s) + 3 and nl.endswith(s))
+                        for s in s_norm
+                    ):
                         return 85
                     if sub and any(s == sub or (len(s) >= 6 and s in sub) for s in s_norm) and nl in _GENERIC_TOTAL_LABELS:
                         return 80
-    # Strip trailing parentheticals like "(RMB yuan per share)" for comparison.
+    # Strip trailing parentheticals like "(RMB yuan per share)" and slash/paren ordering variants.
     ml_base = re.sub(r"\([^)]*\)", "", ml)
     nl_base = re.sub(r"\([^)]*\)", "", nl)
     if ml_base and nl_base and ml_base == nl_base:
+        return 90
+    ml_sym = re.sub(r"[╱/()（）]", "", ml)
+    nl_sym = re.sub(r"[╱/()（）]", "", nl)
+    if ml_sym and nl_sym and ml_sym == nl_sym:
         return 90
     if len(ml_base) >= 4 and len(nl_base) >= 4:
         if nl_base.endswith(ml_base):
@@ -393,6 +487,52 @@ def _label_match_score(main_label: str, note_label: str, subtitle: str = "") -> 
     return 0
 
 
+def _is_reins_text(text: str) -> bool:
+    return bool(re.search(r"分出|摊回|再保险合同|reinsurance", to_simplified(text), re.IGNORECASE))
+
+
+def _row_matches_suffix_semantics(main_lbl_norm: str, suffix: str) -> tuple[bool, int]:
+    """Check whether a rollforward row suffix (after date/年末) semantically matches main_lbl_norm."""
+    suf = normalize_acct_label(suffix)
+    if not suf or suf in {"余额", "账面价值", "净值", "balance", "carryingamount"}:
+        return True, 0
+    if _label_match_score(main_lbl_norm, suf) < 70:
+        return False, 0
+    # Strict direction checks: asset vs liability, reinsurance vs direct, gross vs net.
+    main_reins = _is_reins_text(main_lbl_norm)
+    suf_reins = _is_reins_text(suf)
+    if main_reins != suf_reins:
+        return False, 0
+    main_asset = "资产" in main_lbl_norm or "asset" in main_lbl_norm
+    main_liab = "负债" in main_lbl_norm or "liabilit" in main_lbl_norm
+    suf_asset = "资产" in suf or "asset" in suf
+    suf_liab = "负债" in suf or "liabilit" in suf
+    if main_asset and not main_liab and suf_liab and not suf_asset:
+        return False, 0
+    if main_liab and not main_asset and suf_asset and not suf_liab:
+        return False, 0
+    # Disallow matching net asset/liability summary line when main asks for gross asset or gross liability
+    # (allow 递延税项资产净额 for 递延所得税资产!).
+    is_deferred_tax = "递延所得税" in main_lbl_norm or "递延税项" in main_lbl_norm
+    if not is_deferred_tax and "净" not in main_lbl_norm and re.search(r"净资产|净负债|净额|net", suf, re.IGNORECASE):
+        return False, 0
+    return True, 25
+
+
+def _detect_ifrs17_model_tag(table: LogicalTable) -> str:
+    """Return 'gmm' (non-PAA / general model), 'paa', or '' strictly from explicit text."""
+    ctx = to_simplified(f"{table.subtitle} {' '.join(table.context_lines[-3:])}")
+    if _CSM_OR_INITIAL_RE.search(ctx) or _CSM_OR_INITIAL_RE.search(to_simplified(table.title)):
+        return ""
+    has_gmm = bool(_NON_GMM_MODEL_RE.search(ctx))
+    has_paa = bool(_PAA_MODEL_RE.search(ctx))
+    if has_gmm and not has_paa:
+        return "gmm"
+    if has_paa and not has_gmm:
+        return "paa"
+    return ""
+
+
 def _locate_in_rollforward(
     table: LogicalTable,
     query: NoteQuery,
@@ -401,9 +541,13 @@ def _locate_in_rollforward(
     hits: list[tuple[LogicalTable, TableRow, TableColumn, int]] = []
     if not table.amount_columns:
         return hits
+    # Cash-flow / income-statement duration queries should never match balance rollforward ending rows.
+    if query.period.kind == "duration" and query.main_table.statement_type in {"现金流量表", "利润表", "全面收益表"}:
+        return hits
 
     main_year = query.period.year
     tbl_year = _table_year(table)
+    main_lbl_norm = normalize_acct_label(query.main_row.label)
 
     # Prefer total column if present; else match column scope/period or single amount col.
     total_cols = [c for c in table.amount_columns if c.is_total_col]
@@ -434,6 +578,13 @@ def _locate_in_rollforward(
         else:
             return hits
 
+    # If a T2 table has multiple total cols (e.g. GMM + PAA, or subtotal + grand total),
+    # handle exact GMM+PAA pair downstream in _collect_ifrs17_single_table_composites; here check if grand 总计 exists.
+    if len(cand_cols) >= 2 and all(c.is_total_col for c in cand_cols):
+        grand = [c for c in cand_cols if compact(to_simplified(c.leaf_header)) in {"总计", "grandtotal"}]
+        if len(grand) == 1:
+            cand_cols = grand
+
     # Prefer NBV block rows when the table contains an explicit 账面价值 / carrying amount block.
     nbv_rows = [r for r in table.rows if not r.is_section_header and r.block_name and _NBV_BLOCK_RE.search(to_simplified(r.block_name))]
     search_rows = nbv_rows if nbv_rows else [r for r in table.rows if not r.is_section_header]
@@ -441,41 +592,52 @@ def _locate_in_rollforward(
     # Precompute subtitle/aux scoring adjustments.
     has_nbv = bool(nbv_rows)
     if has_nbv and not total_cols and cand_cols:
-        # Continuation rollforward tables (e.g. NBV block split across page break without repeating 'Total' header):
-        # pick the rightmost amount column only when all prior columns have identical/unknown headers.
         if all(c.period.kind == "unknown" and not c.leaf_header for c in cand_cols):
             cand_cols = [max(cand_cols, key=lambda c: c.col_idx)]
 
-    def _row_score_base(*, is_closing: bool) -> int:
+    tbl_ctx = to_simplified(f"{table.title} {table.subtitle} {' '.join(table.context_lines[-2:])}")
+    is_aux = bool(_AUX_NOTE_TABLE_RE.search(tbl_ctx)) and not bool(_AUX_NOTE_TABLE_RE.search(to_simplified(query.main_row.label)))
+    # Cross-check reinsurance affinity at table level to avoid mixing direct & ceded contracts.
+    tbl_has_reins = _is_reins_text(f"{table.subtitle} {' '.join(table.context_lines[-2:])}")
+    main_has_reins = _is_reins_text(main_lbl_norm)
+
+    def _row_score_base(*, is_closing: bool, suffix_bonus: int = 0) -> int:
         score = 115 if has_nbv else 75
         if is_closing:
             score += 4
+        score += suffix_bonus
         if table.subtitle and _label_match_score(query.main_row.label, table.subtitle) >= 70:
             score += 15
-        elif _AUX_NOTE_TABLE_RE.search(to_simplified(f"{table.subtitle} {' '.join(table.context_lines[-2:])}")):
+        if is_aux:
             score -= 35
+        if main_has_reins == tbl_has_reins and suffix_bonus > 0:
+            score += 5
         return score
 
-    # Step B: Explicit full closing date row matching main_year directly (independent of _table_year!).
+    # Step B: Explicit full closing date row matching main_year directly (with optional item suffix!).
     if main_year:
         explicit_re = re.compile(
-            rf"^(?:{main_year}年12月31日|{main_year}[-/.]12[-/.]31|(?:at|asat)?31december{main_year})$",
+            rf"^(?:{main_year}年12月31日|{main_year}[-/.]12[-/.]31|(?:at|asat)?31december{main_year})(?:的)?(?P<suffix>.*)$",
             re.IGNORECASE,
         )
         explicit_hits: list[tuple[LogicalTable, TableRow, TableColumn, int]] = []
         for r in search_rows:
             norm = normalize_acct_label(r.label)
-            if not explicit_re.search(norm):
+            m = explicit_re.match(norm)
+            if not m:
+                continue
+            ok_suf, suf_bonus = _row_matches_suffix_semantics(main_lbl_norm, m.group("suffix"))
+            if not ok_suf:
                 continue
             for c in cand_cols:
                 if r.values.get(c.col_idx) is None:
                     continue
-                score = _row_score_base(is_closing=True) + (8 if c.is_total_col else 0)
+                score = _row_score_base(is_closing=True, suffix_bonus=suf_bonus) + (8 if c.is_total_col else 0)
                 explicit_hits.append((table, r, c, score))
         if explicit_hits:
             return explicit_hits
 
-    # Step C: Generic closing/opening keyword fallback.
+    # Step C: Generic closing/opening keyword fallback (also supporting '年末的<科目>' / '其中：<科目>').
     want_closing = False
     want_opening = False
     if forced_closing:
@@ -493,10 +655,35 @@ def _locate_in_rollforward(
         want_closing = True
 
     edge_re = _CLOSING_ROW_RE if want_closing else _OPENING_ROW_RE
+    suf_edge_re = re.compile(r"^(?:年末|期末)(?:的)?(?P<suffix>.+)$" if want_closing else r"^(?:年初|期初)(?:的)?(?P<suffix>.+)$")
+    in_closing_section = False
     for r in search_rows:
+        raw_norm = compact(to_simplified(r.label)).lower()
         norm = normalize_acct_label(r.label)
-        if not edge_re.search(norm):
-            # Also allow PRC rollforward where prior-year closing "2024年12月31日" appears at top of 2025 table.
+        suf_bonus = 0
+        matched = False
+        if want_closing and re.match(r"^(?:年初|期初|opening|1january|20\d{2}年1月1日)", raw_norm, re.IGNORECASE):
+            in_closing_section = False
+            continue
+        if edge_re.search(norm):
+            matched = True
+            in_closing_section = True
+        else:
+            ms = suf_edge_re.match(norm)
+            if ms:
+                ok_suf, suf_bonus = _row_matches_suffix_semantics(main_lbl_norm, ms.group("suffix"))
+                if ok_suf:
+                    matched = True
+                    in_closing_section = True
+            elif in_closing_section and want_closing:
+                # Match trailing '其中：保险合同负债' immediately under '年末的保险合同负债净额'.
+                m_sub = re.match(r"^(?:其中[：:]|including[：:])(?P<suffix>.+)$", raw_norm, re.IGNORECASE)
+                if m_sub:
+                    ok_suf, suf_bonus = _row_matches_suffix_semantics(main_lbl_norm, m_sub.group("suffix"))
+                    if ok_suf and suf_bonus > 0:
+                        matched = True
+                        suf_bonus += 5
+        if not matched:
             if want_opening and main_year and re.search(rf"^{main_year}年12月31日$", norm):
                 pass
             else:
@@ -508,9 +695,77 @@ def _locate_in_rollforward(
         for c in cand_cols:
             if r.values.get(c.col_idx) is None:
                 continue
-            score = _row_score_base(is_closing=want_closing) + (8 if c.is_total_col else 0)
+            score = _row_score_base(is_closing=want_closing, suffix_bonus=suf_bonus) + (8 if c.is_total_col else 0)
             hits.append((table, r, c, score))
     return hits
+
+
+def _collect_ifrs17_single_table_composite(
+    table: LogicalTable,
+    query: NoteQuery,
+) -> _L2CompositeTarget | None:
+    """Exact single-table IFRS 17 GMM + PAA partition sum (2 total cols, 0 guessing)."""
+    main_lbl_norm = normalize_acct_label(query.main_row.label)
+    if query.period.kind != "point" or not _INS_CONTRACT_LINE_RE.match(main_lbl_norm):
+        return None
+    if table.archetype != TableArchetype.T2_ROLLFORWARD:
+        return None
+    main_year = query.period.year
+    tbl_year = _table_year(table)
+    if main_year and tbl_year and tbl_year != main_year:
+        return None
+    total_cols = [c for c in table.amount_columns if c.is_total_col]
+    # Skip tables that already have an explicit outer '总计' column.
+    if len(total_cols) != 2:
+        return None
+    # Verify header paths or table context explicitly partition into non-PAA (GMM) and PAA.
+    col_hdrs = [to_simplified(" ".join(c.header_path)) for c in total_cols]
+    has_gmm_col = any(_NON_GMM_MODEL_RE.search(h) for h in col_hdrs)
+    has_paa_col = any(_PAA_MODEL_RE.search(h) for h in col_hdrs)
+    if not (has_gmm_col and has_paa_col):
+        # Some PDFs collapse both group banners onto the same parent header span (e.g. '未采用保费分配法计量的合同 采用保费分配法计量的合同').
+        merged_both = all(_NON_GMM_MODEL_RE.search(h) and _PAA_MODEL_RE.search(h) for h in col_hdrs)
+        if not merged_both:
+            return None
+    # Verify columns match query period if column period is declared.
+    if main_year and any(c.period.year for c in total_cols):
+        if not all(c.period.year == main_year for c in total_cols):
+            return None
+    # Find the exact closing balance row matching main_lbl_norm (prefer '其中：<main_lbl>' over '净额').
+    best_row: TableRow | None = None
+    best_prio = -1
+    in_closing = False
+    for r in table.rows:
+        if r.is_section_header:
+            continue
+        raw_norm = compact(to_simplified(r.label)).lower()
+        norm = normalize_acct_label(r.label)
+        if re.match(r"^(?:年初|期初|opening|1january|20\d{2}年1月1日)", raw_norm, re.IGNORECASE):
+            in_closing = False
+            continue
+        if re.match(r"^(?:年末|期末|20\d{2}年12月31日)", raw_norm):
+            in_closing = True
+        m_sub = re.match(r"^(?:其中[：:]|including[：:])(?P<suf>.+)$", raw_norm, re.IGNORECASE)
+        if in_closing and m_sub:
+            ok_s, _ = _row_matches_suffix_semantics(main_lbl_norm, m_sub.group("suf"))
+            if ok_s and all(r.values.get(c.col_idx) is not None for c in total_cols):
+                if best_prio < 3:
+                    best_row, best_prio = r, 3
+        ms = re.match(r"^(?:年末|期末|20\d{2}年12月31日)(?:的)?(?P<suf>.+)$", norm)
+        if ms:
+            ok_s, _ = _row_matches_suffix_semantics(main_lbl_norm, ms.group("suf"))
+            if ok_s and all(r.values.get(c.col_idx) is not None for c in total_cols):
+                if best_prio < 2:
+                    best_row, best_prio = r, 2
+    if best_row is None:
+        return None
+    return _L2CompositeTarget(
+        tables=(table, table),
+        rows=(best_row, best_row),
+        cols=(total_cols[0], total_cols[1]),
+        score=135,
+        formula_note="IFRS17(GMM+PAA单表合计)",
+    )
 
 
 def _locate_in_table(
@@ -528,7 +783,12 @@ def _locate_in_table(
         aux_penalty = -35
     sub_bonus = 15 if (table.subtitle and _label_match_score(query.main_row.label, table.subtitle) >= 70) else 0
 
-    if table.archetype == TableArchetype.T2_ROLLFORWARD:
+    has_bare_date_rf = (
+        query.period.kind == "point"
+        and any(normalize_acct_label(r.label) == "1月1日" for r in table.rows)
+        and any(normalize_acct_label(r.label) == "12月31日" for r in table.rows)
+    )
+    if table.archetype == TableArchetype.T2_ROLLFORWARD or has_bare_date_rf:
         rf_hits = _locate_in_rollforward(table, query)
         if rf_hits:
             return rf_hits
@@ -537,6 +797,17 @@ def _locate_in_table(
     cand_cols: list[tuple[TableColumn, int]] = []
     main_lbl_norm = normalize_acct_label(query.main_row.label)
     is_oci_query = "其他综合收益" in main_lbl_norm or "othercomprehensiveincome" in main_lbl_norm
+    is_provision_query = bool(re.search(r"减值准备|坏账准备|allowance|impairment", main_lbl_norm, re.IGNORECASE))
+    is_notional_query = "名义" in main_lbl_norm or "notional" in main_lbl_norm
+    full_hdrs = [compact(to_simplified(" ".join(c.header_path))).lower() for c in table.amount_columns]
+    tbl_splits_asset_liab = (
+        any(re.search(r"资产|assets?", h, re.IGNORECASE) for h in full_hdrs)
+        and any(re.search(r"负债|liabilit", h, re.IGNORECASE) for h in full_hdrs)
+    )
+    main_wants_asset = bool(re.search(r"资产$|assets?$", main_lbl_norm, re.IGNORECASE))
+    main_wants_liab = bool(re.search(r"负债$|liabilities?$", main_lbl_norm, re.IGNORECASE))
+    col_exact_matches_main_ids: set[int] = set()
+
     for c in table.amount_columns:
         if c.measure_role == "original_currency":
             continue
@@ -546,24 +817,56 @@ def _locate_in_table(
         ok_p, p_score = _period_matches(c, query.period, table.title)
         if not ok_p:
             continue
+        full_hdr = compact(to_simplified(" ".join(c.header_path))).lower()
+        leaf = compact(to_simplified(c.leaf_header)).lower()
+        # OCI income-statement duration queries must not hit pure balance-sheet point date columns,
+        # and balance-sheet OCI point queries must not hit pure P&L duration flow columns (e.g. 税前/所得税/税后净额).
+        if is_oci_query and query.period.kind == "duration" and c.period.kind == "point":
+            if not re.search(r"税后净额|税后归属于|发生额|netoftax", full_hdr, re.IGNORECASE):
+                continue
+        if is_oci_query and query.period.kind == "point" and c.period.kind == "duration":
+            if not re.search(r"余额|期末|年末|12月31日|balance|closing", full_hdr, re.IGNORECASE):
+                continue
         m_prio = _MEASURE_PRIORITY.get(c.measure_role, 6)
         if m_prio >= 90:
             continue
         col_score = p_score * 10 + (15 if strict_sc else 0) - m_prio
-        leaf = compact(to_simplified(c.leaf_header)).lower()
         if c.is_total_col:
             col_score += 20
+        if not is_provision_query and c.measure_role == "provision":
+            col_score -= 30
+        if not is_notional_query and re.search(r"名义金额|合同金额|notional", full_hdr, re.IGNORECASE):
+            col_score -= 35
+        if tbl_splits_asset_liab and not (main_wants_asset and main_wants_liab):
+            col_has_asset = bool(re.search(r"资产|assets?", full_hdr, re.IGNORECASE))
+            col_has_liab = bool(re.search(r"负债|liabilit", full_hdr, re.IGNORECASE))
+            if main_wants_asset and col_has_asset and not col_has_liab:
+                col_score += 30
+            elif main_wants_asset and col_has_liab and not col_has_asset:
+                col_score -= 30
+            elif main_wants_liab and col_has_liab and not col_has_asset:
+                col_score += 30
+            elif main_wants_liab and col_has_asset and not col_has_liab:
+                col_score -= 30
         if query.period.kind == "point":
             if c.period.kind == "point":
                 col_score += 25
-            if _POINT_CLOSING_COL_RE.search(leaf):
-                col_score += 25
-            elif _POINT_MOVEMENT_COL_RE.search(leaf):
-                col_score -= 15
-            # Deferred tax tables expose both tax amount and temporary difference columns.
+            if c.measure_role != "provision":
+                if _POINT_MOVEMENT_COL_RE.search(leaf):
+                    col_score -= 25
+                elif _POINT_CLOSING_COL_RE.search(leaf):
+                    col_score += 25
+            # Deferred tax tables expose both tax amount and temporary difference or offset/after-offset columns.
             if _DEFERRED_TAX_TEMP_DIFF_RE.search(leaf):
                 col_score -= 20
-            elif leaf and (leaf == main_lbl_norm or ("递延所得税" in main_lbl_norm and leaf in main_lbl_norm)):
+            if re.search(r"抵销后余额|抵销后净额|互抵后余额|互抵后净额|afteroffset", full_hdr, re.IGNORECASE):
+                col_score += 25
+            elif re.search(r"互抵金额|抵销金额|offsetamount", full_hdr, re.IGNORECASE):
+                col_score -= 25
+            if leaf and leaf == main_lbl_norm:
+                col_score += 35
+                col_exact_matches_main_ids.add(c.col_idx)
+            elif leaf and "递延所得税" in main_lbl_norm and leaf in main_lbl_norm:
                 col_score += 25
         elif query.period.kind == "duration":
             if c.period.kind == "duration":
@@ -590,25 +893,19 @@ def _locate_in_table(
     else:
         period_kind_bonus = 0
 
-    # Single-item note with gross + less:provision + net total row MUST select the net total row!
+    # Single-item note with gross + less:provision + net total row MUST select the net total / carrying-value row!
     total_rows = [
         r for r in table.rows
         if not r.is_section_header and (r.is_total or _TOTAL_ROW_RE.search(normalize_acct_label(r.label)))
+    ]
+    carrying_rows = [
+        r for r in table.rows
+        if not r.is_section_header and _CARRYING_ROW_RE.search(normalize_acct_label(r.label))
     ]
     has_provision_deduction = any(
         re.search(r"减[：:].*(?:准备|减值)|less.*(?:allowance|impairment|provision)", to_simplified(r.label), re.IGNORECASE)
         for r in table.rows
     )
-    if is_single_item_note and total_rows and (has_provision_deduction or any(c.measure_role == "net" for c in best_cols)):
-        chosen_r = total_rows[-1]
-        out: list[tuple[LogicalTable, TableRow, TableColumn, int]] = []
-        for c in best_cols:
-            if chosen_r.values.get(c.col_idx) is not None:
-                m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
-                out.append((table, chosen_r, c, 110 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus))
-        if out:
-            return out
-
     # Deferred-tax joint offsetting summary table (lists BOTH assets & liabilities with NO temporary-difference columns)
     # holds the balance-sheet net-of-offset figures and must outrank gross breakdown tables.
     is_net_deferred_tax_query = "递延所得税" in main_lbl_norm or "deferredincometax" in main_lbl_norm
@@ -619,10 +916,83 @@ def _locate_in_table(
         has_asset_kw = bool(re.search(r"资产|assets?", tbl_title_simp, re.IGNORECASE))
         has_liab_kw = bool(re.search(r"负债|liabilities?", tbl_title_simp, re.IGNORECASE))
         has_offset_kw = bool(re.search(r"互抵|列示净额|抵销|offset", tbl_title_simp, re.IGNORECASE))
-        if (has_asset_kw and has_liab_kw and not tbl_has_temp_diff_col) or has_offset_kw:
+        has_after_offset_col = any(
+            re.search(r"抵销后余额|抵销后净额|互抵后余额|互抵后净额", compact(to_simplified(" ".join(c.header_path))))
+            for c in table.amount_columns
+        )
+        if (has_asset_kw and has_liab_kw and not tbl_has_temp_diff_col) or has_offset_kw or has_after_offset_col:
             dt_offset_bonus = 40
         elif tbl_has_temp_diff_col:
             dt_offset_bonus = -25
+
+    if any(c.col_idx in col_exact_matches_main_ids for c in best_cols) and not (is_net_deferred_tax_query and tbl_has_temp_diff_col):
+        data_rows = [r for r in table.rows if not r.is_section_header and r.has_any_amount]
+        target_r = total_rows[-1] if total_rows else (data_rows[0] if len(data_rows) == 1 else None)
+        if target_r is not None:
+            out: list[tuple[LogicalTable, TableRow, TableColumn, int]] = []
+            for c in best_cols:
+                if c.col_idx in col_exact_matches_main_ids and target_r.values.get(c.col_idx) is not None:
+                    m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                    out.append((table, target_r, c, 118 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus))
+            if out:
+                return out
+
+    if is_single_item_note and (carrying_rows or (total_rows and (has_provision_deduction or any(c.measure_role == "net" for c in best_cols)))):
+        chosen_r = carrying_rows[-1] if carrying_rows else total_rows[-1]
+        out = []
+        for c in best_cols:
+            if chosen_r.values.get(c.col_idx) is not None:
+                m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                out.append((table, chosen_r, c, 112 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus))
+        if out:
+            return out
+
+    # IFRS 17 / CAS 25 expense-analysis tables often show both "by nature" subtotals and an explicit
+    # "列报为“<statement line>”" row ("by function"). The explicit presentation row MUST always win.
+    if len(main_lbl_norm) >= 2:
+        pres_pat = re.compile(rf"列报为[“\"']?{re.escape(main_lbl_norm)}[”\"']?$", re.IGNORECASE)
+        pres_hits = []
+        for r_p in table.rows:
+            if r_p.is_section_header:
+                continue
+            rp_raw = compact(to_simplified(r_p.label)).lower()
+            if pres_pat.search(rp_raw):
+                for c in best_cols:
+                    if r_p.values.get(c.col_idx) is not None:
+                        m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                        pres_hits.append((table, r_p, c, 120 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus))
+        if pres_hits:
+            return pres_hits
+
+    # Combined multi-section note table: match section header OR merged-prefix first row -> following 小计 row!
+    merged_prefix_skip_rows: set[int] = set()
+    for idx_r, r_start in enumerate(table.rows):
+        rn_start = normalize_acct_label(r_start.label)
+        is_sec_match = r_start.is_section_header and _label_match_score(query.main_row.label, r_start.label) >= 90
+        is_merged_prefix = (
+            not r_start.is_section_header
+            and not r_start.is_total
+            and not r_start.is_subtotal
+            and len(main_lbl_norm) >= 4
+            and rn_start.startswith(main_lbl_norm)
+            and len(rn_start) > len(main_lbl_norm) + 2
+            and not _NET_PRESENTED_ROW_RE.search(rn_start)
+            and "(" not in rn_start
+        )
+        if is_sec_match or is_merged_prefix:
+            for r_nxt in table.rows[idx_r + 1 :]:
+                if r_nxt.is_subtotal:
+                    out = []
+                    for c in best_cols:
+                        if r_nxt.values.get(c.col_idx) is not None:
+                            m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                            out.append((table, r_nxt, c, 110 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus))
+                    if out:
+                        if is_merged_prefix:
+                            merged_prefix_skip_rows.add(r_start.row_idx)
+                        return out
+                if r_nxt.is_total or r_nxt.is_section_header:
+                    break
 
     # Score candidate rows by exact/canonical label match first.
     title_score = _label_match_score(query.main_row.label, table.title, table.subtitle)
@@ -630,7 +1000,7 @@ def _locate_in_table(
     has_exact_specific_row = False
     has_strong_semantic_row = False
     for r in table.rows:
-        if r.is_section_header:
+        if r.is_section_header or r.row_idx in merged_prefix_skip_rows:
             continue
         lscore = _label_match_score(query.main_row.label, r.label, table.subtitle)
         if lscore >= 70:
@@ -660,6 +1030,32 @@ def _locate_in_table(
                     m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
                     label_hits.append((table, r, c, lscore + (5 if r.is_total else 0) + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus + row_adj))
 
+    # IFRS 17 finance income/expense grouped '其中：在损益中确认 / 在其他综合收益中确认' block locator.
+    if not has_exact_specific_row and re.search(r"承保财务|分出再保险财务|保险合同金融变动额", main_lbl_norm):
+        want_reins = _is_reins_text(main_lbl_norm)
+        want_oci = query.main_table.statement_type == "全面收益表" or "金融变动额" in main_lbl_norm
+        cur_grp = ""
+        in_wherein = False
+        for r in table.rows:
+            rn = normalize_acct_label(r.label)
+            if "分出再保险合同金融变动额" in rn:
+                cur_grp = "reins"
+                in_wherein = False
+            elif "保险合同金融变动额" in rn:
+                cur_grp = "direct"
+                in_wherein = False
+            elif re.match(r"^其中[：:]?$", rn):
+                in_wherein = True
+            elif in_wherein and cur_grp == ("reins" if want_reins else "direct"):
+                if (want_oci and "其他综合收益" in rn) or (not want_oci and "损益中确认" in rn):
+                    out = []
+                    for c in best_cols:
+                        if r.values.get(c.col_idx) is not None:
+                            m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                            out.append((table, r, c, 106 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus))
+                    if out:
+                        return out
+
     # For compound equity/reserve tables (e.g. "盈余公积及一般风险准备"), if prefixed children
     # like 法定盈余公积 / 任意盈余公积 precede a 小计 row (before the grand 合计), select that 小计 row.
     if not has_exact_specific_row and "及" in to_simplified(table.title) and main_lbl_norm in compact(to_simplified(table.title)):
@@ -685,6 +1081,18 @@ def _locate_in_table(
             if chosen_r.values.get(c.col_idx) is not None:
                 m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
                 out.append((table, chosen_r, c, 105 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus + dt_offset_bonus))
+        if out:
+            return out
+
+    # For multi-table derivative/asset-liability notes whose table title matches the query closely
+    # and the selected column explicitly disambiguates asset vs liability, prefer the table's total row.
+    if tbl_splits_asset_liab and (main_wants_asset or main_wants_liab) and total_rows and not has_exact_specific_row:
+        chosen_r = total_rows[-1]
+        out = []
+        for c in best_cols:
+            if chosen_r.values.get(c.col_idx) is not None:
+                m_bonus = max(0, 20 - _MEASURE_PRIORITY.get(c.measure_role, 6) * 3)
+                out.append((table, chosen_r, c, 104 + m_bonus + sub_bonus + aux_penalty + period_kind_bonus))
         if out:
             return out
 
@@ -758,16 +1166,44 @@ def _narrative_fallback(
     return None
 
 
-def _resolve_sign_convention(main_label: str, main_val: Decimal, note_val: Decimal) -> tuple[Decimal, str]:
+def _resolve_sign_convention(
+    main_label: str,
+    main_val: Decimal,
+    note_val: Decimal,
+    *,
+    note_label: str = "",
+    statement_type: str = "",
+) -> tuple[Decimal, str]:
     """Apply explicit universal accounting presentation sign conventions only."""
     simp = to_simplified(main_label)
+    n_simp = to_simplified(note_label)
     if main_val < 0 and note_val > 0 and _EXPENSE_LABEL_RE.search(simp):
         return -note_val, "expense_presentation_opposite"
+    if (
+        statement_type == "现金流量表"
+        and main_val < 0
+        and note_val > 0
+        and re.search(r"利息收入|投资收益|公允价值变动收益|汇兑收益|处置.*收益", simp)
+    ):
+        return -note_val, "indirect_cf_deduction_opposite"
     if main_val > 0 and note_val < 0 and (
         _LIABILITY_OFFSET_RE.search(simp)
         or re.search(r"合同负债|contractliabilities", compact(simp), re.IGNORECASE)
     ):
         return -note_val, "liability_offset_opposite"
+    if (
+        main_val > 0
+        and note_val < 0
+        and re.match(r"^减[：:]", n_simp)
+        and not re.match(r"^减[：:]", simp)
+    ):
+        return -note_val, "deduct_presentation_opposite"
+    if (
+        main_val > 0
+        and note_val < 0
+        and re.search(r"分出再保险财务收益|保险合同金融变动额", simp)
+    ):
+        return -note_val, "finance_income_presentation_opposite"
     return note_val, "normal"
 
 
@@ -868,12 +1304,16 @@ def run_l2_checks(
         # Also search child tables when direct tables only yield auxiliary hits OR when a child table's title
         # explicitly matches the main row / offset presentation (e.g. Note 24(1) deferred tax net offset table).
         candidates: list[tuple[LogicalTable, TableRow, TableColumn, int]] = []
+        composites: list[_L2CompositeTarget] = []
         for tbl in direct_tables:
             candidates.extend(_locate_in_table(tbl, q, is_single_item_note=is_single))
+            comp = _collect_ifrs17_single_table_composite(tbl, q)
+            if comp is not None:
+                composites.append(comp)
         if child_tables:
             need_children = (
-                not candidates
-                or max(sc for _, _, _, sc in candidates) < 75
+                (not candidates and not composites)
+                or (candidates and max(sc for _, _, _, sc in candidates) < 75)
                 or any(
                     re.search(r"互抵|列示净额|offset", to_simplified(t.title), re.IGNORECASE)
                     or _label_match_score(q.main_row.label, t.title) >= 70
@@ -883,8 +1323,11 @@ def run_l2_checks(
             if need_children:
                 for tbl in child_tables:
                     candidates.extend(_locate_in_table(tbl, q, is_single_item_note=is_single))
+                    comp = _collect_ifrs17_single_table_composite(tbl, q)
+                    if comp is not None:
+                        composites.append(comp)
 
-        if not candidates:
+        if not candidates and not composites:
             # Try strict narrative prose fallback.
             narr = _narrative_fallback(paras, q, main_curr, main_unit)
             if narr is not None:
@@ -944,9 +1387,105 @@ def run_l2_checks(
             )
             continue
 
+        # Check single-table IFRS 17 GMM+PAA composite target first if it outranks single candidates.
+        best_single_score = max((sc for _, _, _, sc in candidates), default=-999)
+        if composites and max(cp.score for cp in composites) >= best_single_score:
+            best_cp = max(composites, key=lambda cp: cp.score)
+            total_raw = Decimal("0")
+            total_scaled = Decimal("0")
+            ev = [
+                EvidenceRef(q.main_row.phys_table_no, q.main_row.phys_row_idx, q.main_col.col_idx, q.main_row.label, q.main_row.raw_cells.get(q.main_col.col_idx, ""), q.main_value, "main"),
+            ]
+            parts_desc = []
+            for t_i, r_i, c_i in zip(best_cp.tables, best_cp.rows, best_cp.cols):
+                rv = r_i.values[c_i.col_idx]
+                assert rv is not None
+                n_unit = c_i.unit or t_i.unit or structure.default_unit
+                mult = unit_multiplier(n_unit, main_unit) or Decimal("1")
+                total_raw += rv
+                total_scaled += rv * mult
+                parts_desc.append(f"{t_i.table_id}({rv})")
+                ev.append(EvidenceRef(r_i.phys_table_no, r_i.phys_row_idx, c_i.col_idx, f"{t_i.title[:16]}:{r_i.label}", r_i.raw_cells.get(c_i.col_idx, ""), rv, "note"))
+            total_scaled, sign_conv = _resolve_sign_convention(q.main_row.label, q.main_value, total_scaled, statement_type=q.main_table.statement_type)
+            checks.append(
+                build_numeric_check(
+                    level=CheckLevel.L2,
+                    category="主表附注勾稽",
+                    statement_or_note=stmt_label,
+                    scope=q.scope,
+                    period=q.period.label,
+                    title=title,
+                    formula=f"主表({q.main_value}) vs 附注{q.canonical_path}[{'+'.join(parts_desc)}]",
+                    calculated=q.main_value,
+                    disclosed=total_scaled,
+                    tolerance=tolerance,
+                    currency=main_curr,
+                    unit=main_unit,
+                    evidence=ev,
+                    id_parts=(q.main_row.row_idx, q.main_col.col_idx, q.canonical_path, best_cp.tables[0].table_id, "ifrs17_comp"),
+                    metadata={
+                        "note_path": q.canonical_path,
+                        "raw_ref": q.raw_ref,
+                        "note_archetype": best_cp.tables[0].archetype.value,
+                        "note_table_id": best_cp.tables[0].table_id,
+                        "composite_mode": best_cp.formula_note,
+                        "sign_convention": sign_conv,
+                    },
+                )
+            )
+            continue
+
         # Filter to top-tier structural score (NEVER compare numeric equality to pick a candidate!).
         best_score = max(sc for _, _, _, sc in candidates)
         top_cands = [c for c in candidates if c[3] == best_score]
+
+        # Exact two-table IFRS 17 GMM + PAA partition sum (e.g. non-PAA + PAA sub-tables of same contract type).
+        main_lbl_norm = normalize_acct_label(q.main_row.label)
+        if len(top_cands) == 2 and _INS_CONTRACT_LINE_RE.match(main_lbl_norm):
+            t0, r0, c0, _ = top_cands[0]
+            t1, r1, c1, _ = top_cands[1]
+            if t0.table_id != t1.table_id:
+                m0, m1 = _detect_ifrs17_model_tag(t0), _detect_ifrs17_model_tag(t1)
+                if {m0, m1} == {"gmm", "paa"}:
+                    v0, v1 = r0.values[c0.col_idx], r1.values[c1.col_idx]
+                    assert v0 is not None and v1 is not None
+                    mult0 = unit_multiplier(c0.unit or t0.unit or structure.default_unit, main_unit) or Decimal("1")
+                    mult1 = unit_multiplier(c1.unit or t1.unit or structure.default_unit, main_unit) or Decimal("1")
+                    sum_scaled, sign_conv = _resolve_sign_convention(
+                        q.main_row.label, q.main_value, v0 * mult0 + v1 * mult1, statement_type=q.main_table.statement_type,
+                    )
+                    ev = [
+                        EvidenceRef(q.main_row.phys_table_no, q.main_row.phys_row_idx, q.main_col.col_idx, q.main_row.label, q.main_row.raw_cells.get(q.main_col.col_idx, ""), q.main_value, "main"),
+                        EvidenceRef(r0.phys_table_no, r0.phys_row_idx, c0.col_idx, f"{t0.title[:16]}:{r0.label}", r0.raw_cells.get(c0.col_idx, ""), v0, "note"),
+                        EvidenceRef(r1.phys_table_no, r1.phys_row_idx, c1.col_idx, f"{t1.title[:16]}:{r1.label}", r1.raw_cells.get(c1.col_idx, ""), v1, "note"),
+                    ]
+                    checks.append(
+                        build_numeric_check(
+                            level=CheckLevel.L2,
+                            category="主表附注勾稽",
+                            statement_or_note=stmt_label,
+                            scope=q.scope,
+                            period=q.period.label,
+                            title=title,
+                            formula=f"主表({q.main_value}) vs 附注{q.canonical_path}[{t0.table_id}({v0})+{t1.table_id}({v1})]",
+                            calculated=q.main_value,
+                            disclosed=sum_scaled,
+                            tolerance=tolerance,
+                            currency=main_curr,
+                            unit=main_unit,
+                            evidence=ev,
+                            id_parts=(q.main_row.row_idx, q.main_col.col_idx, q.canonical_path, f"{t0.table_id}+{t1.table_id}"),
+                            metadata={
+                                "note_path": q.canonical_path,
+                                "raw_ref": q.raw_ref,
+                                "note_archetype": t0.archetype.value,
+                                "note_table_id": f"{t0.table_id}+{t1.table_id}",
+                                "composite_mode": "IFRS17(GMM+PAA双表合计)",
+                                "sign_convention": sign_conv,
+                            },
+                        )
+                    )
+                    continue
 
         # If multiple parallel tables in the same note agree in value (e.g. Note 9 by market & by collateral),
         # keep all for audit trace and verify equality; if any differs, mark MISMATCH / AMBIGUOUS honestly.
@@ -956,7 +1495,10 @@ def run_l2_checks(
             assert raw_nv is not None
             n_unit = col.unit or tbl.unit or structure.default_unit
             mult = unit_multiplier(n_unit, main_unit) or Decimal("1")
-            scaled_nv, sign_conv = _resolve_sign_convention(q.main_row.label, q.main_value, raw_nv * mult)
+            scaled_nv, sign_conv = _resolve_sign_convention(
+                q.main_row.label, q.main_value, raw_nv * mult,
+                note_label=r.label, statement_type=q.main_table.statement_type,
+            )
             distinct_scaled.append((tbl, r, col, raw_nv, scaled_nv, sign_conv))
 
         unique_vals = {x[4] for x in distinct_scaled}

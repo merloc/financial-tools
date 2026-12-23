@@ -565,6 +565,40 @@ def _detect_signed_expense(rows: list[TableRow], statement_type: str) -> bool:
     return neg_hits >= pos_hits and neg_hits > 0
 
 
+_EXPLICIT_UNIT_DECL_RE = re.compile(
+    r"(?:单位|列示|以.+?元(?:为?单位|列示)?|"
+    r"in\s+(?:millions?|thousands?)|['’]000|"
+    r"[（(]\s*(?:人民币|人民幣|港元|港币|港幣|美元|RMB|CNY|HKD|USD)?\s*(?:百万|百萬元|十万|十萬元|万|萬元|千)?元\s*[）)])",
+    re.IGNORECASE,
+)
+_NARRATIVE_AMOUNT_UNIT_RE = re.compile(
+    r"\d[\d,.，]*\s*(?:百万|十万|万|千|亿)?元",
+    re.IGNORECASE,
+)
+_BROKEN_UNIT_FRAG_RE = re.compile(r"^[万萬元千百亿]*元[）)。，、]")
+
+
+def _detect_table_currency_unit(active_header: str, context_lines: tuple[str, ...]) -> tuple[str, str]:
+    """Detect (currency, unit) from explicit table declarations without prose amount pollution."""
+    for line in reversed(context_lines[-3:]):
+        s = " ".join((line or "").split()).strip()
+        if not s:
+            continue
+        if _BROKEN_UNIT_FRAG_RE.match(s):
+            continue
+        if _NARRATIVE_AMOUNT_UNIT_RE.search(s):
+            continue
+        # Skip narrative prose sentences that aren't standalone unit declarations.
+        if ("。" in s or "；" in s) and len(s) > 35:
+            continue
+        if not _EXPLICIT_UNIT_DECL_RE.search(s):
+            continue
+        curr, unit = detect_currency_unit(s)
+        if curr or unit:
+            return curr, unit
+    return detect_currency_unit(active_header)
+
+
 def parse_raw_table(
     raw: RawTable,
     *,
@@ -583,9 +617,7 @@ def parse_raw_table(
     str_grid = [[c.text for c in row] for row in raw.grid]
     header_count = _detect_header_row_count(str_grid, region)
     # Use table-specific currency/unit if declared in active header or preceding lines.
-    hdr_curr, hdr_unit = detect_currency_unit(
-        " ".join([raw.active_header, *raw.context_lines[-3:]])
-    )
+    hdr_curr, hdr_unit = _detect_table_currency_unit(raw.active_header, raw.context_lines)
     eff_curr = hdr_curr or raw.currency or default_currency
     eff_unit = hdr_unit or raw.unit or default_unit
 
