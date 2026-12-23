@@ -101,4 +101,6 @@ def test_taiping_2025_main_classification_years_units_and_outline() -> None:
     st = build_structure(PdfAdapter().parse(TAIPING_2025_PDF))
     assert "0" not in st.note_index
     assert "100" not in st.note_index
-    assert "31" not in st.note_index
+    # Real Note 31 ("已抵押及受限制银行存款") may be present after F2; only fake date nodes are forbidden.
+    for n31 in st.note_index.get("31", []):
+        assert "december" not in n31.title.lower()

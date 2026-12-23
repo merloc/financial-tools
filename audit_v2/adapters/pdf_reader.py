@@ -131,9 +131,36 @@ _HEADER_KEYWORD_RE = re.compile(
     r"项目|资产|负债|权益|附注|注释|金额|余额|合计|总计|小计|20\d{2}年|20\d{2}年度|"
     r"占比|比例|利率|汇率|币种|原币|折合人民币|人民币|性质|期间|期限|年初|年末|期初|期末|本年|上年|当期|上期|"
     r"原值|折旧|摊销|减值|变动|增减|其他|"
-    r"notes?|items?|total|balance|20\d{2}|december|january|amount|cost|carrying",
+    r"百万美元|百万港元|千美元|千港元|\$['’]000|千元|百万元|万元|总额|溢利|开支|收入|费用|储备|公允价值|公平值|"
+    r"notes?|items?|total|balance|20\d{2}|december|january|amount|cost|carrying|"
+    r"profit|equity|revenue|expense|reserve|fair\s+value",
     re.IGNORECASE,
 )
+_FOOTNOTE_SUP_TOKEN_RE = re.compile(r"^[（(]\d{1,2}[)）]$")
+_BILINGUAL_HEADING_BREAK_RE = re.compile(
+    r"^(\d{1,3})\s+[A-Z][A-Za-z0-9\s,&'’/\-()]{2,80}\s+\1\s+[\u3400-\u9fff]"
+)
+_LEADIN_END_RE = re.compile(r"(?:如下|包括|呈列为|列示如下|明细如下|below|follows)[：:]\s*$", re.IGNORECASE)
+_EN_PROSE_END_RE = re.compile(r"[a-z]{2,}\.\s*$")
+_EN_ABBREV_END_RE = re.compile(r"\b(?:no|ltd|co|inc|etc)\.\s*$", re.IGNORECASE)
+_REPEATED_TABLE_HDR_RE = re.compile(
+    r"截至20\d{2}|于20\d{2}|20\d{2}\s*年|百万美元|百万港元|\$['’]000|千元|百万元|"
+    r"year\s+ended|at\s+31\s+december|(?:如下|包括|呈列为|列示如下|below|follows)[：:]\s*$",
+    re.IGNORECASE,
+)
+
+
+def _display_width(text: str) -> int:
+    return sum(2 if ord(ch) > 127 else 1 for ch in text)
+
+
+def _is_footnote_marker_row(vr: VisualRow) -> bool:
+    if not vr.tokens:
+        return False
+    return all(
+        _FOOTNOTE_SUP_TOKEN_RE.match(t.text.strip()) and t.font_size <= 7.5
+        for t in vr.tokens
+    )
 
 
 def _norm_text(s: str) -> str:
@@ -717,7 +744,13 @@ def _extract_page_visual_data(
         raw_segs.extend(
             _filter_redundant_fill_segs(_extract_header_fill_bands(drawings, vrows, W), raw_segs)
         )
-        return W, H, vrows, _build_hline_bands(raw_segs)
+        clipped_segs = []
+        for ry, sx0, sx1 in raw_segs:
+            cx0 = max(0.0, min(sx0, sx1))
+            cx1 = min(W, max(sx0, sx1))
+            if cx1 - cx0 >= 10.0:
+                clipped_segs.append((ry, cx0, cx1))
+        return W, H, vrows, _build_hline_bands(clipped_segs)
 
     # Normalize rotated spans and vertical rules into horizontal reading coordinates.
     eff_w, eff_h = H, W
@@ -800,7 +833,13 @@ def _extract_page_visual_data(
             raw_segs,
         )
     )
-    return eff_w, eff_h, vrows, _build_hline_bands(raw_segs)
+    clipped_rot_segs = []
+    for ry, sx0, sx1 in raw_segs:
+        cx0 = max(0.0, min(sx0, sx1))
+        cx1 = min(eff_w, max(sx0, sx1))
+        if cx1 - cx0 >= 10.0:
+            clipped_rot_segs.append((ry, cx0, cx1))
+    return eff_w, eff_h, vrows, _build_hline_bands(clipped_rot_segs)
 
 
 def _margin_key(txt: str) -> str:
@@ -912,12 +951,18 @@ def _infer_col_bounds(
 
     # Drop any spanning segment that fully wraps >= 2 smaller leaf segments inside the same band.
     def _leaf_segments(segs: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        if len(segs) <= 2:
-            return list(segs)
+        dedup: list[tuple[float, float]] = []
+        for a, b_end in sorted(segs):
+            if dedup and abs(a - dedup[-1][0]) <= 2.5 and abs(b_end - dedup[-1][1]) <= 2.5:
+                dedup[-1] = (min(dedup[-1][0], a), max(dedup[-1][1], b_end))
+            else:
+                dedup.append((a, b_end))
+        if len(dedup) <= 2:
+            return dedup
         leaves: list[tuple[float, float]] = []
-        for idx, (a, b_end) in enumerate(segs):
+        for idx, (a, b_end) in enumerate(dedup):
             wrapped = sum(
-                1 for j, (oa, ob) in enumerate(segs)
+                1 for j, (oa, ob) in enumerate(dedup)
                 if j != idx and oa >= a - 1.5 and ob <= b_end + 1.5 and (ob - oa) < (b_end - a) - 2.0
             )
             if wrapped < 2:
@@ -1264,6 +1309,14 @@ def _build_body_grid_rows(
     base_x0 = min(col0_x0s) if col0_x0s else col_bounds[0][0]
     median_pitch = sorted(pitches)[len(pitches) // 2] if pitches else 15.0
 
+    # Exclude pure superscript footnote marker rows (e.g. "(3)" at <= 7.2pt).
+    body_rows = [
+        vr for vr in body_rows
+        if not (_is_footnote_marker_row(vr) and all(t.font_size <= 7.2 for t in vr.tokens))
+    ]
+    if not body_rows:
+        return []
+
     # First pass: bucket each VisualRow into columns.
     parsed: list[tuple[VisualRow, list[list[LineToken]]]] = [
         (vr, _split_tokens_by_col(vr.tokens, col_bounds)) for vr in body_rows
@@ -1427,6 +1480,8 @@ def _row_has_numeric(vr: VisualRow) -> bool:
 
 def _has_data_amount_token(vr: VisualRow) -> bool:
     """True if a visual row contains an actual financial data amount (not just a year header)."""
+    if _is_footnote_marker_row(vr):
+        return False
     for t in vr.tokens:
         tx = t.text.strip()
         if re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", tx):
@@ -1488,7 +1543,35 @@ def _is_intable_subsection(
     return True
 
 
+def _is_hard_table_break(vr: VisualRow) -> bool:
+    """Break line that genuinely terminates a table body even before a closing full-width rule.
+
+    Unlike :func:`_is_break_line`, excludes in-table Chinese section headers (e.g. '二、 营业支出',
+    '六、 每股收益', '二、 本年增减变动金额') which appear inside bordered main statements.
+    """
+    if _is_footnote_marker_row(vr):
+        return False
+    txt = vr.text
+    if not txt:
+        return True
+    if _MAIN_TITLE_RE.match(txt) or _FOOTNOTE_SIGN_RE.search(txt) or _UNIT_LINE_RE.search(txt):
+        return True
+    if txt.endswith(("。", "；", ";")) and not _row_has_numeric(vr):
+        return True
+    has_big_amt = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in vr.tokens)
+    if not has_big_amt and not re.match(r"^(?:19|20)\d{2}\b", txt):
+        if _BILINGUAL_HEADING_BREAK_RE.match(txt):
+            return True
+        if re.match(r"^\d{1,3}(?:\.\d{1,2}){0,3}[.、．]\s*\S", txt):
+            return True
+    if len(vr.tokens) == 1 and _display_width(txt) >= 60 and not _row_has_numeric(vr):
+        return True
+    return False
+
+
 def _is_break_line(vr: VisualRow) -> bool:
+    if _is_footnote_marker_row(vr):
+        return False
     txt = vr.text
     if not txt:
         return True
@@ -1502,6 +1585,13 @@ def _is_break_line(vr: VisualRow) -> bool:
         return True
     if (
         not has_big_amt
+        and not txt.endswith(("。", "；", ";"))
+        and not re.match(r"^(?:19|20)\d{2}\b", txt)
+        and _BILINGUAL_HEADING_BREAK_RE.match(txt)
+    ):
+        return True
+    if (
+        not has_big_amt
         and vr.bold
         and not txt.endswith(("。", "；", ";"))
         and not re.match(r"^(?:19|20)\d{2}\b", txt)
@@ -1509,7 +1599,7 @@ def _is_break_line(vr: VisualRow) -> bool:
         and not re.match(r"^\d{1,3}\s+(?:年|月|日|%|个|项|名|家|天|倍|次|页)", txt)
     ):
         return True
-    if len(vr.tokens) == 1 and len(txt) >= 32 and not _row_has_numeric(vr):
+    if len(vr.tokens) == 1 and _display_width(txt) >= 60 and not _row_has_numeric(vr):
         return True
     return False
 
@@ -1613,7 +1703,7 @@ def _segment_page_tables(
             between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
             has_big_in_th = any(_has_data_amount_token(r) for r in between_th)
             has_break_in_th = any(_is_break_line(r) for r in between_th)
-            hdr_ok = bool(between_th) and len(between_th) <= 6 and not has_big_in_th and not has_break_in_th
+            hdr_ok = bool(between_th) and len(between_th) <= 12 and not has_big_in_th and not has_break_in_th
             if hdr_ok and not any(_row_is_header_like(r) for r in between_th):
                 next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
                 peek_body = [r for r in rows if b_hdr.y < r.origin_y <= next_b_y + 1.0]
@@ -1668,7 +1758,7 @@ def _segment_page_tables(
                         consumed_y = open_end
                         break
 
-        # Pattern C: header-underline-only table (e.g. Ping An) where header sits immediately above b_top.
+        # Pattern C: header-underline-only table (e.g. Ping An / HKEX bilingual) where header sits immediately above b_top.
         if not matched_ab:
             above_spans = [
                 b for b in bands
@@ -1677,11 +1767,11 @@ def _segment_page_tables(
                 and b.x0 >= content_x0 + 40.0
             ]
             if above_spans:
-                lookback_dist = min(160.0, max(52.0, b_top.y - min(b.y for b in above_spans) + 24.0))
-                lookback_slice = 10
+                lookback_dist = min(160.0, max(150.0, b_top.y - min(b.y for b in above_spans) + 24.0))
+                lookback_slice = 16
             else:
-                lookback_dist = 52.0
-                lookback_slice = 4
+                lookback_dist = 150.0
+                lookback_slice = 16
             above_c = [
                 r for r in rows
                 if consumed_y + 1.0 < r.origin_y <= b_top.y + 1.0
@@ -1689,7 +1779,16 @@ def _segment_page_tables(
             ]
             hdr_c: list[VisualRow] = []
             for r in reversed(above_c[-lookback_slice:]):
-                if _has_data_amount_token(r) or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
+                r_txt = r.text.strip()
+                if _has_data_amount_token(r) or _is_break_line(r) or _UNIT_LINE_RE.search(r_txt):
+                    break
+                if hdr_c and (hdr_c[-1].origin_y - r.origin_y > max(20.0, median_pitch * 1.6)):
+                    break
+                if _LEADIN_END_RE.search(r_txt):
+                    break
+                if _EN_PROSE_END_RE.search(r_txt) and not _EN_ABBREV_END_RE.search(r_txt):
+                    break
+                if _display_width(r_txt) >= 60 and not _row_is_header_like(r):
                     break
                 hdr_c.append(r)
             hdr_c.reverse()
@@ -1699,11 +1798,51 @@ def _segment_page_tables(
                 if any(_row_has_numeric(r) for r in peek_c[:6]):
                     j = i + 1
                     bot_idx_c: int | None = None
+                    split_end_y: float | None = None
+                    split_band_upper_y: float | None = None
+                    split_next_i: int | None = None
+                    prev_band_y = b_top.y
                     while j < len(full_bands):
                         b_cur = full_bands[j]
                         next_y = full_bands[j + 1].y if j + 1 < len(full_bands) else 1e9
+                        seg_rows = [r for r in rows if prev_band_y < r.origin_y <= b_cur.y + 1.0]
                         after_rows = [r for r in rows if b_cur.y < r.origin_y < next_y]
                         before_cur = [r for r in rows if b_top.y < r.origin_y <= b_cur.y + 1.0]
+
+                        # Case 1: hard break line between previous band and b_cur terminates current table before b_cur.
+                        # Ignore in-table Chinese section rows (e.g. '二、 本年增减变动金额', '六、 每股收益').
+                        first_brk = next((r for r in seg_rows if _is_hard_table_break(r)), None)
+                        if first_brk is not None:
+                            if j > i + 1:
+                                bot_idx_c = j - 1
+                            else:
+                                open_end_brk = _extend_open_bottom_y(rows, b_top.y, first_brk.origin_y)
+                                if open_end_brk is not None:
+                                    split_end_y = open_end_brk
+                                    split_band_upper_y = min(open_end_brk + 10.0, first_brk.origin_y - 2.0)
+                                    split_next_i = j
+                            break
+
+                        # Case 2: b_cur is the header underline of a NEW sub-table right below a gap/short-rule.
+                        last_num_idx = -1
+                        for s_idx, sr in enumerate(seg_rows):
+                            if _row_has_numeric(sr) and not _is_footnote_marker_row(sr):
+                                last_num_idx = s_idx
+                        if 0 <= last_num_idx < len(seg_rows) - 1:
+                            trail = seg_rows[last_num_idx + 1:]
+                            if (
+                                any(_row_is_header_like(r) for r in trail)
+                                and any(_REPEATED_TABLE_HDR_RE.search(r.text) for r in trail)
+                            ):
+                                last_num_y = seg_rows[last_num_idx].origin_y
+                                trail0_y = trail[0].origin_y
+                                has_mid_band = any(last_num_y < b.y < trail0_y for b in bands)
+                                if has_mid_band or (trail0_y - last_num_y >= max(18.0, median_pitch * 1.3)):
+                                    split_end_y = last_num_y
+                                    split_band_upper_y = min(last_num_y + 12.0, trail0_y - 2.0)
+                                    split_next_i = j
+                                    break
+
                         if j + 1 < len(full_bands):
                             has_para_or_heading = any(_is_break_line(r) for r in after_rows[:5])
                             all_after_header_like = bool(after_rows) and len(after_rows) <= 5 and all(_row_is_header_like(r) for r in after_rows)
@@ -1715,12 +1854,22 @@ def _segment_page_tables(
                                     bot_idx_c = j
                                     break
                             if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
+                                prev_band_y = b_cur.y
                                 j += 1
                                 continue
                         bot_idx_c = j
                         break
                     eff_top_y = hdr_c[0].origin_y - 1.0
-                    if bot_idx_c is not None:
+                    if split_end_y is not None and split_next_i is not None:
+                        upper_b = split_band_upper_y if split_band_upper_y is not None else split_end_y + 2.5
+                        span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= upper_b]
+                        body_check = [r for r in rows if b_top.y < r.origin_y <= split_end_y + 1.5]
+                        if body_check:
+                            table_spans.append((eff_top_y, b_top.y, split_end_y, span_bands))
+                            consumed_y = split_end_y
+                            i = split_next_i if split_next_i > i else i + 1
+                            continue
+                    elif bot_idx_c is not None:
                         eff_bot_y = full_bands[bot_idx_c].y
                         next_limit_y = full_bands[bot_idx_c + 1].y if bot_idx_c + 1 < len(full_bands) else 1e9
                         eff_bot_y = _extend_trailing_totals(eff_bot_y, next_limit_y)
@@ -1732,12 +1881,15 @@ def _segment_page_tables(
                             i = bot_idx_c + 1
                             continue
                     else:
-                        open_end = _extend_open_bottom_y(rows, b_top.y, 1e9)
+                        next_limit_y = full_bands[i + 1].y if i + 1 < len(full_bands) else 1e9
+                        open_end = _extend_open_bottom_y(rows, b_top.y, next_limit_y)
                         if open_end is not None:
-                            span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= open_end + 2.5]
+                            upper_b = min(open_end + 10.0, next_limit_y - 2.0)
+                            span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= upper_b]
                             table_spans.append((eff_top_y, b_top.y, open_end, span_bands))
                             consumed_y = open_end
-                            break
+                            i = i + 1
+                            continue
         i += 1
 
     if not table_spans:

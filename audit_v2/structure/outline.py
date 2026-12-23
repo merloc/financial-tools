@@ -180,10 +180,19 @@ def _is_signature_table(raw: RawTable) -> bool:
     return False
 
 
+_BILINGUAL_EN_FIRST_RE = re.compile(
+    r"^(\d{1,3})\s+([A-Za-z][A-Za-z0-9\s,&'’/\-()]+?)\s+\1\s+([\u3400-\u9fff].+)$"
+)
+_BILINGUAL_ZH_FIRST_RE = re.compile(
+    r"^(\d{1,3})\s+([\u3400-\u9fff][^A-Za-z]*?)\s+\1\s+([A-Za-z][A-Za-z0-9\s,&'’/\-()]+)$"
+)
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
+
+
 def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     """Return (level, raw_number, clean_title, canonical_segment) if paragraph is a note heading."""
     txt = " ".join(p.text.split()).strip()
-    if not txt or len(txt) > 95:
+    if not txt or len(txt) > 130:
         return None
     # Skip prose sentences ending with Chinese/English sentence terminators.
     if txt.endswith(("。", "；", ";")) or "如下" in txt and txt.endswith(("：", ":")):
@@ -197,6 +206,26 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
         combined = f"{p.num_label} {txt}"
 
     simp = to_simplified(combined)
+
+    # Bilingual inline same-number note heading ("4 INSURANCE REVENUE 4 保险服务收入").
+    mb = _BILINGUAL_EN_FIRST_RE.fullmatch(simp)
+    if mb:
+        num_str = mb.group(1)
+        en_clean = strip_continuation_suffix(mb.group(2)).strip(" ：:")
+        zh_clean = strip_continuation_suffix(mb.group(3)).strip(" ：:")
+        if num_str != "0" and not (len(num_str) > 1 and num_str.startswith("0")) and en_clean and zh_clean:
+            return 2, num_str, f"{zh_clean} ({en_clean})", num_str
+    mb_zh = _BILINGUAL_ZH_FIRST_RE.fullmatch(simp)
+    if mb_zh:
+        num_str = mb_zh.group(1)
+        zh_clean = strip_continuation_suffix(mb_zh.group(2)).strip(" ：:")
+        en_clean = strip_continuation_suffix(mb_zh.group(3)).strip(" ：:")
+        if num_str != "0" and not (len(num_str) > 1 and num_str.startswith("0")) and en_clean and zh_clean:
+            return 2, num_str, f"{zh_clean} ({en_clean})", num_str
+
+    if len(txt) > 95:
+        return None
+
     stripped = strip_continuation_suffix(simp)
     if not stripped:
         return None
@@ -224,6 +253,8 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
         if re.match(r"^\d+\.\d+(?:[%亿万千百美元港元人民币]|$)", stripped):
             return None
         if re.match(r"^\d+(?:%|亿美元|亿港元|亿元|百万|万元|千元|美元|港元|元|个基点)", title):
+            return None
+        if re.fullmatch(r"[\d\W_]+", title):
             return None
         if re.match(r"^(?:january|february|march|april|may|june|july|august|september|october|november|december)\b", title, re.IGNORECASE):
             return None
@@ -350,9 +381,15 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
         parent: OutlineNode | None,
     ) -> OutlineNode:
         nonlocal node_seq
-        # Reuse existing node when a continuation heading repeats the same canonical path.
+        # Reuse existing node when a continuation heading or bilingual pair repeats the same canonical path.
         if canonical_path and canonical_path in node_by_canonical:
             existing = node_by_canonical[canonical_path]
+            ex_has_zh = bool(_CJK_CHAR_RE.search(existing.title))
+            new_has_zh = bool(_CJK_CHAR_RE.search(title))
+            if not ex_has_zh and new_has_zh and title:
+                existing.title = f"{title} ({existing.title})" if existing.title else title
+            elif ex_has_zh and not new_has_zh and title and title.lower() not in existing.title.lower():
+                existing.title = f"{existing.title} ({title})"
             return existing
         node_seq += 1
         nid = f"N{node_seq:04d}"

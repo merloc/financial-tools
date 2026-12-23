@@ -26,8 +26,8 @@ from .text_utils import (
 
 # Strict whitelist for explicit note-reference column headers (NEVER infer from label column).
 _NOTE_COL_HEADER_RE = re.compile(
-    r"^(?:附注|注)([一二三四五六七八九十百\d]+)?$|"
-    r"^notes?(?:\s*(?:no\.?|number|ref\.?))?$",
+    r"^(?:附注|注)(?P<p1>[一二三四五六七八九十百\d]+)?(?:notes?(?:no\.?|number|ref\.?)?)?$|"
+    r"^notes?(?:no\.?|number|ref\.?)?(?:(?:附注|注)(?P<p2>[一二三四五六七八九十百\d]+)?)?$",
     re.IGNORECASE,
 )
 _NOTE_CHAPTER_PREFIX_RE = re.compile(r"^(?:附注|注)([一二三四五六七八九十百\d]+)$")
@@ -139,11 +139,13 @@ def _detect_header_row_count(grid: list[list[str]], region: str) -> int:
     if not grid:
         return 0
     # Scan top rows until we hit a row with actual financial amounts (not dates/years).
-    max_scan = min(5, len(grid))
+    max_scan = min(10, len(grid))
     header_rows = 0
+    seen_hdr_unit_or_period = False
     for r_idx in range(max_scan):
         row = grid[r_idx]
-        nonempty = [c.strip() for c in row if c.strip()]
+        nonempty_idxs = [ci for ci, c in enumerate(row) if c.strip()]
+        nonempty = [row[ci].strip() for ci in nonempty_idxs]
         if not nonempty:
             # Blank separator row right after header rows terminates header block.
             if header_rows > 0:
@@ -162,6 +164,7 @@ def _detect_header_row_count(grid: list[list[str]], region: str) -> int:
                 if c.strip() and parse_cell_value(c.strip())[1] in {"amount"}
             ]
             if numeric_tokens and all(re.fullmatch(r"(?:19|20)\d{2}", t) for t in numeric_tokens):
+                seen_hdr_unit_or_period = True
                 header_rows += 1
                 continue
             break
@@ -179,6 +182,27 @@ def _detect_header_row_count(grid: list[list[str]], region: str) -> int:
             t_simp = to_simplified(nonempty[0])
             if not is_date_or_period_header(t_simp) and not detect_scope(t_simp) != "unknown":
                 break
+        # After seeing a header row with explicit period/unit headers on the right, a left-only
+        # bilingual label row (cols 0..1 filled, all data columns empty) starts the table body.
+        row_has_hdr_sig = any(
+            is_date_or_period_header(c)
+            or _EXPLICIT_UNIT_DECL_RE.search(c)
+            or _is_note_ref_header(c)[0]
+            for c in nonempty
+        )
+        if (
+            seen_hdr_unit_or_period
+            and len(row) >= 4
+            and len(nonempty_idxs) <= 2
+            and max(nonempty_idxs) <= 1
+            and not row_has_hdr_sig
+        ):
+            break
+        # Beyond row 5, only continue scanning if row carries period/unit/header signals or multiple columns.
+        if r_idx >= 5 and not row_has_hdr_sig and len(nonempty) < 2:
+            break
+        if row_has_hdr_sig:
+            seen_hdr_unit_or_period = True
         header_rows += 1
     return header_rows
 
@@ -187,9 +211,10 @@ def _is_note_ref_header(text: str) -> tuple[bool, str]:
     c = compact(text)
     if not c:
         return False, ""
-    if _NOTE_COL_HEADER_RE.fullmatch(c):
-        m = _NOTE_CHAPTER_PREFIX_RE.fullmatch(c)
-        return True, (m.group(1) if m else "")
+    m = _NOTE_COL_HEADER_RE.fullmatch(c)
+    if m:
+        prefix = m.group("p1") or m.group("p2") or ""
+        return True, prefix
     return False, ""
 
 
@@ -291,6 +316,15 @@ def _build_columns(
         for h in header_paths[c_idx]:
             ok, prefix = _is_note_ref_header(h)
             if ok:
+                if c_idx == 0:
+                    vals0 = [r[0].strip() for r in data_rows if r[0].strip()]
+                    if vals0:
+                        long_or_zh = sum(
+                            1 for v in vals0
+                            if len(v) > 12 or re.search(r"[\u3400-\u9fff]{2,}", v)
+                        )
+                        if long_or_zh / len(vals0) >= 0.50:
+                            continue
                 note_cols[c_idx] = prefix
                 break
     if not note_cols and inherited_note_cols:
@@ -456,6 +490,60 @@ def _build_columns(
                 c.role = ColumnRole.LABEL
                 break
     return columns
+
+
+_EN_WRAP_START_RE = re.compile(r"^(?:[a-z]|[,()（）])")
+_ZH_WRAP_END_RE = re.compile(r"(?:的|之|及|与|和|、|，|,|╱|/|（|\()$")
+_BULLET_START_RE = re.compile(r"^[–—\-•·]")
+
+
+def _detect_bilingual_label_cols(
+    columns: list[TableColumn],
+    data_rows: list[list[str]],
+) -> tuple[int, int] | None:
+    """Detect side-by-side (en_col_idx, zh_col_idx) label columns left of all AMOUNT columns."""
+    if len(columns) < 3 or not data_rows:
+        return None
+    amt_idxs = [c.col_idx for c in columns if c.role == ColumnRole.AMOUNT]
+    if not amt_idxs:
+        return None
+    first_amt = min(amt_idxs)
+    if first_amt < 2:
+        return None
+    c0, c1 = columns[0], columns[1]
+    if c0.role != ColumnRole.LABEL or c1.role != ColumnRole.TEXT:
+        return None
+    if _TEXT_COL_WORDS_RE.search(to_simplified(" ".join(c1.header_path))):
+        return None
+
+    def _lang_stats(col_idx: int) -> tuple[int, float, float]:
+        vals = [r[col_idx].strip() for r in data_rows if col_idx < len(r) and r[col_idx].strip()]
+        if not vals:
+            return 0, 0.0, 0.0
+        en_cnt = sum(1 for v in vals if re.search(r"[A-Za-z]", v))
+        zh_cnt = sum(1 for v in vals if re.search(r"[\u3400-\u9fff]", v))
+        n = len(vals)
+        return n, en_cnt / n, zh_cnt / n
+
+    n0, en0, zh0 = _lang_stats(0)
+    n1, en1, zh1 = _lang_stats(1)
+    if n0 == 0 or n1 == 0:
+        return None
+    if en0 >= 0.60 and zh0 < 0.25 and zh1 >= 0.50:
+        c1.role = ColumnRole.LABEL
+        return (0, 1)
+    if en1 >= 0.60 and zh1 < 0.25 and zh0 >= 0.50:
+        c1.role = ColumnRole.LABEL
+        return (1, 0)
+    return None
+
+
+def _join_zh_lines(parts: list[str]) -> str:
+    return "".join(p.strip() for p in parts if p.strip()).strip()
+
+
+def _join_en_lines(parts: list[str]) -> str:
+    return " ".join(p.strip() for p in parts if p.strip()).strip()
 
 
 def _extract_row_label(grid_row: list, columns: list[TableColumn]) -> tuple[str, CellStyle]:
@@ -655,18 +743,32 @@ def parse_raw_table(
                         col.currency = eff_curr
                     if not col.unit and eff_unit:
                         col.unit = eff_unit
+    bilingual_cols = _detect_bilingual_label_cols(columns, str_grid[header_count:])
     amt_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.AMOUNT}
     note_col_idxs = {c.col_idx for c in columns if c.role == ColumnRole.NOTE_REF}
 
     rows: list[TableRow] = []
     current_block = ""
     pending_label_prefix = ""
+    pending_en: list[str] = []
+    pending_zh: list[str] = []
     in_memo_group = False
     memo_group_indent = -1
 
     for r_idx in range(header_count, raw.rows):
         grid_row = raw.grid[r_idx]
-        label, lbl_style = _extract_row_label(grid_row, columns)
+        en_txt = ""
+        zh_txt = ""
+        if bilingual_cols is not None:
+            en_idx, zh_idx = bilingual_cols
+            en_txt = " ".join(grid_row[en_idx].text.split()).strip() if en_idx < len(grid_row) else ""
+            zh_txt = " ".join(grid_row[zh_idx].text.split()).strip() if zh_idx < len(grid_row) else ""
+            lbl_style = grid_row[zh_idx].style if zh_txt and zh_idx < len(grid_row) else (
+                grid_row[en_idx].style if en_idx < len(grid_row) else CellStyle()
+            )
+            label = zh_txt or en_txt
+        else:
+            label, lbl_style = _extract_row_label(grid_row, columns)
         # Note reference values strictly from NOTE_REF columns ONLY.
         note_ref_by_col: dict[int, str] = {}
         first_note_ref = ""
@@ -705,11 +807,127 @@ def parse_raw_table(
         if not label and not has_amt and not first_note_ref:
             continue
 
-        # Merge wrapped continuation label lines (e.g. "其中：对联营企业和合营企业" / "的投资收益").
-        if label and not has_amt and not first_note_ref:
-            simp_lbl = to_simplified(label)
-            if _ROLLFORWARD_BLOCK_RE.fullmatch(simp_lbl):
-                current_block = simp_lbl.rstrip("：: ")
+        full_en = ""
+        if bilingual_cols is not None:
+            en_idx, zh_idx = bilingual_cols
+            # Text-only row: either fold into following wrapped line, or emit section/block header.
+            if label and not has_amt and not first_note_ref:
+                simp_lbl = to_simplified(label)
+                if _ROLLFORWARD_BLOCK_RE.fullmatch(simp_lbl):
+                    current_block = simp_lbl.rstrip("：: ")
+                    full_en_cur = _join_en_lines(pending_en + ([en_txt] if en_txt else []))
+                    full_zh_cur = _join_zh_lines(pending_zh + ([zh_txt] if zh_txt else []))
+                    out_lbl = full_zh_cur or full_en_cur
+                    out_raw = f"{full_zh_cur} | {full_en_cur}" if (full_zh_cur and full_en_cur) else out_lbl
+                    rows.append(
+                        TableRow(
+                            row_idx=len(rows),
+                            phys_table_no=raw.table_no,
+                            phys_row_idx=r_idx,
+                            label=out_lbl,
+                            raw_label=out_raw,
+                            indent=lbl_style.effective_indent,
+                            bold=is_bold,
+                            is_section_header=True,
+                            block_name=current_block,
+                        )
+                    )
+                    pending_en.clear()
+                    pending_zh.clear()
+                    pending_label_prefix = ""
+                    continue
+                is_wrap_cont = False
+                if (
+                    not _SECTION_ROW_RE.fullmatch(simp_lbl)
+                    and not _SECTION_ROW_RE.fullmatch(to_simplified(en_txt))
+                    and not re.search(r"[：:]$", simp_lbl)
+                    and not re.search(r":$", en_txt)
+                    and r_idx + 1 < raw.rows
+                ):
+                    nxt_row = raw.grid[r_idx + 1]
+                    nxt_en = " ".join(nxt_row[en_idx].text.split()).strip() if en_idx < len(nxt_row) else ""
+                    nxt_zh = " ".join(nxt_row[zh_idx].text.split()).strip() if zh_idx < len(nxt_row) else ""
+                    nxt_zh_simp = to_simplified(nxt_zh)
+                    if nxt_en and _EN_WRAP_START_RE.match(nxt_en):
+                        is_wrap_cont = True
+                    elif (
+                        not nxt_en
+                        and nxt_zh
+                        and not _BULLET_START_RE.match(nxt_zh)
+                        and not _SECTION_ROW_RE.fullmatch(nxt_zh_simp)
+                        and not _ROLLFORWARD_BLOCK_RE.fullmatch(nxt_zh_simp)
+                    ):
+                        is_wrap_cont = True
+                    elif (
+                        zh_txt
+                        and _ZH_WRAP_END_RE.search(zh_txt)
+                        and nxt_zh
+                        and not _BULLET_START_RE.match(nxt_zh)
+                    ):
+                        is_wrap_cont = True
+                if is_wrap_cont:
+                    if en_txt:
+                        pending_en.append(en_txt)
+                    if zh_txt:
+                        pending_zh.append(zh_txt)
+                    continue
+                full_en_cur = _join_en_lines(pending_en + ([en_txt] if en_txt else []))
+                full_zh_cur = _join_zh_lines(pending_zh + ([zh_txt] if zh_txt else []))
+                out_lbl = full_zh_cur or full_en_cur
+                out_raw = f"{full_zh_cur} | {full_en_cur}" if (full_zh_cur and full_en_cur) else out_lbl
+                pending_en.clear()
+                pending_zh.clear()
+                pending_label_prefix = ""
+                rows.append(
+                    TableRow(
+                        row_idx=len(rows),
+                        phys_table_no=raw.table_no,
+                        phys_row_idx=r_idx,
+                        label=out_lbl,
+                        raw_label=out_raw,
+                        indent=lbl_style.effective_indent,
+                        bold=is_bold,
+                        is_section_header=True,
+                        block_name=current_block,
+                    )
+                )
+                continue
+            # Data row with amounts or note ref: merge any accumulated wrapped prefix.
+            full_en = _join_en_lines(pending_en + ([en_txt] if en_txt else []))
+            full_zh = _join_zh_lines(pending_zh + ([zh_txt] if zh_txt else []))
+            pending_en.clear()
+            pending_zh.clear()
+            pending_label_prefix = ""
+            label = full_zh or full_en
+            raw_lbl = f"{full_zh} | {full_en}" if (full_zh and full_en) else label
+        else:
+            # Merge wrapped continuation label lines (e.g. "其中：对联营企业和合营企业" / "的投资收益").
+            if label and not has_amt and not first_note_ref:
+                simp_lbl = to_simplified(label)
+                if _ROLLFORWARD_BLOCK_RE.fullmatch(simp_lbl):
+                    current_block = simp_lbl.rstrip("：: ")
+                    rows.append(
+                        TableRow(
+                            row_idx=len(rows),
+                            phys_table_no=raw.table_no,
+                            phys_row_idx=r_idx,
+                            label=label,
+                            raw_label=label,
+                            indent=lbl_style.effective_indent,
+                            bold=is_bold,
+                            is_section_header=True,
+                            block_name=current_block,
+                        )
+                    )
+                    pending_label_prefix = ""
+                    continue
+                if not _SECTION_ROW_RE.fullmatch(simp_lbl) and not re.search(r"[：:]$", simp_lbl):
+                    if r_idx + 1 < raw.rows:
+                        nxt_lbl, _ = _extract_row_label(raw.grid[r_idx + 1], columns)
+                        if nxt_lbl and _WRAP_CONT_RE.search(to_simplified(nxt_lbl)):
+                            pending_label_prefix = f"{pending_label_prefix}{label}" if pending_label_prefix else label
+                            continue
+                pending_label_prefix = ""
                 rows.append(
                     TableRow(
                         row_idx=len(rows),
@@ -723,34 +941,12 @@ def parse_raw_table(
                         block_name=current_block,
                     )
                 )
-                pending_label_prefix = ""
                 continue
-            if not _SECTION_ROW_RE.fullmatch(simp_lbl) and not re.search(r"[：:]$", simp_lbl):
-                if r_idx + 1 < raw.rows:
-                    nxt_lbl, _ = _extract_row_label(raw.grid[r_idx + 1], columns)
-                    if nxt_lbl and _WRAP_CONT_RE.search(to_simplified(nxt_lbl)):
-                        pending_label_prefix = f"{pending_label_prefix}{label}" if pending_label_prefix else label
-                        continue
-            pending_label_prefix = ""
-            rows.append(
-                TableRow(
-                    row_idx=len(rows),
-                    phys_table_no=raw.table_no,
-                    phys_row_idx=r_idx,
-                    label=label,
-                    raw_label=label,
-                    indent=lbl_style.effective_indent,
-                    bold=is_bold,
-                    is_section_header=True,
-                    block_name=current_block,
-                )
-            )
-            continue
 
-        raw_lbl = label
-        if pending_label_prefix:
-            label = f"{pending_label_prefix}{label}"
-            pending_label_prefix = ""
+            raw_lbl = label
+            if pending_label_prefix:
+                label = f"{pending_label_prefix}{label}"
+                pending_label_prefix = ""
 
         # If the primary label column is blank but a TEXT column left of the first AMOUNT column
         # holds text (e.g. a '币种' column containing '其他' or '小计'), use it before synthesizing '合计'.
@@ -766,6 +962,8 @@ def parse_raw_table(
 
         simp_lbl = to_simplified(label)
         is_total, is_subtotal = _is_total_or_subtotal_label(label)
+        if not is_total and not is_subtotal and full_en:
+            is_total, is_subtotal = _is_total_or_subtotal_label(full_en)
         # Global accounting convention: an unlabelled numeric row enclosed by top/bottom/double
         # border lines right after detail rows is a total row.
         if (

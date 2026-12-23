@@ -170,11 +170,19 @@ def test_cross_insurer_l2_improvements(
 
 
 def test_chinalife_10_23_gmm_and_paa_mutation_detection() -> None:
-    # Mutating EITHER the GMM sub-table OR the PAA sub-table must trigger MISMATCH.
-    for target_tid, row_kw in [("NT080", "2025年12月31日的保险合同负债"), ("NT082", "2025年12月31日的保险合同负债")]:
+    # Mutating EITHER the GMM sub-table (4 amount cols) OR the PAA sub-table (5 amount cols) must trigger MISMATCH.
+    row_kw = "2025年12月31日的保险合同负债"
+    for n_amt_cols, kind_lbl in [(4, "GMM"), (5, "PAA")]:
         st = build_structure(PdfAdapter().parse(_pdf("中国人寿：中国人寿2025年年度报告.pdf")))
         _, tbls, _ = _collect_node_and_descendants(st, "10.23")
-        tbl = next(t for t in tbls if t.table_id == target_tid)
+        candidates = [
+            t for t in tbls
+            if len(t.amount_columns) == n_amt_cols
+            and any(row_kw in r.label for r in t.rows)
+            and any(c.is_total_col for c in t.amount_columns)
+        ]
+        # Prefer the first matching table (liabilities rollforward) with a non-null closing balance.
+        tbl = next(t for t in candidates if any(row_kw in r.label and r.values.get(next(c.col_idx for c in t.amount_columns if c.is_total_col)) is not None for r in t.rows))
         tot_col = next(c for c in tbl.amount_columns if c.is_total_col)
         row = next(r for r in tbl.rows if row_kw in r.label)
         assert row.values[tot_col.col_idx] is not None
@@ -183,7 +191,7 @@ def test_chinalife_10_23_gmm_and_paa_mutation_detection() -> None:
         checks = run_l2_checks(st, tolerance=Decimal("1"))
         hit = [c for c in checks if c.metadata.get("note_path") == "10.23" and c.title == "保险合同负债 ↔ 附注 10.23" and c.period == "2025-12-31"]
         assert len(hit) == 1
-        assert hit[0].status == CheckStatus.MISMATCH, f"Mutation on {target_tid} was not caught: {hit[0].status}"
+        assert hit[0].status == CheckStatus.MISMATCH, f"Mutation on {kind_lbl} ({tbl.table_id}) was not caught: {hit[0].status}"
 
 
 def test_pingan_disambiguated_notes_mutation_detection() -> None:
