@@ -34,15 +34,17 @@ class StartupTests(unittest.TestCase):
     def test_version_file_and_imported_version_have_no_bom(self):
         raw = (app.ROOT / "VERSION").read_bytes()
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
-        self.assertEqual("1.0.18", app.APP_VERSION)
-        self.assertEqual("1.0.18", launcher.APP_VERSION)
+        expected = raw.decode("utf-8").strip()
+        self.assertRegex(expected, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(expected, app.APP_VERSION)
+        self.assertEqual(expected, launcher.APP_VERSION)
         self.assertNotIn("\ufeff", app.APP_VERSION)
         self.assertNotIn("\ufeff", launcher.APP_VERSION)
 
     def test_versioned_service_record_has_clean_filename(self):
         with tempfile.TemporaryDirectory() as directory:
             app.save_port(app.APP_VERSION, 8801, Path(directory))
-            self.assertTrue((Path(directory) / "service-1.0.18.json").is_file())
+            self.assertTrue((Path(directory) / f"service-{app.APP_VERSION}.json").is_file())
 
     def test_existing_workbench_requires_matching_version(self):
         server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)

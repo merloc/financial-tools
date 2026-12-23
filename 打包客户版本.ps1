@@ -2,7 +2,7 @@
     [string]$Python = "python",
     [int]$PartSizeMB = 39,
     [switch]$IncludeOcr,
-    [string]$PackageTag = "v2",
+    [string]$PackageTag = "",
     [string]$OutputSubdir = ""
 )
 

@@ -50,6 +50,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Read app version
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -LiteralPath "VERSION" -Raw -Encoding UTF8).Trim()
+          if (-not $ver) { throw "VERSION file is empty" }
+          "app_version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "App version: $ver"
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -74,7 +83,6 @@ jobs:
           $params = @{
             Python = "python"
             PartSizeMB = [int]$env:PART_SIZE_MB
-            PackageTag = "v2"
           }
           if ($env:INCLUDE_OCR -eq "true") {
             $params["IncludeOcr"] = $true
@@ -89,13 +97,16 @@ jobs:
           from pathlib import Path
           from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
 
+          app_version = Path("VERSION").read_text(encoding="utf-8-sig").strip()
           vol_dir = next(Path("产出/客户邮件分卷").glob("*exe*"))
+          assert f"v{app_version}" in vol_dir.name, f"Output dir {vol_dir.name} does not contain v{app_version}"
           files = sorted(f for f in vol_dir.iterdir() if f.is_file())
           assert files, "No output files produced"
 
           summary_lines = [
               "### Windows EXE Email Package",
               "",
+              f"- App version: `{app_version}`",
               f"- Output directory: `{vol_dir}`",
               "",
               "| File | Bytes | MiB |",
@@ -107,11 +118,14 @@ jobs:
               summary_lines.append(f"| `{f.name}` | {sz:,} | {sz / (1024*1024):.2f} |")
               print(f"FILE OK: {f.name} ({sz:,} bytes / {sz / (1024*1024):.2f} MiB)")
 
+          expected_prefix = f"AnnualReportCheck-v{app_version}-win64"
           zips = sorted(vol_dir.glob("*.zip"))
           parts = sorted(vol_dir.glob("*.zip.part.*"))
           if zips:
+              assert all(z.name.startswith(expected_prefix) for z in zips), f"Unexpected zip names: {[z.name for z in zips]}"
               zip_path = zips[0]
           elif parts:
+              assert all(p.name.startswith(expected_prefix) for p in parts), f"Unexpected part names: {[p.name for p in parts]}"
               assert (vol_dir / "MergeAndStart.bat").is_file(), "Missing MergeAndStart.bat for split package"
               tmp = Path(tempfile.gettempdir()) / "joined_verify.zip"
               with tmp.open("wb") as out:
@@ -168,7 +182,7 @@ jobs:
       - name: Upload email-ready EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnnualReportCheck-win64-exe-email-40m
+          name: AnnualReportCheck-v${{ steps.meta.outputs.app_version }}-win64-exe-email-40m
           path: 产出/客户邮件分卷/*exe*/*
           if-no-files-found: error
           retention-days: 30
