@@ -53,7 +53,7 @@ _SIGNATURE_RE = re.compile(
 # Heading patterns for note outline tree.
 _CH_CHAPTER_RE = re.compile(r"^([一二三四五六七八九十百]+)[、.．]\s*(.+)$")
 _DOT_NUMBER_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,2}){0,3})(?:[.．、]\s*|\s+)(\S.*)$")
-_BARE_NUM_CN_RE = re.compile(r"^(\d{1,3})([\u3400-\u9fff].{0,45})$")
+_BARE_NUM_CN_RE = re.compile(r"^(\d{1,3})([\u3400-\u9fff].{0,60})$")
 _PAREN_CHILD_RE = re.compile(r"^[（(]\s*(\d{1,2}|[a-zA-Z]|[一二三四五六七八九十]{1,3}|[ivxIVX]{1,4})\s*[）)]\s*(.+)$")
 
 # Generic titles that represent note section headers, not leaf note items.
@@ -212,7 +212,7 @@ def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
     if m:
         num_str = m.group(1)
         title = strip_continuation_suffix(m.group(2)).strip(" ：:")
-        if title and len(title) <= 40 and not re.match(r"^(?:年|月|日|%|个|项|名|家|天|倍|次|页)", title):
+        if title and len(title) <= 60 and not re.match(r"^(?:年|月|日|%|个|项|名|家|天|倍|次|页)", title):
             if p.outline_lvl is not None or p.bold or p.style_name.lower().startswith(("head", "标题")):
                 return 2, num_str, title, num_str
 
@@ -339,6 +339,7 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
     # Monotonicity guard per chapter (e.g. under "十、", seeing "1. 保险合同负债" right after "23. 保险合同"
     # means it's a nested child 10.23.1, NOT a reset back to 10.1!).
     last_lvl2_by_chapter: dict[str, int] = {}
+    last_lvl1_chapter_num = 0
 
     for block in doc.blocks:
         if block.section_idx != last_sec_idx:
@@ -372,11 +373,34 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
                     current_scope = sc
 
             if area in {"note", "supplementary"}:
-                if _SUPPLEMENTARY_RE.search(simp) and len(flat) <= 25:
+                if area == "note" and _SUPPLEMENTARY_RE.search(simp) and len(flat) <= 25:
                     area = "supplementary"
+                    last_lvl1_chapter_num = 0
                 parsed_h = _parse_note_heading(block)
                 if parsed_h is not None:
                     lvl, raw_num, title, seg = parsed_h
+                    # Monotonicity guard for Level-1 Chinese chapters inside notes (e.g. under "6.27 股本",
+                    # seeing "一、有限售条件股份" / "二、无限售条件股份" is a nested child, NOT chapter 1/2!).
+                    if area == "note" and lvl == 1 and seg.isdigit():
+                        chap_val = int(seg)
+                        demote_lvl1 = False
+                        if last_lvl1_chapter_num >= 2 and chap_val < last_lvl1_chapter_num:
+                            demote_lvl1 = True
+                        elif (
+                            chap_val == last_lvl1_chapter_num
+                            and seg in node_by_canonical
+                            and any(n.level >= 2 for n in stack)
+                        ):
+                            existing_title = compact(node_by_canonical[seg].title)
+                            cur_title_c = compact(title)
+                            overlap = len(set(existing_title) & set(cur_title_c))
+                            if overlap < max(2, min(len(existing_title), len(cur_title_c)) // 2):
+                                demote_lvl1 = True
+                        if demote_lvl1:
+                            lvl = 3
+                            seg = f"({chap_val})"
+                        else:
+                            last_lvl1_chapter_num = chap_val
                     # If lvl == 2 is a bare integer that restarts at 1..5 inside a chapter already at >= 8,
                     # demote it to lvl == 3 (child of the current lvl-2 note item).
                     if lvl == 2 and seg.isdigit():

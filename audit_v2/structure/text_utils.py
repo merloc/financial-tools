@@ -374,7 +374,15 @@ def detect_scope(text: str) -> str:
     if not c:
         return "unknown"
     has_cons = bool(re.search(r"合并|本集团|consolidated|\bgroup\b", c))
-    has_comp = bool(re.search(r"母公司|本公司|本行|(?<!中央)银行(?!存款|借款|间|卡|承兑|理财)|公司(?!名|法|章程|债|股|发|业|简)|(?<!\w)company(?!\s+name)", c))
+    has_comp = bool(
+        re.search(
+            r"母公司|本公司|本行|"
+            r"(?:^|及|、)银行(?:资产负债表|财务状况表|利润表|损益表|综合收益表|全面收益表|现金流量表|股东权益变动表|所有者权益变动表|权益变动表|财务报表|口径|$)|"
+            r"(?<!联营)(?<!合营)(?<!子)(?<!保险)(?<!证券)(?<!信托)(?<!基金)(?<!财务)(?<!控股)(?<!租赁)(?<!关联)(?<!集团)公司(?!名|法|章程|债|股|发|业|简|的|及|与|和|间|内)|"
+            r"(?<!\w)company(?!\s+name)",
+            c,
+        )
+    )
     if has_cons and has_comp:
         # Both present (e.g. "合并及公司资产负债表") -> ambiguous at table level.
         return "unknown"

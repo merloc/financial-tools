@@ -106,9 +106,9 @@ _STANDALONE_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADER_KEYWORD_RE = re.compile(
-    r"项目|资产|负债|权益|附注|注释|金额|余额|合计|小计|20\d{2}年|20\d{2}年度|"
-    r"占比|比例|利率|性质|期间|期限|年初|年末|期初|期末|本年|上年|当期|上期|"
-    r"原值|折旧|摊销|减值|变动|增减|小计|其他|"
+    r"项目|资产|负债|权益|附注|注释|金额|余额|合计|总计|小计|20\d{2}年|20\d{2}年度|"
+    r"占比|比例|利率|汇率|币种|原币|折合人民币|人民币|性质|期间|期限|年初|年末|期初|期末|本年|上年|当期|上期|"
+    r"原值|折旧|摊销|减值|变动|增减|其他|"
     r"notes?|items?|total|balance|20\d{2}|december|january|amount|cost|carrying",
     re.IGNORECASE,
 )
@@ -462,6 +462,152 @@ def _detect_content_rotation(info: dict, drawings: list) -> int:
     return 0
 
 
+def _is_nonwhite_fill(fill: object) -> bool:
+    """Return True if a PDF drawing fill color is meaningfully non-white."""
+    if fill is None or not isinstance(fill, (tuple, list)):
+        return False
+    if len(fill) == 1:
+        return float(fill[0]) < 0.96
+    if len(fill) == 3:
+        return not all(float(c) >= 0.96 for c in fill)
+    if len(fill) == 4:
+        return any(float(c) > 0.04 for c in fill)
+    return False
+
+
+def _extract_header_fill_bands(
+    drawings: list,
+    vrows: list[VisualRow],
+    eff_w: float,
+    *,
+    rot_dir: int = 0,
+    orig_w: float = 0.0,
+    orig_h: float = 0.0,
+) -> list[tuple[float, float, float]]:
+    """Detect wide non-white header fill bars and emit virtual top/bottom rule segments.
+
+    Strictly excludes alternating zebra data rows and decorative non-table banners.
+    """
+    if not drawings or len(drawings) > 5000 or not vrows:
+        return []
+
+    raw_rects: list[tuple[float, float, float, float]] = []
+    for d in drawings:
+        if not _is_nonwhite_fill(d.get("fill")):
+            continue
+        rx0, ry0, rx1, ry1 = d["rect"]
+        if rot_dir == 90:
+            x0, y0, x1, y1 = orig_h - ry1, rx0, orig_h - ry0, rx1
+        elif rot_dir == 270:
+            x0, y0, x1, y1 = ry0, orig_w - rx1, ry1, orig_w - rx0
+        else:
+            x0, y0, x1, y1 = rx0, ry0, rx1, ry1
+        w, h = x1 - x0, y1 - y0
+        if 8.0 <= h <= 75.0 and w >= 30.0:
+            raw_rects.append((y0, y1, x0, x1))
+
+    if not raw_rects:
+        return []
+
+    # Group by (y0 ± 1.5, y1 ± 1.5) and merge horizontally adjacent/overlapping rects.
+    raw_rects.sort(key=lambda r: (r[0], r[1], r[2]))
+    groups: list[list[tuple[float, float, float, float]]] = []
+    for rect in raw_rects:
+        y0, y1, _x0, _x1 = rect
+        placed = False
+        for grp in groups:
+            gy0 = sum(r[0] for r in grp) / len(grp)
+            gy1 = sum(r[1] for r in grp) / len(grp)
+            if abs(y0 - gy0) <= 1.5 and abs(y1 - gy1) <= 1.5:
+                grp.append(rect)
+                placed = True
+                break
+        if not placed:
+            groups.append([rect])
+
+    min_bar_w = max(160.0, eff_w * 0.45)
+    virtual_segs: list[tuple[float, float, float]] = []
+    for grp in groups:
+        gy0 = sum(r[0] for r in grp) / len(grp)
+        gy1 = sum(r[1] for r in grp) / len(grp)
+        xs = sorted((r[2], r[3]) for r in grp)
+        merged_xs: list[tuple[float, float]] = []
+        for a, b in xs:
+            if merged_xs and a - merged_xs[-1][1] <= 4.0:
+                merged_xs[-1] = (merged_xs[-1][0], max(merged_xs[-1][1], b))
+            else:
+                merged_xs.append((a, b))
+        for rx0, rx1 in merged_xs:
+            if rx1 - rx0 < min_bar_w:
+                continue
+            inside = [
+                r for r in vrows
+                if (gy0 - 1.5) <= (r.y0 + r.y1) / 2.0 <= (gy1 + 1.5)
+                and any(t.x1 >= rx0 - 5.0 and t.x0 <= rx1 + 5.0 for t in r.tokens)
+            ]
+            if not (1 <= len(inside) <= 6):
+                continue
+            if any(_has_data_amount_token(r) for r in inside):
+                continue
+            if any(_is_break_line(r) for r in inside):
+                continue
+            hdr_ok = any(
+                _row_is_header_like(r)
+                or (
+                    len(r.tokens) >= 2
+                    and not r.text.strip().endswith(("。", "；", ";"))
+                    and len(r.text.strip()) <= 60
+                )
+                for r in inside
+            )
+            if not hdr_ok:
+                continue
+            below_has_num = any(
+                gy1 < r.origin_y <= gy1 + 65.0 and _row_has_numeric(r)
+                for r in vrows
+            )
+            if not below_has_num:
+                continue
+            virtual_segs.append((gy0, rx0, rx1))
+            virtual_segs.append((gy1, rx0, rx1))
+
+    return virtual_segs
+
+
+def _filter_redundant_fill_segs(
+    fill_segs: list[tuple[float, float, float]],
+    real_segs: list[tuple[float, float, float]],
+    *,
+    y_tol: float = 2.5,
+) -> list[tuple[float, float, float]]:
+    """Keep virtual fill-bar edge segments only where no real horizontal rule already exists."""
+    if not fill_segs:
+        return []
+    out: list[tuple[float, float, float]] = []
+    for vy, vx0, vx1 in fill_segs:
+        vw = max(1.0, vx1 - vx0)
+        covered_w = 0.0
+        intervals: list[tuple[float, float]] = []
+        for ry, rx0, rx1 in real_segs:
+            if abs(ry - vy) <= y_tol:
+                lo, hi = max(vx0, rx0), min(vx1, rx1)
+                if hi > lo:
+                    intervals.append((lo, hi))
+        if intervals:
+            intervals.sort()
+            cur_a, cur_b = intervals[0]
+            for a, b in intervals[1:]:
+                if a <= cur_b + 3.5:
+                    cur_b = max(cur_b, b)
+                else:
+                    covered_w += cur_b - cur_a
+                    cur_a, cur_b = a, b
+            covered_w += cur_b - cur_a
+        if covered_w / vw < 0.50:
+            out.append((vy, vx0, vx1))
+    return out
+
+
 def _extract_page_visual_data(
     page: pymupdf.Page,
 ) -> tuple[float, float, list[VisualRow], list[HLineBand]]:
@@ -501,6 +647,9 @@ def _extract_page_visual_data(
                     p1, p2 = item[1], item[2]
                     if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
                         raw_segs.append(((p1[1] + p2[1]) / 2.0, min(p1[0], p2[0]), max(p1[0], p2[0])))
+        raw_segs.extend(
+            _filter_redundant_fill_segs(_extract_header_fill_bands(drawings, vrows, W), raw_segs)
+        )
         return W, H, vrows, _build_hline_bands(raw_segs)
 
     # Normalize rotated spans and vertical rules into horizontal reading coordinates.
@@ -578,6 +727,12 @@ def _extract_page_visual_data(
                         raw_segs.append(((p1[0] + p2[0]) / 2.0, H - max(p1[1], p2[1]), H - min(p1[1], p2[1])))
                     else:
                         raw_segs.append((W - (p1[0] + p2[0]) / 2.0, min(p1[1], p2[1]), max(p1[1], p2[1])))
+    raw_segs.extend(
+        _filter_redundant_fill_segs(
+            _extract_header_fill_bands(drawings, rot_rows, eff_w, rot_dir=rot_dir, orig_w=W, orig_h=H),
+            raw_segs,
+        )
+    )
     return eff_w, eff_h, vrows, _build_hline_bands(raw_segs)
 
 
@@ -622,14 +777,29 @@ def _strip_margin_noise(
 ) -> list[VisualRow]:
     out: list[VisualRow] = []
     for r in rows:
+        # Strip extreme-margin narrow non-numeric vertical thumb-index tabs (even when sharing origin_y with a body row).
+        if page_w >= 400.0 and r.tokens:
+            kept_toks = [
+                tok for tok in r.tokens
+                if not (
+                    (tok.x0 >= page_w * 0.955 or tok.x1 <= page_w * 0.045)
+                    and (tok.x1 - tok.x0) <= 16.0
+                    and not _is_numeric_like(tok.text)
+                    and 1 <= len(tok.text) <= 6
+                )
+            ]
+            if not kept_toks:
+                continue
+            if len(kept_toks) != len(r.tokens):
+                r = VisualRow(
+                    origin_y=r.origin_y,
+                    y0=min(t.y0 for t in kept_toks),
+                    y1=max(t.y1 for t in kept_toks),
+                    tokens=kept_toks,
+                )
         txt = _norm_text(r.text)
         if not txt:
             continue
-        # Strip extreme-margin 1-char vertical thumb-index tabs.
-        if len(r.tokens) == 1:
-            tok = r.tokens[0]
-            if len(tok.text) == 1 and (tok.x1 - tok.x0) <= 16.0 and (tok.x0 < page_w * 0.045 or tok.x1 > page_w * 0.955):
-                continue
         key = _margin_key(txt)
         if r.origin_y <= page_h * 0.08 and (key in running_top or _PAGE_NUM_ONLY_RE.match(txt)):
             continue
@@ -673,14 +843,28 @@ def _infer_col_bounds(
     """
     full_w = max(50.0, table_x1 - table_x0)
 
+    # Drop any spanning segment that fully wraps >= 2 smaller leaf segments inside the same band.
+    def _leaf_segments(segs: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        if len(segs) <= 2:
+            return list(segs)
+        leaves: list[tuple[float, float]] = []
+        for idx, (a, b_end) in enumerate(segs):
+            wrapped = sum(
+                1 for j, (oa, ob) in enumerate(segs)
+                if j != idx and oa >= a - 1.5 and ob <= b_end + 1.5 and (ob - oa) < (b_end - a) - 2.0
+            )
+            if wrapped < 2:
+                leaves.append((a, b_end))
+        return sorted(leaves)
+
     # Tier 1a: Look for a full-width segmented band (like header-bottom or table-bottom with N >= 2 segments).
     best_full_segs: list[tuple[float, float]] = []
     for b in bands:
-        segs = b.segments
+        segs = _leaf_segments(b.segments)
         if len(segs) >= 2 and b.total_width >= full_w * 0.80:
             # Prefer the band with the MOST leaf segments (breaks down spanning parent headers).
             if len(segs) > len(best_full_segs):
-                best_full_segs = list(segs)
+                best_full_segs = segs
     if len(best_full_segs) >= 2:
         # Ensure first column starts at table_x0 and last ends at table_x1, closing tiny inter-segment gutters evenly.
         bounds: list[tuple[float, float]] = []
@@ -775,10 +959,13 @@ def _build_header_grid_rows(
     if not header_rows or n_cols == 0:
         return []
 
-    # Check if there is a multi-level header (a spanning rule strictly inside header region).
-    hdr_y_min = min(r.y0 for r in header_rows) - 3.0
-    hdr_y_max = max(r.y1 for r in header_rows) + 4.0
-    inner_bands = [b for b in bands if hdr_y_min <= b.y <= hdr_y_max]
+    # Check if there is a multi-level header (a spanning rule strictly between first & last header baselines).
+    if len(header_rows) >= 2:
+        min_oy = min(r.origin_y for r in header_rows)
+        max_oy = max(r.origin_y for r in header_rows)
+        inner_bands = [b for b in bands if min_oy < b.y < max_oy]
+    else:
+        inner_bands = []
 
     # Collect spanning segments (covering >= 2 columns) inside header region.
     span_rules: list[tuple[float, int, int]] = []
@@ -790,6 +977,25 @@ def _build_header_grid_rows(
             ]
             if 2 <= len(covered) < n_cols:
                 span_rules.append((b.y, covered[0], covered[-1]))
+
+    # Fallback for contiguous single-column segments forming a spanning parent-header underline.
+    if not span_rules and inner_bands:
+        for b in inner_bands:
+            above_rows = [r for r in header_rows if r.origin_y < b.y]
+            if not above_rows:
+                continue
+            for sx0, sx1 in b.merged_segments:
+                covered = [
+                    i for i, (cx0, cx1) in enumerate(col_bounds)
+                    if min(sx1, cx1) - max(sx0, cx0) >= max(4.0, (cx1 - cx0) * 0.45)
+                ]
+                if 2 <= len(covered) < n_cols:
+                    above_toks = [
+                        t for r in above_rows for t in r.tokens
+                        if sx0 - 2.0 <= t.xc <= sx1 + 2.0
+                    ]
+                    if 1 <= len(above_toks) < len(covered):
+                        span_rules.append((b.y, covered[0], covered[-1]))
 
     if not span_rules:
         # Infer parent header colspan without short horizontal rules when a top header row has
@@ -1160,6 +1366,8 @@ def _has_data_amount_token(vr: VisualRow) -> bool:
             return True
         if re.match(r"^[（(]\d+(?:\.\d+)?[)）]$|^[-−]\d+(?:\.\d+)?$", tx):
             return True
+        if re.search(r"\d+(?:\.\d+)?%", tx):
+            return True
     if (
         len(vr.tokens) >= 3
         and re.search(r"[\u3400-\u9fffA-Za-z]", vr.tokens[0].text)
@@ -1219,11 +1427,20 @@ def _is_break_line(vr: VisualRow) -> bool:
         return True
     if _MAIN_TITLE_RE.match(txt) or _FOOTNOTE_SIGN_RE.search(txt) or _UNIT_LINE_RE.search(txt):
         return True
+    if txt.endswith(("。", "；", ";")) and not _row_has_numeric(vr):
+        return True
     # Numbered headings are often tokenized as ['1.', '货币资金'] or bold bare integer ['8', '货币资金'].
     has_big_amt = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in vr.tokens)
     if not has_big_amt and _STANDALONE_HEADING_RE.match(txt):
         return True
-    if not has_big_amt and vr.bold and re.match(r"^\d{1,3}\s+[\u3400-\u9fff]{2,24}$", txt):
+    if (
+        not has_big_amt
+        and vr.bold
+        and not txt.endswith(("。", "；", ";"))
+        and not re.match(r"^(?:19|20)\d{2}\b", txt)
+        and re.match(r"^\d{1,3}\s+[\u3400-\u9fff][\u3400-\u9fffA-Za-z0-9、，,（）()/╱&·\-\s]{1,48}$", txt)
+        and not re.match(r"^\d{1,3}\s+(?:年|月|日|%|个|项|名|家|天|倍|次|页)", txt)
+    ):
         return True
     if len(vr.tokens) == 1 and len(txt) >= 32 and not _row_has_numeric(vr):
         return True
@@ -1328,7 +1545,8 @@ def _segment_page_tables(
             b_hdr = full_bands[i + 1]
             between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
             has_big_in_th = any(_has_data_amount_token(r) for r in between_th)
-            hdr_ok = bool(between_th) and len(between_th) <= 6 and not has_big_in_th
+            has_break_in_th = any(_is_break_line(r) for r in between_th)
+            hdr_ok = bool(between_th) and len(between_th) <= 6 and not has_big_in_th and not has_break_in_th
             if hdr_ok and not any(_row_is_header_like(r) for r in between_th):
                 next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
                 peek_body = [r for r in rows if b_hdr.y < r.origin_y <= next_b_y + 1.0]

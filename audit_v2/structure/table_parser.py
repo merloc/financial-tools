@@ -510,11 +510,11 @@ def _classify_archetype(
         if _ROLLFORWARD_ROW_RE.search(to_simplified(r.label))
     )
     has_opening = any(
-        re.search(r"年初|期初|opening|1\s*january|1月1日|20\d{2}\s*年\s*12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
+        re.search(r"年初|期初|opening|1\s*january|1\s*月\s*1\s*日|20\d{2}\s*年\s*12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
     has_closing = any(
-        re.search(r"年末|期末|closing|31\s*december|12月31日", to_simplified(r.label), re.IGNORECASE)
+        re.search(r"年末|期末|closing|31\s*december|12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
     if (has_opening and has_closing and (rf_edges >= 2 or rf_blocks >= 2)) or (
@@ -694,6 +694,18 @@ def parse_raw_table(
         if pending_label_prefix:
             label = f"{pending_label_prefix}{label}"
             pending_label_prefix = ""
+
+        # If the primary label column is blank but a TEXT column left of the first AMOUNT column
+        # holds text (e.g. a '币种' column containing '其他' or '小计'), use it before synthesizing '合计'.
+        if not label and has_amt and amt_col_idxs:
+            first_amt_idx = min(amt_col_idxs)
+            for c in columns:
+                if c.role == ColumnRole.TEXT and c.col_idx < first_amt_idx and c.col_idx < len(grid_row):
+                    alt_txt = " ".join(grid_row[c.col_idx].text.split()).strip()
+                    if alt_txt:
+                        label = alt_txt
+                        raw_lbl = alt_txt
+                        break
 
         simp_lbl = to_simplified(label)
         is_total, is_subtotal = _is_total_or_subtotal_label(label)
