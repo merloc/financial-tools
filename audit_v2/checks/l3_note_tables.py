@@ -309,12 +309,18 @@ def _check_horizontal_totals(table: LogicalTable, tolerance: Decimal) -> list[Au
                     and not c.is_subtotal_col
                     and c.measure_role != "original_currency"
                 ]
-                child_subs: list[TableColumn] = []
-                for cgk, scols in subtotal_col_by_group.items():
+                child_comps: list[TableColumn] = []
+                for cgk, ccols in by_group.items():
                     if len(cgk) == len(gkey) + 1 and cgk[: len(gkey)] == gkey:
-                        child_subs.extend(scols)
+                        if cgk in subtotal_col_by_group:
+                            child_comps.extend(subtotal_col_by_group[cgk])
+                        elif not any(c.is_total_col for c in ccols) and not re.search(r"20\d{2}", cgk[-1]):
+                            child_comps.extend(
+                                c for c in ccols
+                                if not c.is_total_col and not c.is_subtotal_col and c.measure_role != "original_currency"
+                            )
                 # Keep only columns strictly to the left of tcol if possible.
-                sibs = sorted(direct_sibs + child_subs, key=lambda c: c.col_idx)
+                sibs = sorted(direct_sibs + child_comps, key=lambda c: c.col_idx)
 
             left_sibs = [c for c in sibs if c.col_idx < tcol.col_idx]
             comp_cols = left_sibs if len(left_sibs) >= 2 else sibs

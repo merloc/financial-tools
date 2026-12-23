@@ -25,7 +25,7 @@ from .text_utils import (
 )
 
 _MAIN_STMT_TITLE_RE = re.compile(
-    r"资产负债表|利润表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|现金流量表|"
+    r"资产负债表|财务状况表|利润表|损益表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|权益变动表|现金流量表|"
     r"balance\s+sheet|statement\s+of\s+financial\s+position|"
     r"statement\s+of\s+profit\s+or\s+loss|income\s+statement|"
     r"statement\s+of\s+comprehensive\s+income|"
@@ -78,11 +78,16 @@ def _classify_main_statement_type(raw: RawTable) -> str:
     lower_all = all_text.lower()
     lower_hdr = header_rows_text.lower()
 
-    # 1. Statement of changes in equity (wide horizontal equity component headers).
-    if re.search(r"股本|share\s+capital", header_rows_text, re.IGNORECASE) and re.search(
-        r"资本公积|盈余公积|未分配利润|reserves|retained\s+earnings|total\s+equity",
-        header_rows_text,
-        re.IGNORECASE,
+    hint = to_simplified(f"{raw.preceding_heading} {raw.active_header}").lower()
+
+    # 1. Statement of changes in equity (explicit title or wide horizontal equity component headers).
+    if re.search(r"股东权益变动表|所有者权益变动表|权益变动表|changes\s+in\s+equity", hint) or (
+        re.search(r"股本|share\s+capital", header_rows_text, re.IGNORECASE)
+        and re.search(
+            r"资本公积|盈余公积|未分配利润|reserves|retained\s+earnings|total\s+equity",
+            header_rows_text,
+            re.IGNORECASE,
+        )
     ):
         return "股东权益变动表"
 
@@ -124,25 +129,28 @@ def _classify_main_statement_type(raw: RawTable) -> str:
         return "利润表"
 
     # Fallback to active header / preceding heading.
-    hint = to_simplified(f"{raw.preceding_heading} {raw.active_header}").lower()
-    if re.search(r"股东权益变动表|changes\s+in\s+equity", hint):
+    if re.search(r"股东权益变动表|所有者权益变动表|权益变动表|changes\s+in\s+equity", hint):
         return "股东权益变动表"
     if re.search(r"现金流量表|cash\s+flows", hint):
         return "现金流量表"
-    if re.search(r"资产负债表|balance\s+sheet|financial\s+position", hint):
+    if re.search(r"资产负债表|财务状况表|balance\s+sheet|financial\s+position", hint):
         return "资产负债表"
     if re.search(r"全面收益表|综合收益表|comprehensive\s+income", hint):
         return "全面收益表"
-    if re.search(r"利润表|profit\s+or\s+loss|income\s+statement", hint):
+    if re.search(r"利润表|损益表|profit\s+or\s+loss|income\s+statement", hint):
         return "利润表"
     return "主表"
 
 
 def _is_signature_table(raw: RawTable) -> bool:
-    if raw.rows > 3:
-        return False
-    joined = " ".join(c.text for row in raw.grid for c in row if c.text.strip())
-    return bool(_SIGNATURE_RE.search(to_simplified(joined)))
+    if raw.rows <= 3:
+        joined = " ".join(c.text for row in raw.grid for c in row if c.text.strip())
+        if _SIGNATURE_RE.search(to_simplified(joined)):
+            return True
+    # Key audit matters / narrative 2-column prose table from the auditor's report.
+    if raw.cols == 2 and re.search(r"关键审计事项|在审计中如何应对|key\s+audit\s+matters", to_simplified(raw.preceding_heading), re.IGNORECASE):
+        return True
+    return False
 
 
 def _parse_note_heading(p: ParagraphBlock) -> tuple[int, str, str, str] | None:
@@ -349,10 +357,10 @@ def build_structure(doc: DocumentModel) -> DocumentStructure:
             simp = to_simplified(flat)
             if seen_main_table and area == "main" and _NOTE_START_RE.search(simp):
                 area = "note"
-            elif area == "audit" and _MAIN_STMT_TITLE_RE.search(simp) and len(flat) <= 65 and not flat.endswith(("。", "；", ";")):
+            elif area == "audit" and _MAIN_STMT_TITLE_RE.search(simp) and len(flat) <= 65 and not flat.endswith(("。", "；", ";")) and not re.search(r"以及|相关财务报表附注|、.*(?:利润表|资产负债表|现金流量表|权益变动表)|我们审计了", simp):
                 area = "main"
                 last_main_heading = flat
-            elif area == "main" and _MAIN_STMT_TITLE_RE.search(simp) and len(flat) <= 65 and not flat.endswith(("。", "；", ";")):
+            elif area == "main" and _MAIN_STMT_TITLE_RE.search(simp) and len(flat) <= 65 and not flat.endswith(("。", "；", ";")) and not re.search(r"以及|相关财务报表附注|、.*(?:利润表|资产负债表|现金流量表|权益变动表)|我们审计了", simp):
                 last_main_heading = flat
                 sc = detect_scope(flat)
                 if sc != "unknown":

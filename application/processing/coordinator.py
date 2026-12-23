@@ -70,12 +70,25 @@ class ProcessingCoordinator:
                 )
             try:
                 ext = Path(source["stored"]).suffix.lower()
-                use_v2_docx = (
-                    ext == ".docx"
-                    and not extraction_mode
-                    and os.environ.get("AUDIT_ENGINE", "v2").strip().lower() != "v1"
-                )
-                if use_v2_docx:
+                engine_pref = os.environ.get("AUDIT_ENGINE", "v2").strip().lower()
+                use_v2 = False
+                routing_reason = "engine_override_v1" if engine_pref == "v1" else "unsupported_extension"
+                if not extraction_mode and engine_pref != "v1":
+                    if ext == ".docx":
+                        use_v2 = True
+                        routing_reason = "docx_native"
+                    elif ext == ".pdf":
+                        from audit_v2.adapters.pdf_reader import is_vector_text_pdf_for_v2
+
+                        use_v2, routing_reason = is_vector_text_pdf_for_v2(self.files_dir / source["stored"])
+                elif extraction_mode:
+                    routing_reason = "extraction_mode"
+                source["diagnostics"]["v2_routing"] = {
+                    "engine": "v2" if use_v2 else "v1",
+                    "reason": routing_reason,
+                }
+                ran_v2_ok = False
+                if use_v2:
                     from audit_v2.integration.envelope_adapter import (
                         audit_result_to_envelope,
                         populate_v2_source_diagnostics,
@@ -83,17 +96,29 @@ class ProcessingCoordinator:
                     from audit_v2.pipeline import run_audit_v2
 
                     stage_started = perf_counter()
-                    update_progress(15, "document_extraction", "V2 原生 DOCX 结构解析", force=True)
+                    label = "V2 原生 PDF 矢量解析" if ext == ".pdf" else "V2 原生 DOCX 结构解析"
+                    update_progress(15, "document_extraction", label, force=True)
                     v2_result = run_audit_v2(self.files_dir / source["stored"])
                     timings["v2_audit_seconds"] = v2_result.elapsed_seconds
-                    update_progress(60, "analysis", "V2 生成 L1/L2/L3 勾稽结果", force=True)
-                    populate_v2_source_diagnostics(source, v2_result)
-                    envelope = audit_result_to_envelope(
-                        v2_result, source=source, previous_reviews=previous_reviews,
-                    )
-                    self.persistence.envelope(source, envelope)
-                    timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
-                else:
+                    if (
+                        ext == ".pdf"
+                        and int(v2_result.structure_summary.get("main_logical_tables") or 0) == 0
+                        and not v2_result.checks
+                    ):
+                        source["diagnostics"]["v2_routing"] = {
+                            "engine": "v1",
+                            "reason": "v2_empty_fallback",
+                        }
+                    else:
+                        update_progress(60, "analysis", "V2 生成 L1/L2/L3 勾稽结果", force=True)
+                        populate_v2_source_diagnostics(source, v2_result)
+                        envelope = audit_result_to_envelope(
+                            v2_result, source=source, previous_reviews=previous_reviews,
+                        )
+                        self.persistence.envelope(source, envelope)
+                        timings["data_organizer_and_persist_seconds"] = round(perf_counter() - stage_started, 3)
+                        ran_v2_ok = True
+                if not ran_v2_ok:
                     extracted = self.extraction_stage.run(
                         source, generic_pipeline, timings, document_progress, update_progress,
                         emitter=file_log.child(component="extraction", stage="generic_extraction")

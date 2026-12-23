@@ -160,7 +160,7 @@ def populate_v2_source_diagnostics(source: dict[str, Any], result: DocumentAudit
         },
         "diagnostics": {
             "grid": {
-                "source_format": "docx",
+                "source_format": Path(result.path).suffix.lstrip(".").lower() or "docx",
                 "source_table_count": total_tables,
                 "tables_recovered": parsed_tables,
                 "rejection_reasons": {},
@@ -334,7 +334,7 @@ def audit_result_to_envelope(
     )
 
 
-def run_docx_to_envelope(
+def run_document_to_envelope(
     path: str | Path,
     *,
     source: dict[str, Any],
@@ -344,3 +344,15 @@ def run_docx_to_envelope(
     result = run_audit_v2(path, tolerance=tolerance)
     populate_v2_source_diagnostics(source, result)
     return audit_result_to_envelope(result, source=source, previous_reviews=previous_reviews)
+
+
+def run_docx_to_envelope(
+    path: str | Path,
+    *,
+    source: dict[str, Any],
+    tolerance: Decimal = Decimal("1"),
+    previous_reviews: Iterable[ReviewDecision | dict[str, Any]] = (),
+) -> UnifiedResultEnvelope:
+    return run_document_to_envelope(
+        path, source=source, tolerance=tolerance, previous_reviews=previous_reviews,
+    )

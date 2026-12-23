@@ -20,6 +20,7 @@ from pathlib import Path
 import pymupdf
 
 from audit_v2.adapters.docx_reader import detect_currency_unit
+from audit_v2.structure.text_utils import to_simplified_chars
 from audit_v2.models.udm import (
     CellStyle,
     DocumentModel,
@@ -34,27 +35,38 @@ from audit_v2.models.udm import (
 # Generic regexes (issuer-neutral, bilingual)
 # ---------------------------------------------------------------------------
 _FIN_TOC_START_RE = re.compile(
-    r"财务报告|财务报表|审计报告|financial\s+statements|independent\s+auditor",
+    r"财务报告|财务报表|财务会计(?:报告|信息)|审计报告|独立核数师报告|"
+    r"合并财务状况表|综合财务状况表|合并利润表|综合损益表|财务报表及附注|"
+    r"financial\s+statements|independent\s+auditor",
     re.IGNORECASE,
 )
 _FIN_TOC_END_RE = re.compile(
-    r"备查文件|documents?\s+available\s+for\s+inspection",
+    r"备查文件|释义|公司资料|documents?\s+available\s+for\s+inspection|definitions|corporate\s+information",
     re.IGNORECASE,
 )
-_MAIN_ANCHOR_RE = re.compile(
-    r"合并资产负债表|公司资产负债表|母公司资产负债表|资产负债表|"
-    r"consolidated\s+balance\s+sheet|consolidated\s+statement\s+of\s+financial\s+position",
+_BS_BODY_MARKER_RE = re.compile(
+    r"货币资金|现金及|资产总计|总资产|负债合计|定期存款|金融投资|cash\s+and\s+cash|total\s+assets",
     re.IGNORECASE,
 )
 _DOT_LEADER_RE = re.compile(r"[.·…]{4,}")
 _MAIN_TITLE_RE = re.compile(
-    r"^(?:(?:\d{4}年(?:\d{1,2}月\d{1,2}日|度))?\s*)?"
-    r"(?:合并及公司|合并及母公司|合并|公司|母公司)?"
-    r"(?:资产负债表|利润表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|现金流量表)"
+    r"^(?:[（(][一二三四五六七八九十]+[)）]\s*)?"
+    r"(?:(?:\d{4}\s*年\s*(?:\d{1,2}\s*月\s*\d{1,2}\s*日|度))?\s*)?"
+    r"(?:合并及公司|合并及母公司|合并及银行|合并|综合|公司|母公司|银行)?"
+    r"(?:资产负债表|财务状况表|利润表|损益表|全面收益表|综合收益表|股东权益变动表|所有者权益变动表|权益变动表|现金流量表)"
     r"(?:\s*[（(]续[)）])?$"
     r"|^(?:consolidated\s+)?(?:balance\s+sheet|statement\s+of\s+(?:financial\s+position|profit\s+or\s+loss|comprehensive\s+income|changes\s+in\s+equity|cash\s+flows))",
     re.IGNORECASE,
 )
+_NOTE_SECTION_BANNER_RE = re.compile(
+    r"财务报表附注|财务报表主要项目附注|notes?\s+to\s+(?:the\s+)?(?:consolidated\s+)?financial\s+statements",
+    re.IGNORECASE,
+)
+_GROUP_HEADER_HINT_RE = re.compile(
+    r"归属于母公司|合并|公司|本集团|本公司|本行|集团|20\d{2}|consolidated|group|company|equity\s+attributable",
+    re.IGNORECASE,
+)
+_TRAILING_TOTAL_RE = re.compile(r"^(?:减|加)\s*[：:]|合计|总计|小计|^(?:其中)\s*[：:]")
 _UNIT_LINE_RE = re.compile(
     r"金额单位|除特别注明外|除另有说明外|人民币(?:百万元|万元|千元|亿元|元)|in\s+(?:rmb|hkd|usd)\s*(?:millions?|thousands?)",
     re.IGNORECASE,
@@ -78,7 +90,7 @@ _WS_TRANS = str.maketrans({"\uffa0": " ", "\u00a0": " ", "\u3000": " ", "\u200b"
 
 _NON_WRAP_PREV_RE = re.compile(
     r"(?:[：:]\s*$|^资产$|^负债$|^股东权益$|^所有者权益$|^原值$|^原价$|^成本$|"
-    r"^净额$|^净值$|^累计折旧|^累计摊销|^减值准备|^账面价值$|^账面净值$|^其中|^包括|"
+    r"^净额$|^净值$|^累计折旧|^累计摊销|^减值准备|^账面价值$|^账面净值$|^其中[：:]?$|^包括|"
     r"^[一二三四五六七八九十]+[、.．]|^加[：:]|^减[：:]|合计$|总计$|小计$|其他综合收益$|"
     r"^assets$|^liabilities$|^equity$|^total\b|^cost$)",
     re.IGNORECASE,
@@ -102,7 +114,7 @@ _HEADER_KEYWORD_RE = re.compile(
 
 
 def _norm_text(s: str) -> str:
-    return re.sub(r"\s+", " ", (s or "").translate(_WS_TRANS)).strip()
+    return re.sub(r"\s+", " ", to_simplified_chars((s or "").translate(_WS_TRANS))).strip()
 
 
 def _is_bold_span(font_name: str, flags: int) -> bool:
@@ -213,15 +225,62 @@ def _locate_financial_window(doc: pymupdf.Document) -> tuple[int, int]:
             break
 
     if start_idx is None:
-        # Fallback: scan for first real balance sheet page (skipping TOC dot-leader pages).
+        # Fallback: scan for first real balance sheet page (short standalone title + BS body markers).
         for i in range(n):
-            txt = doc[i].get_text("text")
-            if _MAIN_ANCHOR_RE.search(txt) and not _DOT_LEADER_RE.search(txt):
-                start_idx = max(0, i - 8)
+            raw_txt = doc[i].get_text("text")
+            if _DOT_LEADER_RE.search(raw_txt):
+                continue
+            txt_simp = to_simplified_chars(raw_txt)
+            if not _BS_BODY_MARKER_RE.search(txt_simp):
+                continue
+            for line in txt_simp.splitlines()[:18]:
+                ln = _norm_text(line)
+                if 0 < len(ln) <= 45 and not re.search(r"[。；，]", ln) and _MAIN_TITLE_RE.match(ln):
+                    start_idx = max(0, i - 6)
+                    break
+            if start_idx is not None:
                 break
     if start_idx is None:
         start_idx = 0
     return start_idx, end_idx
+
+
+def is_vector_text_pdf_for_v2(path: str | Path) -> tuple[bool, str]:
+    """Fast pre-check determining whether a PDF is suitable for V2 native vector parsing.
+
+    Returns ``(eligible, reason)``. Never raises on corrupt/unreadable/missing files so
+    callers (e.g. coordinator routing and mock tests) can cleanly fall back to V1 OCR.
+    """
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception:
+        return False, "unreadable_pdf"
+    try:
+        n_pages = len(doc)
+        if n_pages < 2:
+            return False, "too_few_pages"
+        start_idx, end_idx = _locate_financial_window(doc)
+        win_len = max(1, end_idx - start_idx + 1)
+        step = max(1, win_len // 25)
+        sampled = list(range(start_idx, end_idx + 1, step))[:25]
+        text_ok = 0
+        numeric_ok = 0
+        for pno in sampled:
+            txt = doc[pno].get_text("text").strip()
+            if len(txt) >= 80:
+                text_ok += 1
+            if re.search(r"\d{1,3}(?:,\d{3})+", txt) or len(re.findall(r"\b\d{3,}\b", txt)) >= 5:
+                numeric_ok += 1
+        denom = max(1, len(sampled))
+        if text_ok / denom < 0.40:
+            return False, "low_text_density_scanned"
+        if numeric_ok / denom < 0.30:
+            return False, "missing_numeric_text_layer"
+        return True, "vector_text_pdf"
+    except Exception:
+        return False, "unreadable_pdf"
+    finally:
+        doc.close()
 
 
 # ---------------------------------------------------------------------------
@@ -229,17 +288,20 @@ def _locate_financial_window(doc: pymupdf.Document) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 def _extract_hlines(page: pymupdf.Page) -> list[HLineBand]:
     raw_segs: list[tuple[float, float, float]] = []
-    for d in page.get_drawings():
-        r = d["rect"]
-        # Accept thin horizontal rectangles and zero-height stroked lines.
-        if r.height <= 2.8 and r.width >= 10.0:
-            raw_segs.append(((r.y0 + r.y1) / 2.0, r.x0, r.x1))
+    drawings = page.get_cdrawings()
+    if len(drawings) > 5000:
+        return []
+    for d in drawings:
+        rx0, ry0, rx1, ry1 = d["rect"]
+        # Accept thin horizontal rectangles and zero-height stroked lines (cdrawings uses plain tuples).
+        if (ry1 - ry0) <= 2.8 and (rx1 - rx0) >= 10.0:
+            raw_segs.append(((ry0 + ry1) / 2.0, rx0, rx1))
             continue
         for item in d.get("items") or ():
             if item[0] == "l":
                 p1, p2 = item[1], item[2]
-                if abs(p1.y - p2.y) <= 1.0 and abs(p2.x - p1.x) >= 10.0:
-                    raw_segs.append(((p1.y + p2.y) / 2.0, min(p1.x, p2.x), max(p1.x, p2.x)))
+                if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
+                    raw_segs.append(((p1[1] + p2[1]) / 2.0, min(p1[0], p2[0]), max(p1[0], p2[0])))
 
     if not raw_segs:
         return []
@@ -279,7 +341,7 @@ def _extract_visual_rows(page: pymupdf.Page, *, y_tol: float = 2.0, gap_tol: flo
             continue
         for line in block.get("lines", ()):
             for sp in line.get("spans", ()):
-                txt = (sp.get("text") or "").translate(_WS_TRANS)
+                txt = to_simplified_chars((sp.get("text") or "").translate(_WS_TRANS))
                 if not txt.strip():
                     continue
                 x0, y0, x1, y1 = sp["bbox"]
@@ -344,10 +406,14 @@ def _extract_visual_rows(page: pymupdf.Page, *, y_tol: float = 2.0, gap_tol: flo
     return visual_rows
 
 
+def _margin_key(txt: str) -> str:
+    return re.sub(r"\d+", "#", txt)
+
+
 def _detect_running_headers_footers(
     pages_rows: list[tuple[float, list[VisualRow]]],
 ) -> tuple[set[str], set[str]]:
-    """Return sets of normalized texts recurring at top/bottom margins across >= 30% of pages."""
+    """Return digit-normalized sets of texts recurring at top/bottom margins across >= 30% of pages."""
     top_counts: Counter[str] = Counter()
     bot_counts: Counter[str] = Counter()
     n_pages = max(1, len(pages_rows))
@@ -358,10 +424,11 @@ def _detect_running_headers_footers(
             txt = _norm_text(r.text)
             if not txt:
                 continue
+            key = _margin_key(txt)
             if r.origin_y <= page_h * 0.08:
-                seen_top.add(txt)
+                seen_top.add(key)
             elif r.origin_y >= page_h * 0.92:
-                seen_bot.add(txt)
+                seen_bot.add(key)
         top_counts.update(seen_top)
         bot_counts.update(seen_bot)
     thresh = max(3, int(n_pages * 0.30))
@@ -376,16 +443,23 @@ def _strip_margin_noise(
     page_h: float,
     running_top: set[str],
     running_bot: set[str],
+    page_w: float = 595.0,
 ) -> list[VisualRow]:
     out: list[VisualRow] = []
     for r in rows:
         txt = _norm_text(r.text)
         if not txt:
             continue
-        if r.origin_y <= page_h * 0.08 and (txt in running_top or _PAGE_NUM_ONLY_RE.match(txt)):
+        # Strip extreme-margin 1-char vertical thumb-index tabs.
+        if len(r.tokens) == 1:
+            tok = r.tokens[0]
+            if len(tok.text) == 1 and (tok.x1 - tok.x0) <= 16.0 and (tok.x0 < page_w * 0.045 or tok.x1 > page_w * 0.955):
+                continue
+        key = _margin_key(txt)
+        if r.origin_y <= page_h * 0.08 and (key in running_top or _PAGE_NUM_ONLY_RE.match(txt)):
             continue
         if r.origin_y >= page_h * 0.92:
-            if txt in running_bot or _PAGE_NUM_ONLY_RE.match(txt):
+            if key in running_bot or _PAGE_NUM_ONLY_RE.match(txt):
                 continue
             # Also drop common footer combo like "87 二零二五年年报 | 财务报告".
             if "|" in txt and re.search(r"年报|财务报告|年度报告|annual\s+report", txt, re.IGNORECASE):
@@ -543,6 +617,77 @@ def _build_header_grid_rows(
                 span_rules.append((b.y, covered[0], covered[-1]))
 
     if not span_rules:
+        # Infer parent header colspan without short horizontal rules when a top header row has
+        # tokens spanning >= 2 leaf data columns (e.g. "合并" + "公司" or "本集团" + "本行").
+        if len(header_rows) >= 2 and n_cols >= 3:
+            top_vr = header_rows[0]
+            top_toks = [t for t in top_vr.tokens if t.text.strip()]
+            if 1 <= len(top_toks) < n_cols and not any(
+                re.match(r"^(?:19|20)\d{2}年?(?:12月31日|年度)?$", t.text.replace(" ", "")) for t in top_toks
+            ):
+                # Map each leaf column to its nearest top token ONLY if its horizontal interval sits within
+                # or meaningfully close to that token's x-range; skip uncovered leading label/note cols.
+                assignments: list[tuple[int, int, LineToken]] = []
+                # Estimate group span boundaries by midpoints between adjacent top tokens.
+                mid_cuts = [(top_toks[k].x1 + top_toks[k + 1].x0) / 2.0 for k in range(len(top_toks) - 1)]
+                for k, tok in enumerate(top_toks):
+                    lo = (tok.x0 - 28.0) if k == 0 else mid_cuts[k - 1]
+                    hi = (tok.x1 + 28.0) if k == len(top_toks) - 1 else mid_cuts[k]
+                    covered = [
+                        ci for ci, (cx0, cx1) in enumerate(col_bounds)
+                        if lo <= (cx0 + cx1) / 2.0 <= hi
+                    ]
+                    if covered:
+                        assignments.append((covered[0], covered[-1], tok))
+                has_multi = any(c1 > c0 for c0, c1, _ in assignments)
+                non_overlapping = all(assignments[k][1] < assignments[k + 1][0] for k in range(len(assignments) - 1))
+                bot_vrs = header_rows[1:]
+                bot_has_content = any(
+                    any(t.text.strip() for t in vr.tokens) for vr in bot_vrs
+                )
+                if has_multi and non_overlapping and bot_has_content:
+                    top_cells: list[GridCell | None] = [None] * n_cols
+                    assigned_cols: set[int] = set()
+                    for c0, c1, tok in assignments:
+                        cspan = c1 - c0 + 1
+                        top_cells[c0] = GridCell(
+                            row=0, col=c0, orig_row=0, orig_col=c0, rowspan=1, colspan=cspan,
+                            text=tok.text.strip(), lines=(tok.text.strip(),),
+                            style=CellStyle(top_border="single", bottom_border="single", bold=tok.bold),
+                        )
+                        for ci in range(c0 + 1, c1 + 1):
+                            top_cells[ci] = GridCell(
+                                row=0, col=ci, orig_row=0, orig_col=c0, rowspan=1, colspan=cspan,
+                                text=tok.text.strip(), lines=(tok.text.strip(),),
+                                style=CellStyle(top_border="single", bottom_border="single", bold=tok.bold),
+                                is_merged_continuation=True,
+                            )
+                        assigned_cols.update(range(c0, c1 + 1))
+                    for ci in range(n_cols):
+                        if ci not in assigned_cols:
+                            top_cells[ci] = GridCell(
+                                row=0, col=ci, orig_row=0, orig_col=ci, rowspan=1, colspan=1,
+                                text="", lines=(),
+                                style=CellStyle(top_border="single", bottom_border="single", bold=False),
+                            )
+                    bot_texts: list[list[str]] = [[] for _ in range(n_cols)]
+                    bot_bold: list[bool] = [False] * n_cols
+                    for vr in bot_vrs:
+                        for ci, bkt in enumerate(_split_tokens_by_col(vr.tokens, col_bounds)):
+                            if bkt:
+                                bot_texts[ci].append(" ".join(t.text for t in bkt))
+                                bot_bold[ci] = bot_bold[ci] or all(t.bold for t in bkt)
+                    bot_cells = [
+                        GridCell(
+                            row=1, col=ci, orig_row=1, orig_col=ci, rowspan=1, colspan=1,
+                            text=" ".join(bot_texts[ci]).strip(),
+                            lines=tuple(bot_texts[ci]),
+                            style=CellStyle(top_border="", bottom_border="single", bold=bot_bold[ci]),
+                        )
+                        for ci in range(n_cols)
+                    ]
+                    return [[c for c in top_cells if c is not None], bot_cells]
+
         # Collapse wrapped header lines into a single crisp header row per leaf column.
         col_texts: list[list[str]] = [[] for _ in range(n_cols)]
         col_bold: list[bool] = [False] * n_cols
@@ -591,7 +736,7 @@ def _build_header_grid_rows(
         for ci in range(c0 + 1, c1 + 1):
             top_cells[ci] = GridCell(
                 row=0, col=ci, orig_row=0, orig_col=c0, rowspan=1, colspan=cspan,
-                text="", lines=(),
+                text=txt, lines=(txt,),
                 style=CellStyle(top_border="single", bottom_border="single", bold=bold),
                 is_merged_continuation=True,
             )
@@ -666,6 +811,44 @@ def _build_body_grid_rows(
         vr, bkts = parsed[i]
         col0_txt = " ".join(t.text for t in bkts[0]).strip()
         right_empty = all(not bkts[ci] for ci in range(1, n_cols))
+        # 3-row vertically-centered sandwich:
+        #   row[i]   : label top (right empty)
+        #   row[i+1] : empty col0 + numeric right cells
+        #   row[i+2] : label bottom + optional note-ref only (no amount cells)
+        if (
+            col0_txt
+            and right_empty
+            and i + 2 < len(parsed)
+            and not _NON_WRAP_PREV_RE.search(col0_txt)
+        ):
+            mid_vr, mid_bkts = parsed[i + 1]
+            bot_vr, bot_bkts = parsed[i + 2]
+            mid_col0_empty = not mid_bkts[0]
+            mid_has_right = any(bool(mid_bkts[ci]) for ci in range(1, n_cols))
+            bot_col0_txt = " ".join(t.text for t in bot_bkts[0]).strip()
+            bot_right_toks = [t for ci in range(1, n_cols) for t in bot_bkts[ci]]
+            bot_has_amt = any(
+                re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text)
+                for t in bot_right_toks
+            )
+            dy1 = mid_vr.origin_y - vr.origin_y
+            dy2 = bot_vr.origin_y - mid_vr.origin_y
+            if (
+                mid_col0_empty
+                and mid_has_right
+                and bot_col0_txt
+                and not bot_has_amt
+                and dy1 <= median_pitch * 0.95
+                and dy2 <= median_pitch * 0.95
+                and not _NON_WRAP_PREV_RE.search(bot_col0_txt)
+            ):
+                comb_lines = [col0_txt, bot_col0_txt]
+                comb_bkts = [bkts[0] + bot_bkts[0]]
+                for ci in range(1, n_cols):
+                    comb_bkts.append(mid_bkts[ci] if mid_bkts[ci] else bot_bkts[ci])
+                merged.append((mid_vr, comb_bkts, comb_lines))
+                i += 3
+                continue
         if (
             col0_txt
             and right_empty
@@ -788,93 +971,226 @@ def _row_is_header_like(vr: VisualRow) -> bool:
     return bool(_HEADER_KEYWORD_RE.search(txt))
 
 
+def _is_break_line(vr: VisualRow) -> bool:
+    txt = vr.text
+    if not txt:
+        return True
+    if _MAIN_TITLE_RE.match(txt) or _FOOTNOTE_SIGN_RE.search(txt) or _UNIT_LINE_RE.search(txt):
+        return True
+    # Numbered headings are often tokenized as ['1.', '货币资金'] or bold bare integer ['8', '货币资金'].
+    has_big_amt = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in vr.tokens)
+    if not has_big_amt and _STANDALONE_HEADING_RE.match(txt):
+        return True
+    if not has_big_amt and vr.bold and re.match(r"^\d{1,3}\s+[\u3400-\u9fff]{2,24}$", txt):
+        return True
+    if len(vr.tokens) == 1 and len(txt) >= 32 and not _row_has_numeric(vr):
+        return True
+    return False
+
+
+def _extend_open_bottom_y(
+    rows: list[VisualRow],
+    hdr_y: float,
+    limit_y: float,
+) -> float | None:
+    """Find closing y for an open-bottom table (2-rule or header-underline-only)."""
+    body_end: float | None = None
+    has_numeric = False
+    for r in rows:
+        if r.origin_y <= hdr_y + 1.0:
+            continue
+        if r.origin_y >= limit_y - 2.0:
+            break
+        if _is_break_line(r):
+            break
+        body_end = r.origin_y
+        if _row_has_numeric(r):
+            has_numeric = True
+    return body_end if (body_end is not None and has_numeric) else None
+
+
 def _segment_page_tables(
     rows: list[VisualRow],
     bands: list[HLineBand],
     page_w: float,
 ) -> list[tuple[str, object]]:
-    """Split a page's denoised rows into ordered ('para', VisualRow) and ('table', (header_rows, body_rows, table_bands, x0, x1))."""
+    """Split a page's denoised rows into ordered ('para', VisualRow) and ('table', (header_rows, body_rows, table_bands, x0, x1)).
+
+    Supports 3 table rule patterns:
+    - Pattern A: full 3-line [top .. hdr .. bot]
+    - Pattern B: 2-rule open-bottom [top .. hdr] extending through contiguous body rows
+    - Pattern C: header-underline-only [hdr] with header rows immediately above
+    """
     if not rows:
         return []
     content_x0 = min(r.tokens[0].x0 for r in rows if r.tokens)
     content_x1 = max(r.tokens[-1].x1 for r in rows if r.tokens)
     min_full_w = max(180.0, (content_x1 - content_x0) * 0.65)
 
+    pitches = [
+        rows[k].origin_y - rows[k - 1].origin_y
+        for k in range(1, len(rows))
+        if 4.0 <= rows[k].origin_y - rows[k - 1].origin_y <= 35.0
+    ]
+    median_pitch = sorted(pitches)[len(pitches) // 2] if pitches else 15.0
+
     # Identify candidate full-width horizontal rules.
     full_bands = [b for b in bands if b.total_width >= min_full_w]
-    if len(full_bands) < 2:
+    if not full_bands:
         return [("para", r) for r in rows]
 
-    # Build table spans: pair a header region [top_b .. hdr_b] with following body down to closing full_b.
-    table_spans: list[tuple[float, float, float, list[HLineBand]]] = []  # (top_y, hdr_y, bot_y, span_bands)
+    def _peek_parent_header_top(top_y: float, consumed_y: float) -> float:
+        cur_top = top_y
+        above = [r for r in rows if consumed_y + 1.0 < r.origin_y < top_y - 1.0 and top_y - r.origin_y <= 32.0]
+        for r in reversed(above[-2:]):
+            has_big = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in r.tokens)
+            if has_big or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
+                break
+            if len(r.tokens) >= 2 or _GROUP_HEADER_HINT_RE.search(r.text):
+                cur_top = min(cur_top, r.y0)
+            else:
+                break
+        return cur_top
+
+    def _extend_trailing_totals(bot_y: float, next_limit_y: float) -> float:
+        cur_bot = bot_y
+        below = [r for r in rows if bot_y + 1.5 < r.origin_y < next_limit_y - 1.5][:3]
+        for r in below:
+            if r.origin_y - cur_bot > median_pitch * 1.6:
+                break
+            if _is_break_line(r):
+                break
+            if _row_has_numeric(r) and _TRAILING_TOTAL_RE.search(r.text):
+                cur_bot = r.origin_y
+            else:
+                break
+        return cur_bot
+
+    # Build table spans: (top_y, hdr_y, bot_y, span_bands)
+    table_spans: list[tuple[float, float, float, list[HLineBand]]] = []
+    consumed_y = -1e9
     i = 0
-    while i < len(full_bands) - 1:
+    while i < len(full_bands):
         b_top = full_bands[i]
-        b_hdr = full_bands[i + 1]
-        between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
-        # Valid header region: non-empty, <= 6 rows, no large comma-formatted amounts.
-        # Single-column asset-class headers (e.g. "房屋及建筑物") are valid when followed by numeric body rows.
-        has_big_in_th = any(
-            re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text)
-            for r in between_th for t in r.tokens
-        )
-        if not between_th or len(between_th) > 6 or has_big_in_th:
-            i += 1
-            continue
-        if not any(_row_is_header_like(r) for r in between_th):
-            next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
-            peek_body = [r for r in rows if b_hdr.y < r.origin_y <= next_b_y + 1.0]
-            if not any(_row_has_numeric(r) for r in peek_body[:6]):
-                i += 1
-                continue
-        # Advance to find the closing bottom rule of this table.
-        j = i + 2
-        bot_idx: int | None = None
-        while j < len(full_bands):
-            b_cur = full_bands[j]
-            # Check text immediately BELOW b_cur (before next full_band, if any).
-            next_y = full_bands[j + 1].y if j + 1 < len(full_bands) else 1e9
-            after_rows = [r for r in rows if b_cur.y < r.origin_y < next_y]
-            before_cur = [r for r in rows if b_hdr.y < r.origin_y <= b_cur.y + 1.0]
-            # If the next band starts a NEW table (only header-like text right after b_cur), close at b_cur!
-            if j + 1 < len(full_bands):
-                # Is there a heading/unit/blank gap or narrative paragraph between b_cur and next_y?
-                has_para_or_heading = any(
-                    len(r.tokens) == 1 and (
-                        _STANDALONE_HEADING_RE.match(r.text)
-                        or _MAIN_TITLE_RE.match(r.text)
-                        or _FOOTNOTE_SIGN_RE.search(r.text)
-                        or _UNIT_LINE_RE.search(r.text)
-                        or len(r.text) >= 28
-                    )
-                    for r in after_rows[:5]
-                )
-                # Also check if rows right after b_cur are ALL header-like (meaning a new table header immediately starts below!).
-                all_after_header_like = bool(after_rows) and len(after_rows) <= 5 and all(_row_is_header_like(r) for r in after_rows)
-                if has_para_or_heading or all_after_header_like or b_cur.is_double:
-                    bot_idx = j
+        matched_ab = False
+
+        # Pattern A / B: [b_top .. b_hdr .. (b_bot | open bottom)]
+        if i + 1 < len(full_bands):
+            b_hdr = full_bands[i + 1]
+            between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
+            has_big_in_th = any(
+                re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text)
+                for r in between_th for t in r.tokens
+            )
+            hdr_ok = bool(between_th) and len(between_th) <= 6 and not has_big_in_th
+            if hdr_ok and not any(_row_is_header_like(r) for r in between_th):
+                next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
+                peek_body = [r for r in rows if b_hdr.y < r.origin_y <= next_b_y + 1.0]
+                if not any(_row_has_numeric(r) for r in peek_body[:6]):
+                    hdr_ok = False
+            if hdr_ok:
+                matched_ab = True
+                if i + 2 < len(full_bands):
+                    # Scan forward for closing bottom rule (Pattern A).
+                    j = i + 2
+                    bot_idx: int | None = None
+                    while j < len(full_bands):
+                        b_cur = full_bands[j]
+                        next_y = full_bands[j + 1].y if j + 1 < len(full_bands) else 1e9
+                        after_rows = [r for r in rows if b_cur.y < r.origin_y < next_y]
+                        before_cur = [r for r in rows if b_hdr.y < r.origin_y <= b_cur.y + 1.0]
+                        if j + 1 < len(full_bands):
+                            has_para_or_heading = any(_is_break_line(r) for r in after_rows[:5])
+                            all_after_header_like = bool(after_rows) and len(after_rows) <= 5 and all(_row_is_header_like(r) for r in after_rows)
+                            if has_para_or_heading or all_after_header_like or b_cur.is_double:
+                                bot_idx = j
+                                break
+                            if after_rows and (after_rows[0].origin_y - b_cur.y >= 18.0) and not _row_has_numeric(after_rows[0]):
+                                bot_idx = j
+                                break
+                            if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
+                                j += 1
+                                continue
+                        bot_idx = j
+                        break
+                    if bot_idx is None:
+                        bot_idx = len(full_bands) - 1
+                    b_bot = full_bands[bot_idx]
+                    eff_top_y = _peek_parent_header_top(b_top.y, consumed_y)
+                    next_limit_y = full_bands[bot_idx + 1].y if bot_idx + 1 < len(full_bands) else 1e9
+                    eff_bot_y = _extend_trailing_totals(b_bot.y, next_limit_y)
+                    span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= eff_bot_y + 2.5]
+                    body_check = [r for r in rows if b_hdr.y < r.origin_y <= eff_bot_y + 1.5]
+                    if body_check:
+                        table_spans.append((eff_top_y, b_hdr.y, eff_bot_y, span_bands))
+                        consumed_y = eff_bot_y
+                        i = bot_idx + 1
+                        continue
+                else:
+                    # Pattern B: 2-rule open-bottom table.
+                    open_end = _extend_open_bottom_y(rows, b_hdr.y, 1e9)
+                    if open_end is not None:
+                        eff_top_y = _peek_parent_header_top(b_top.y, consumed_y)
+                        span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= open_end + 2.5]
+                        table_spans.append((eff_top_y, b_hdr.y, open_end, span_bands))
+                        consumed_y = open_end
+                        break
+
+        # Pattern C: header-underline-only table (e.g. Ping An) where header sits immediately above b_top.
+        if not matched_ab:
+            above_c = [r for r in rows if consumed_y + 1.0 < r.origin_y <= b_top.y + 1.0 and b_top.y - r.origin_y <= 52.0]
+            hdr_c: list[VisualRow] = []
+            for r in reversed(above_c[-4:]):
+                has_big = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in r.tokens)
+                if has_big or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
                     break
-                # Check if b_cur has large gap below it with non-numeric text.
-                if after_rows and (after_rows[0].origin_y - b_cur.y >= 18.0) and not _row_has_numeric(after_rows[0]):
-                    bot_idx = j
-                    break
-                # Check if between b_cur and next band are data rows -> then b_cur is an INTERNAL subtotal rule!
-                if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
-                    j += 1
-                    continue
-            bot_idx = j
-            break
-        if bot_idx is None:
-            bot_idx = len(full_bands) - 1
-        b_bot = full_bands[bot_idx]
-        span_bands = [b for b in bands if b_top.y - 2.0 <= b.y <= b_bot.y + 2.5]
-        # Verify body actually contains at least 1 row.
-        body_check = [r for r in rows if b_hdr.y < r.origin_y <= b_bot.y + 1.5]
-        if body_check:
-            table_spans.append((b_top.y, b_hdr.y, b_bot.y, span_bands))
-            i = bot_idx + 1
-        else:
-            i += 1
+                hdr_c.append(r)
+            hdr_c.reverse()
+            if hdr_c and any(_row_is_header_like(r) for r in hdr_c):
+                next_band_y = full_bands[i + 1].y if i + 1 < len(full_bands) else 1e9
+                peek_c = [r for r in rows if b_top.y < r.origin_y <= next_band_y + 1.0]
+                if any(_row_has_numeric(r) for r in peek_c[:6]):
+                    j = i + 1
+                    bot_idx_c: int | None = None
+                    while j < len(full_bands):
+                        b_cur = full_bands[j]
+                        next_y = full_bands[j + 1].y if j + 1 < len(full_bands) else 1e9
+                        after_rows = [r for r in rows if b_cur.y < r.origin_y < next_y]
+                        before_cur = [r for r in rows if b_top.y < r.origin_y <= b_cur.y + 1.0]
+                        if j + 1 < len(full_bands):
+                            has_para_or_heading = any(_is_break_line(r) for r in after_rows[:5])
+                            all_after_header_like = bool(after_rows) and len(after_rows) <= 5 and all(_row_is_header_like(r) for r in after_rows)
+                            if has_para_or_heading or all_after_header_like or b_cur.is_double:
+                                bot_idx_c = j
+                                break
+                            if after_rows and (after_rows[0].origin_y - b_cur.y >= 18.0) and not _row_has_numeric(after_rows[0]):
+                                bot_idx_c = j
+                                break
+                            if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
+                                j += 1
+                                continue
+                        bot_idx_c = j
+                        break
+                    eff_top_y = hdr_c[0].origin_y - 1.0
+                    if bot_idx_c is not None:
+                        eff_bot_y = full_bands[bot_idx_c].y
+                        next_limit_y = full_bands[bot_idx_c + 1].y if bot_idx_c + 1 < len(full_bands) else 1e9
+                        eff_bot_y = _extend_trailing_totals(eff_bot_y, next_limit_y)
+                        span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= eff_bot_y + 2.5]
+                        body_check = [r for r in rows if b_top.y < r.origin_y <= eff_bot_y + 1.5]
+                        if body_check:
+                            table_spans.append((eff_top_y, b_top.y, eff_bot_y, span_bands))
+                            consumed_y = eff_bot_y
+                            i = bot_idx_c + 1
+                            continue
+                    else:
+                        open_end = _extend_open_bottom_y(rows, b_top.y, 1e9)
+                        if open_end is not None:
+                            span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= open_end + 2.5]
+                            table_spans.append((eff_top_y, b_top.y, open_end, span_bands))
+                            consumed_y = open_end
+                            break
+        i += 1
 
     if not table_spans:
         return [("para", r) for r in rows]
@@ -932,7 +1248,7 @@ def read_pdf(path: str | Path) -> DocumentModel:
         for pno in range(start_idx, end_idx + 1):
             page = doc[pno]
             vrows = _extract_visual_rows(page)
-            bands = _extract_hlines(page)
+            bands = _extract_hlines(page) if vrows else []
             pages_meta.append((pno, float(page.rect.width), float(page.rect.height), vrows, bands))
     finally:
         doc.close()
@@ -957,7 +1273,7 @@ def read_pdf(path: str | Path) -> DocumentModel:
     recent_ctx: list[str] = []
 
     for _pno, pw, ph, raw_vrows, bands in pages_meta:
-        vrows = _strip_margin_noise(raw_vrows, ph, running_top, running_bot)
+        vrows = _strip_margin_noise(raw_vrows, ph, running_top, running_bot, page_w=pw)
         if not vrows:
             continue
         sec_pos = len(sections)
@@ -971,7 +1287,7 @@ def read_pdf(path: str | Path) -> DocumentModel:
             if not page_header and _MAIN_TITLE_RE.match(t):
                 page_header = t
                 last_main_header = t
-            elif "财务报表附注" in t:
+            elif _NOTE_SECTION_BANNER_RE.search(t):
                 if not page_header:
                     page_header = t
                 seen_note_section = True

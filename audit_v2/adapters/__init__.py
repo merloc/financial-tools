@@ -11,7 +11,7 @@ from typing import Protocol, runtime_checkable
 from audit_v2.models.udm import DocumentModel
 
 from .docx_reader import read_docx
-from .pdf_reader import PdfAdapter, read_pdf
+from .pdf_reader import PdfAdapter, is_vector_text_pdf_for_v2, read_pdf
 
 
 @runtime_checkable
@@ -30,4 +30,11 @@ class DocxAdapter:
         return read_docx(path)
 
 
-__all__ = ["DocumentAdapter", "DocxAdapter", "PdfAdapter", "read_docx", "read_pdf"]
+__all__ = [
+    "DocumentAdapter",
+    "DocxAdapter",
+    "PdfAdapter",
+    "is_vector_text_pdf_for_v2",
+    "read_docx",
+    "read_pdf",
+]
