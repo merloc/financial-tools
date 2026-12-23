@@ -1604,20 +1604,100 @@ def _is_break_line(vr: VisualRow) -> bool:
     return False
 
 
+def _is_wrapped_label_not_break(
+    vr: VisualRow,
+    idx: int,
+    rows: list[VisualRow],
+    limit_y: float,
+    table_x0: float,
+    table_x1: float,
+) -> bool:
+    """True if a wide single-token label row is a wrapped table row label rather than prose break."""
+    if not vr.tokens or table_x1 <= table_x0:
+        return False
+    txt = vr.text.strip()
+    if not txt:
+        return False
+    if _MAIN_TITLE_RE.match(txt) or _FOOTNOTE_SIGN_RE.search(txt) or _UNIT_LINE_RE.search(txt):
+        return False
+    if txt.endswith(("。", "；", ";", ".")):
+        return False
+    if _STANDALONE_HEADING_RE.match(txt) or _BILINGUAL_HEADING_BREAK_RE.match(txt):
+        return False
+    if re.match(r"^\d{1,3}(?:\.\d{1,2}){0,3}[.、．]\s*\S", txt):
+        return False
+    if (
+        vr.bold
+        and not re.match(r"^(?:19|20)\d{2}\b", txt)
+        and re.match(r"^\d{1,3}\s+[\u3400-\u9fff]", txt)
+    ):
+        return False
+    # Wrapped label must end inside the left label region of the table.
+    if vr.tokens[-1].x1 >= table_x0 + (table_x1 - table_x0) * 0.78:
+        return False
+    for nxt in rows[idx + 1 : idx + 3]:
+        if nxt.origin_y >= limit_y - 2.0:
+            break
+        if nxt.origin_y - vr.origin_y > 32.0:
+            break
+        if _row_has_numeric(nxt):
+            return True
+    return False
+
+
+_INTABLE_ALPHA_SUBSEC_RE = re.compile(r"^[（(][a-z][)）]\s+\S")
+
+
+def _is_intable_alpha_subsection(
+    vr: VisualRow,
+    idx: int,
+    rows: list[VisualRow],
+    limit_y: float,
+) -> bool:
+    """True if '(a) ...' / '(b) ...' is an in-table subsection heading followed by data amounts."""
+    txt = vr.text.strip()
+    if not _INTABLE_ALPHA_SUBSEC_RE.match(txt):
+        return False
+    if txt.endswith(("。", "；", ";", ".")):
+        return False
+    if _MAIN_TITLE_RE.match(txt) or _FOOTNOTE_SIGN_RE.search(txt) or _UNIT_LINE_RE.search(txt):
+        return False
+    for nxt in rows[idx + 1 : idx + 6]:
+        if nxt.origin_y >= limit_y - 2.0:
+            break
+        if nxt.origin_y - vr.origin_y > 50.0:
+            break
+        nt = nxt.text.strip()
+        if nt.endswith(("。", "；", ";")) or _MAIN_TITLE_RE.match(nt) or _FOOTNOTE_SIGN_RE.search(nt) or _UNIT_LINE_RE.search(nt):
+            return False
+        if _has_data_amount_token(nxt):
+            return True
+    return False
+
+
 def _extend_open_bottom_y(
     rows: list[VisualRow],
     hdr_y: float,
     limit_y: float,
+    *,
+    table_x0: float = 0.0,
+    table_x1: float = 0.0,
 ) -> float | None:
     """Find closing y for an open-bottom table (2-rule or header-underline-only)."""
     body_end: float | None = None
     has_numeric = False
-    for r in rows:
+    for idx, r in enumerate(rows):
         if r.origin_y <= hdr_y + 1.0:
             continue
         if r.origin_y >= limit_y - 2.0:
             break
         if _is_break_line(r):
+            if _is_wrapped_label_not_break(r, idx, rows, limit_y, table_x0, table_x1):
+                body_end = r.origin_y
+                continue
+            if _is_intable_alpha_subsection(r, idx, rows, limit_y):
+                body_end = r.origin_y
+                continue
             break
         body_end = r.origin_y
         if _row_has_numeric(r):
@@ -1750,7 +1830,9 @@ def _segment_page_tables(
                         continue
                 else:
                     # Pattern B: 2-rule open-bottom table.
-                    open_end = _extend_open_bottom_y(rows, b_hdr.y, 1e9)
+                    open_end = _extend_open_bottom_y(
+                        rows, b_hdr.y, 1e9, table_x0=b_hdr.x0, table_x1=b_hdr.x1,
+                    )
                     if open_end is not None:
                         eff_top_y = _peek_parent_header_top(b_top.y, consumed_y)
                         span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= open_end + 2.5]
@@ -1810,16 +1892,32 @@ def _segment_page_tables(
                         before_cur = [r for r in rows if b_top.y < r.origin_y <= b_cur.y + 1.0]
 
                         # Case 1: hard break line between previous band and b_cur terminates current table before b_cur.
-                        # Ignore in-table Chinese section rows (e.g. '二、 本年增减变动金额', '六、 每股收益').
-                        first_brk = next((r for r in seg_rows if _is_hard_table_break(r)), None)
+                        # Ignore in-table Chinese section rows (e.g. '二、 本年增减变动金额', '六、 每股收益')
+                        # and wrapped left-column labels.
+                        first_brk = None
+                        for sr in seg_rows:
+                            if _is_hard_table_break(sr):
+                                try:
+                                    sr_idx = rows.index(sr)
+                                except ValueError:
+                                    sr_idx = -1
+                                if sr_idx >= 0 and _is_wrapped_label_not_break(
+                                    sr, sr_idx, rows, b_cur.y + 40.0, b_top.x0, b_top.x1,
+                                ):
+                                    continue
+                                first_brk = sr
+                                break
                         if first_brk is not None:
                             if j > i + 1:
                                 bot_idx_c = j - 1
                             else:
-                                open_end_brk = _extend_open_bottom_y(rows, b_top.y, first_brk.origin_y)
+                                open_end_brk = _extend_open_bottom_y(
+                                    rows, b_top.y, first_brk.origin_y,
+                                    table_x0=b_top.x0, table_x1=b_top.x1,
+                                )
                                 if open_end_brk is not None:
                                     split_end_y = open_end_brk
-                                    split_band_upper_y = min(open_end_brk + 10.0, first_brk.origin_y - 2.0)
+                                    split_band_upper_y = min(open_end_brk + 12.0, first_brk.origin_y - 2.0)
                                     split_next_i = j
                             break
 
@@ -1882,9 +1980,12 @@ def _segment_page_tables(
                             continue
                     else:
                         next_limit_y = full_bands[i + 1].y if i + 1 < len(full_bands) else 1e9
-                        open_end = _extend_open_bottom_y(rows, b_top.y, next_limit_y)
+                        open_end = _extend_open_bottom_y(
+                            rows, b_top.y, next_limit_y,
+                            table_x0=b_top.x0, table_x1=b_top.x1,
+                        )
                         if open_end is not None:
-                            upper_b = min(open_end + 10.0, next_limit_y - 2.0)
+                            upper_b = min(open_end + 12.0, next_limit_y - 2.0)
                             span_bands = [b for b in bands if eff_top_y - 2.0 <= b.y <= upper_b]
                             table_spans.append((eff_top_y, b_top.y, open_end, span_bands))
                             consumed_y = open_end

@@ -96,21 +96,54 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
     rows = table.rows
     asset_totals = _find_rows(rows, r"^(?:资产总计|资产合计|总资产|totalassets)$")
     liab_totals = _find_rows(rows, r"^(?:负债合计|负债总计|总负债|totalliabilities)$")
+    net_asset_totals = _find_rows(rows, r"^(?:资产净值|净资产|netassets)$")
     liab_eq_totals = _find_rows(
         rows,
         r"^(?:负债及股东权益总计|负债和股东权益总计|负债及所有者权益总计|负债和所有者权益总计|"
         r"负债及权益总计|负债和权益总计|负债及权益合计|负债和权益合计|"
+        r"总负债及权益|负债及权益总额|"
         r"totalequityandliabilities|totalliabilitiesandequity)$",
     )
     eq_parent_rows = _find_rows(
         rows,
-        r"^(?:归属于母公司(?:股东|所有者)权益(?:合计)?|equityattributabletoowners)",
+        r"^(?:归属于母公司(?:股东|所有者)权益(?:合计)?|equityattributabletoowners|"
+        r"(?:本公司|母公司)股东(?:权益)?$)",
     )
     eq_all_totals = _find_rows(
         rows,
-        r"^(?:股东权益合计|所有者权益合计|权益合计|权益总计|totalequity)$",
+        r"^(?:股东权益合计|所有者权益合计|权益合计|权益总计|总权益|权益总额|totalequity)$",
     )
-    minority_eq_rows = _find_rows(rows, r"^(?:少数股东权益|非控制性权益|non[- ]?controllinginterests)$")
+    minority_eq_rows = _find_rows(rows, r"^(?:少数股东权益|非控制性权益|非控股(?:股东)?权益|non[- ]?controllinginterests)$")
+
+    # Locate section headers for assets, liabilities, equity.
+    asset_header_idx = -1
+    liab_header_idx = -1
+    equity_header_idx = -1
+    for r in rows:
+        norm = normalize_acct_label(r.label)
+        if r.is_section_header:
+            if asset_header_idx < 0 and norm in {"资产", "assets"}:
+                asset_header_idx = r.row_idx
+            elif liab_header_idx < 0 and norm in {"负债", "liabilities"}:
+                liab_header_idx = r.row_idx
+            elif equity_header_idx < 0 and norm in {"股东权益", "所有者权益", "权益", "本公司股东应占资本及储备", "equity"}:
+                equity_header_idx = r.row_idx
+
+    # Support HKEX unnamed parent-equity attribution rows (e.g. "<company>有限公司股东" right above 非控股权益).
+    if not eq_parent_rows and minority_eq_rows:
+        min_r = minority_eq_rows[0]
+        if equity_header_idx < 0 or min_r.row_idx > equity_header_idx:
+            cand_parent = next(
+                (
+                    r for r in reversed(rows)
+                    if r.row_idx < min_r.row_idx
+                    and not r.is_section_header
+                    and re.search(r"(?:控股有限公司|有限公司)股东$", normalize_acct_label(r.label))
+                ),
+                None,
+            )
+            if cand_parent is not None and min_r.row_idx - cand_parent.row_idx <= 2:
+                eq_parent_rows = [cand_parent]
 
     # Handle PRC tables where BOTH parent-equity subtotal and total-equity row are titled "股东权益合计".
     eq_parent_row: TableRow | None = eq_parent_rows[0] if eq_parent_rows else None
@@ -123,18 +156,44 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
 
     asset_total = asset_totals[0] if asset_totals else None
     liab_total = liab_totals[0] if liab_totals else None
+    net_asset_total = net_asset_totals[0] if net_asset_totals else None
     liab_eq_total = liab_eq_totals[0] if liab_eq_totals else None
 
-    # Locate section header for equity ("股东权益" / "权益" / "Equity") if present.
-    equity_header_idx = -1
-    for r in rows:
-        norm = normalize_acct_label(r.label)
-        if r.is_section_header and norm in {"股东权益", "所有者权益", "权益", "equity"}:
-            equity_header_idx = r.row_idx
-            break
+    # Support HKEX unnamed total-assets / total-liabilities rows immediately before 负债 / 资产净值 boundaries.
+    if asset_total is None and liab_header_idx > 0:
+        cand_at = next(
+            (
+                r for r in reversed(rows)
+                if (asset_header_idx < r.row_idx < liab_header_idx)
+                and not r.is_section_header
+                and r.has_any_amount
+                and r.raw_label == ""
+                and (r.is_total or r.has_top_border or r.has_bottom_border)
+            ),
+            None,
+        )
+        if cand_at is not None and liab_header_idx - cand_at.row_idx <= 2:
+            asset_total = cand_at
+    if liab_total is None and net_asset_total is not None:
+        liab_start_probe = liab_header_idx if liab_header_idx >= 0 else (asset_total.row_idx if asset_total else -1)
+        cand_lt = next(
+            (
+                r for r in reversed(rows)
+                if liab_start_probe < r.row_idx < net_asset_total.row_idx
+                and not r.is_section_header
+                and r.has_any_amount
+                and r.raw_label == ""
+                and (r.is_total or r.has_top_border or r.has_bottom_border)
+            ),
+            None,
+        )
+        if cand_lt is not None and net_asset_total.row_idx - cand_lt.row_idx <= 2:
+            liab_total = cand_lt
 
     # Identify liability start index (after 资产总计 or after 负债 section header).
     liab_start_idx = (asset_total.row_idx + 1) if asset_total else 0
+    if liab_header_idx >= 0 and liab_header_idx >= liab_start_idx - 1:
+        liab_start_idx = liab_header_idx + 1
     for r in rows:
         if r.is_section_header and normalize_acct_label(r.label) in {"负债", "负债和权益", "负债及权益", "liabilities"}:
             if r.row_idx >= liab_start_idx:
@@ -142,6 +201,46 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
                 break
 
     for col in table.amount_columns:
+        cidx = col.col_idx
+        # 1a. Verify unnamed horizontal-rule subtotals inside Asset section (e.g. 金融投资：/ 固定资产 groups).
+        if asset_total and asset_total.values.get(cidx) is not None:
+            asset_sub_rows = [
+                r for r in rows
+                if asset_header_idx < r.row_idx < asset_total.row_idx
+                and not r.is_section_header
+                and r.is_subtotal
+                and r.raw_label == ""
+                and r.values.get(cidx) is not None
+            ]
+            for s_row in asset_sub_rows:
+                # Start right after the nearest preceding colon-ended/group header or prior subtotal.
+                g_start = asset_header_idx + 1 if asset_header_idx >= 0 else 0
+                for prev_r in reversed(rows):
+                    if prev_r.row_idx >= s_row.row_idx:
+                        continue
+                    if prev_r.is_subtotal or prev_r.is_total:
+                        g_start = prev_r.row_idx + 1
+                        break
+                    if (prev_r.is_section_header or not prev_r.has_any_amount) and prev_r.label.strip():
+                        g_start = prev_r.row_idx + 1
+                        break
+                sub_comps = [
+                    (r, 1) for r in rows
+                    if g_start <= r.row_idx < s_row.row_idx
+                    and not r.is_section_header
+                    and not r.is_memo
+                    and not r.is_total
+                    and not r.is_subtotal
+                    and r.values.get(cidx) is not None
+                ]
+                if len(sub_comps) >= 2:
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=s_row, components=sub_comps,
+                        category="主表内部勾稽", title="资产分组小计(匿名横线)", tolerance=tolerance, id_tag="asset_anon_sub",
+                    )
+                    if chk:
+                        checks.append(chk)
+
         # 1. Total assets == sum of asset detail rows before asset_total.
         if asset_total and asset_total.values.get(col.col_idx) is not None:
             comps = [
@@ -163,9 +262,10 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
             ]
             if len(subtots) >= 2:
                 comps = [(r, 1) for r in subtots]
+            at_title = "资产总计明细加总" if asset_total.raw_label == "" else f"{asset_total.label}明细加总"
             chk = _sum_check_for_rows(
                 table=table, col=col, total_row=asset_total, components=comps,
-                category="主表内部勾稽", title=f"{asset_total.label}明细加总", tolerance=tolerance, id_tag="assets_sum",
+                category="主表内部勾稽", title=at_title, tolerance=tolerance, id_tag="assets_sum",
             )
             if chk:
                 checks.append(chk)
@@ -191,9 +291,10 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
                     and not r.is_subtotal
                     and r.values.get(col.col_idx) is not None
                 ]
+            lt_title = "负债合计明细加总" if liab_total.raw_label == "" else f"{liab_total.label}明细加总"
             chk = _sum_check_for_rows(
                 table=table, col=col, total_row=liab_total, components=comps,
-                category="主表内部勾稽", title=f"{liab_total.label}明细加总", tolerance=tolerance, id_tag="liab_sum",
+                category="主表内部勾稽", title=lt_title, tolerance=tolerance, id_tag="liab_sum",
             )
             if chk:
                 checks.append(chk)
@@ -201,12 +302,45 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
         # 3. Equity section start index.
         if equity_header_idx >= 0:
             eq_start = equity_header_idx + 1
+        elif net_asset_total and eq_total_row and net_asset_total.row_idx < eq_total_row.row_idx:
+            eq_start = net_asset_total.row_idx + 1
         elif liab_total and eq_total_row and liab_total.row_idx < eq_total_row.row_idx:
             eq_start = liab_total.row_idx + 1
         elif asset_total:
             eq_start = asset_total.row_idx + 1
         else:
             eq_start = 0
+
+        # 3a. Cascading unnamed horizontal-rule subtotals inside equity section (e.g. 股本+储备=小计1; 小计1+永续债=小计2).
+        if eq_total_row and eq_total_row.values.get(cidx) is not None:
+            eq_anon_subs = [
+                r for r in rows
+                if eq_start <= r.row_idx < eq_total_row.row_idx
+                and not r.is_section_header
+                and r.is_subtotal
+                and r.raw_label == ""
+                and r.values.get(cidx) is not None
+            ]
+            prev_eq_sub: TableRow | None = None
+            for s_row in eq_anon_subs:
+                start_scan = (prev_eq_sub.row_idx + 1) if prev_eq_sub is not None else eq_start
+                s_comps = ([(prev_eq_sub, 1)] if prev_eq_sub is not None else []) + [
+                    (r, 1) for r in rows
+                    if start_scan <= r.row_idx < s_row.row_idx
+                    and not r.is_section_header
+                    and not r.is_memo
+                    and not r.is_total
+                    and not r.is_subtotal
+                    and r.values.get(cidx) is not None
+                ]
+                if len(s_comps) >= 2:
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=s_row, components=s_comps,
+                        category="主表内部勾稽", title="权益分组小计(匿名横线)", tolerance=tolerance, id_tag="eq_anon_sub",
+                    )
+                    if chk:
+                        checks.append(chk)
+                prev_eq_sub = s_row
 
         # Parent equity subtotal (when distinct from total equity).
         if eq_parent_row and eq_parent_row.values.get(col.col_idx) is not None:
@@ -263,6 +397,38 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
             )
             if chk:
                 checks.append(chk)
+
+        # 4b. HKEX Net Assets identities: Net Assets == Total Assets - Total Liabilities, and Net Assets == Total Equity.
+        if net_asset_total and net_asset_total.values.get(cidx) is not None:
+            if asset_total and liab_total and asset_total.values.get(cidx) is not None and liab_total.values.get(cidx) is not None:
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=net_asset_total,
+                    components=[(asset_total, 1), (liab_total, -1)],
+                    category="主表平衡勾稽", title="资产净值=总资产-总负债", tolerance=tolerance, id_tag="net_assets_calc",
+                )
+                if chk:
+                    checks.append(chk)
+            if eq_total_row and eq_total_row.values.get(cidx) is not None:
+                nav = net_asset_total.values[cidx]
+                eqv = eq_total_row.values[cidx]
+                checks.append(
+                    build_numeric_check(
+                        level=CheckLevel.L1,
+                        category="主表平衡勾稽",
+                        statement_or_note=f"{table.statement_type} ({table.table_id})",
+                        scope=col.scope if col.scope != "unknown" else table.scope,
+                        period=format_col_period(col),
+                        title="资产净值 == 总权益",
+                        formula=f"{net_asset_total.label}({nav}) vs {eq_total_row.label}({eqv})",
+                        calculated=nav,
+                        disclosed=eqv,
+                        tolerance=tolerance,
+                        currency=col.currency or table.currency,
+                        unit=col.unit or table.unit,
+                        evidence=[row_ev(net_asset_total, cidx, "component"), row_ev(eq_total_row, cidx, "total")],
+                        id_parts=(table.table_id, cidx, "nav_eq_identity"),
+                    )
+                )
 
         # 5. Balance sheet identity: Total assets == Total liabilities and equity.
         if asset_total and liab_eq_total:
@@ -330,19 +496,57 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
 
     # HKFRS / IFRS markers (English + Chinese)
     ins_res = find_one_amt(r"^(?:insuranceserviceresult|保险服务业绩)$")
+    interest_rev = find_one_amt(r"^利息收益$")
+    inv_ret = find_one_amt(r"^投资回报$")
+    net_inv_res = find_one_amt(r"^(?:投资业绩净额|净投资业绩|netinvestmentresult)$")
+    pre_assoc_prof = find_one_amt(r"^分占联营公司及合资公司溢利前溢利$")
     hk_rev_tot = find_one_amt(r"^(?:收入合计|营业总收入合计)$")
     hk_exp_tot = find_one_amt(r"^(?:保险服务费用及其他费用合计|支出合计|费用合计)$")
-    en_pbt = find_one_amt(r"^(?:profitbefore(?:income)?tax|税前利润|除税前溢利|除税前利润)$")
-    en_tax = find_one_amt(r"^(?:incometax(?:expense)?|所得税费用|所得税)$")
-    en_np = find_one_amt(r"^(?:(?:net)?profitfortheyear|本年利润|年度溢利|本年净利润|净利润)$")
+    en_pbt = find_one_amt(r"^(?:profitbefore(?:income)?tax(?:ation)?|税前利润|税前溢利|除税前溢利|除税前利润)$")
+    en_tax = find_one_amt(
+        r"^(?:incometax(?:expense)?|taxation|所得税费用|所得税|税项开支|"
+        r"税项抵免[╱/][（(]?支出[)）]?|税项支出[╱/][（(]?抵免[)）]?)$"
+    )
+    en_np = find_one_amt(r"^(?:(?:net)?profit(?:fortheyear|aftertaxation)|本年利润|年度溢利|本年净利润|净利润|纯利|除税后溢利)$")
     hk_oci_reclass = find_one_amt(r"^在后续期间可被?重分类至损益的其他综合收益净额$")
     hk_oci_nonreclass = find_one_amt(r"^在后续期间不可重分类至损益的其他综合收益净额$")
+    # HKEX OCI sections often end with plain "小计" under "随后可/不会重新分类至损益的项目：".
+    if hk_oci_reclass is None:
+        sec_r = next(
+            (r for r in rows if r.is_section_header and re.search(r"随后可(?:能)?重新分类至损益", normalize_acct_label(r.label))),
+            None,
+        )
+        if sec_r is not None:
+            hk_oci_reclass = next(
+                (
+                    r for r in rows
+                    if r.row_idx > sec_r.row_idx and r.has_any_amount
+                    and (normalize_acct_label(r.label) == "小计" or (r.is_subtotal and r.raw_label == ""))
+                ),
+                None,
+            )
+    if hk_oci_nonreclass is None:
+        sec_nr = next(
+            (r for r in rows if r.is_section_header and re.search(r"随后不会重新分类至损益|将不会重新分类至损益", normalize_acct_label(r.label))),
+            None,
+        )
+        if sec_nr is not None:
+            hk_oci_nonreclass = next(
+                (
+                    r for r in rows
+                    if r.row_idx > sec_nr.row_idx and r.has_any_amount
+                    and (normalize_acct_label(r.label) == "小计" or (r.is_subtotal and r.raw_label == ""))
+                ),
+                None,
+            )
     en_oci = find_one_amt(
-        r"^(?:othercomprehensiveincomefortheyear|其他综合收益(?:的)?税后净额|"
-        r"本年其他综合收益(?:的)?税后净额|本年其他综合收益)$"
+        r"^(?:othercomprehensiveincomefortheyear(?:,?netoftax)?|其他综合收益(?:的)?税后净额|"
+        r"本年其他综合收益(?:的)?税后净额|本年其他综合收益|"
+        r"其他全面收入(?:[╱/][（(]?开支[)）]?)?总额|其他综合收益总额)$"
     )
     en_tci = find_one_amt(
-        r"^(?:totalcomprehensiveincomefortheyear|综合收益总额|本年综合收益总额|全面收益总额|本年全面收益总额)$"
+        r"^(?:totalcomprehensiveincomefortheyear|综合收益总额|本年综合收益总额|本年度综合收益总额|"
+        r"全面收益总额|本年全面收益总额|全面收入总额|年度全面收入总额)$"
     )
 
     for col in table.amount_columns:
@@ -605,8 +809,97 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
                 if chk:
                     checks.append(chk)
 
+            interest_children_idxs: set[int] = set()
+            if interest_rev and interest_rev.has_any_amount and interest_rev.values.get(cidx) is not None:
+                cand_ic = [
+                    r for r in rows
+                    if interest_rev.row_idx < r.row_idx <= interest_rev.row_idx + 2
+                    and not r.is_section_header
+                    and not r.is_total
+                    and not r.is_subtotal
+                    and "金融资产" in normalize_acct_label(r.label)
+                    and r.values.get(cidx) is not None
+                ]
+                if len(cand_ic) == 2:
+                    interest_children_idxs = {r.row_idx for r in cand_ic}
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=interest_rev,
+                        components=[(r, 1) for r in cand_ic],
+                        category="主表内部勾稽", title="利息收益明细小计",
+                        tolerance=tolerance, id_tag="hk_int_rev",
+                    )
+                    if chk:
+                        checks.append(chk)
+
+            if inv_ret and inv_ret.values.get(cidx) is not None:
+                ir_start = (ins_res.row_idx + 1) if (ins_res and ins_res.row_idx < inv_ret.row_idx) else 0
+                ir_comps = [
+                    (r, 1) for r in rows
+                    if ir_start <= r.row_idx < inv_ret.row_idx
+                    and r.row_idx not in interest_children_idxs
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_total and not r.is_subtotal
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=inv_ret, components=ir_comps,
+                    category="主表内部勾稽", title=f"{inv_ret.label}小计",
+                    tolerance=tolerance, id_tag="hk_inv_ret",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if net_inv_res and inv_ret and inv_ret.row_idx < net_inv_res.row_idx and net_inv_res.values.get(cidx) is not None:
+                nir_comps = [(inv_ret, 1)] + [
+                    (r, 1) for r in rows
+                    if inv_ret.row_idx < r.row_idx < net_inv_res.row_idx
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_total and not r.is_subtotal
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=net_inv_res, components=nir_comps,
+                    category="主表内部勾稽", title=f"{net_inv_res.label}小计",
+                    tolerance=tolerance, id_tag="hk_net_inv_res",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if pre_assoc_prof and pre_assoc_prof.values.get(cidx) is not None:
+                if ins_res and net_inv_res and ins_res.row_idx < net_inv_res.row_idx < pre_assoc_prof.row_idx:
+                    pa_comps = [(ins_res, 1), (net_inv_res, 1)] + [
+                        (r, 1) for r in rows
+                        if net_inv_res.row_idx < r.row_idx < pre_assoc_prof.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and not r.is_total and not r.is_subtotal
+                        and r.values.get(cidx) is not None
+                    ]
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=pre_assoc_prof, components=pa_comps,
+                        category="主表内部勾稽", title=pre_assoc_prof.label,
+                        tolerance=tolerance, id_tag="hk_pre_assoc",
+                    )
+                    if chk:
+                        checks.append(chk)
+
             if en_pbt and en_pbt.values.get(cidx) is not None:
-                if ins_res and ins_res.row_idx < en_pbt.row_idx:
+                if pre_assoc_prof and pre_assoc_prof.row_idx < en_pbt.row_idx and pre_assoc_prof.values.get(cidx) is not None:
+                    comps = [(pre_assoc_prof, 1)] + [
+                        (r, 1) for r in rows
+                        if pre_assoc_prof.row_idx < r.row_idx < en_pbt.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and not r.is_total and not r.is_subtotal
+                        and r.values.get(cidx) is not None
+                    ]
+                elif ins_res and net_inv_res and ins_res.row_idx < net_inv_res.row_idx < en_pbt.row_idx:
+                    comps = [(ins_res, 1), (net_inv_res, 1)] + [
+                        (r, 1) for r in rows
+                        if net_inv_res.row_idx < r.row_idx < en_pbt.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and not r.is_total and not r.is_subtotal
+                        and r.values.get(cidx) is not None
+                    ]
+                elif ins_res and ins_res.row_idx < en_pbt.row_idx:
                     start_idx = ins_res.row_idx + 1
                     comps = [(ins_res, 1)] + [
                         (r, 1) for r in rows
@@ -653,8 +946,8 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
                     checks.append(chk)
 
             for sub_row, sec_pat, tag in (
-                (hk_oci_reclass, r"在后续期间可被?重分类至损益的项目", "hk_oci_rc"),
-                (hk_oci_nonreclass, r"在后续期间不可重分类至损益的项目", "hk_oci_nr"),
+                (hk_oci_reclass, r"在后续期间可被?重分类至损益的项目|随后可(?:能)?重新分类至损益", "hk_oci_rc"),
+                (hk_oci_nonreclass, r"在后续期间不可重分类至损益的项目|随后不会重新分类至损益|将不会重新分类至损益", "hk_oci_nr"),
             ):
                 if sub_row is None or sub_row.values.get(cidx) is None:
                     continue
@@ -712,18 +1005,31 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
                 if chk:
                     checks.append(chk)
 
-            if en_tci and en_np and en_oci and en_np.row_idx < en_tci.row_idx and en_oci.row_idx < en_tci.row_idx:
-                chk = _sum_check_for_rows(
-                    table=table, col=col, total_row=en_tci,
-                    components=[(en_np, 1), (en_oci, 1)],
-                    category="主表内部勾稽",
-                    title=f"{en_tci.label}={en_np.label}+{en_oci.label}" if re.search(r"[\u4e00-\u9fff]", en_tci.label) else "Total comprehensive income",
-                    tolerance=tolerance, id_tag="en_tci",
-                )
-                if chk:
-                    checks.append(chk)
+            if en_tci and en_np and en_tci.values.get(cidx) is not None and en_np.row_idx < en_tci.row_idx:
+                if en_oci and en_oci.row_idx < en_tci.row_idx and en_oci.values.get(cidx) is not None:
+                    tci_comps = [(en_np, 1), (en_oci, 1)]
+                    tci_title = f"{en_tci.label}={en_np.label}+{en_oci.label}" if re.search(r"[\u4e00-\u9fff]", en_tci.label) else "Total comprehensive income"
+                else:
+                    tci_comps = [(en_np, 1)] + [
+                        (r, 1) for r in rows
+                        if en_np.row_idx < r.row_idx < en_tci.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and not r.is_subtotal and not r.is_total
+                        and r.values.get(cidx) is not None
+                    ]
+                    tci_title = f"{en_tci.label}=溢利+OCI明细" if re.search(r"[\u4e00-\u9fff]", en_tci.label) else "Total comprehensive income"
+                if len(tci_comps) >= 2:
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=en_tci,
+                        components=tci_comps,
+                        category="主表内部勾稽",
+                        title=tci_title,
+                        tolerance=tolerance, id_tag="en_tci",
+                    )
+                    if chk:
+                        checks.append(chk)
 
-            # HKFRS attribution blocks ("Owners of the parent" / "母公司股东" + "Non-controlling interests" / "非控制性权益"/"少数股东权益").
+            # HKFRS attribution blocks ("Owners of the parent" / "本公司股东" / "*有限公司股东" + "Non-controlling interests" / "非控股权益").
             for anchor, tag in ((en_np, "en_np_attr"), (en_tci, "en_tci_attr")):
                 if anchor is None or anchor.values.get(cidx) is None:
                     continue
@@ -732,7 +1038,7 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
                         r for r in rows
                         if r.row_idx > anchor.row_idx
                         and r.row_idx - anchor.row_idx <= 4
-                        and re.search(r"ownersoftheparent|^(?:母公司股东|本公司股东|归属于母公司股东)$", normalize_acct_label(r.label))
+                        and re.search(r"ownersoftheparent|^(?:母公司股东|本公司股东|归属于母公司股东)(?:权益)?$|有限公司股东(?:权益)?$", normalize_acct_label(r.label))
                     ),
                     None,
                 )
@@ -742,7 +1048,7 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
                         if owners is not None
                         and r.row_idx > owners.row_idx
                         and r.row_idx - owners.row_idx <= 2
-                        and re.search(r"non[- ]?controllinginterests|^(?:非控制性权益|少数股东权益|少数股东损益)$", normalize_acct_label(r.label))
+                        and re.search(r"non[- ]?controllinginterests|^(?:非控制性权益|非控股(?:股东)?权益|少数股东权益|少数股东损益)$", normalize_acct_label(r.label))
                     ),
                     None,
                 )
@@ -776,27 +1082,30 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
     # PRC & HKFRS cash flow milestones
     op_in = find_one(r"^经营活动现金流入小计$")
     op_out = find_one(r"^经营活动现金流出小计$")
-    op_net = find_one_amt(r"^经营活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*operating")
+    op_net = find_one_amt(r"^经营(?:活动|业务).*(?:现金|资金)(?:流量)?净额$|^netcash(?:flows?)?.*operating")
     inv_in = find_one(r"^投资活动现金流入小计$")
     inv_out = find_one(r"^投资活动现金流出小计$")
-    inv_net = find_one_amt(r"^投资活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*investing")
+    inv_net = find_one_amt(r"^投资(?:活动|业务).*(?:现金|资金)(?:流量)?净额$|^netcash(?:flows?)?.*investing")
     fin_in = find_one(r"^筹资活动现金流入小计$")
     fin_out = find_one(r"^筹资活动现金流出小计$")
-    fin_net = find_one_amt(r"^(?:筹资|融资)活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*financing")
+    fin_net = find_one_amt(r"^(?:筹资|融资)(?:活动|业务).*(?:现金|资金)(?:流量)?净额$|^netcash(?:flows?)?.*financing")
     fx_eff = find_one_amt(
-        r"汇率变动(?:对现金(?:及现金等价物)?)?的影响|"
+        r"汇率变动(?:对现金(?:及现金等价物)?)?的影响|汇率转变影响|"
         r"effects?offoreignexchangerate|effects?ofexchangerate|exchangeratedifferences"
     )
     net_inc = find_one_amt(
         r"^现金及现金等价物(?:净)?(?:增加|减少)(?:[╱/][（(]?(?:减少|增加)[)）]?)?净?额$|"
         r"^netincrease(?:/\(decrease\))?incash|^net(?:increase|decrease)incash"
     )
-    open_bal = find_one_amt(r"(?:年初|期初)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?beginning")
-    close_bal = find_one_amt(r"(?:年末|期末)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?end")
+    open_bal = find_one_amt(r"(?:于)?(?:财政)?(?:年初|期初|1月1日)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?(?:beginning|1january)")
+    close_bal = find_one_amt(r"(?:于)?(?:财政)?(?:年末|期末|12月31日)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?(?:end|31december)")
     cf_before_wc = find_one_amt(
-        r"^营运资本变动前的经营活动现金流量$|^operatingcashflows?before(?:movementsin)?workingcapital"
+        r"^营运资本变动前的经营活动现金流量$|^营运资金变动前之经营(?:亏损|溢利|利润)$|"
+        r"^operating(?:cashflows?|loss|profit)before(?:movements|changes)inworkingcapital"
     )
-    cf_from_ops = find_one_amt(r"^经营活动产生的现金$|^cash(?:generatedfrom|usedin)operations")
+    cf_from_ops = find_one_amt(
+        r"^经营(?:活动|业务)(?:所)?产生(?:的|之)现金$|^cash(?:generatedfrom|usedin)operations"
+    )
 
     # Activity section start boundaries (for detail sums when inflow/outflow subtotals exist or direct HKFRS).
     def find_sec_start(pattern: str, fallback: int) -> int:
@@ -806,9 +1115,9 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
                 return r.row_idx + 1
         return fallback
 
-    op_sec_idx = find_sec_start(r"经营活动|operatingactivities", -1)
-    inv_sec_idx = find_sec_start(r"投资活动|investingactivities", -1)
-    fin_sec_idx = find_sec_start(r"筹资活动|融资活动|financingactivities", -1)
+    op_sec_idx = find_sec_start(r"经营活动|经营业务|operatingactivities", -1)
+    inv_sec_idx = find_sec_start(r"投资活动|投资业务|investingactivities", -1)
+    fin_sec_idx = find_sec_start(r"筹资活动|融资活动|融资业务|financingactivities", -1)
 
     # Generic "小计" fallback for HKEX Chinese cash flow sections.
     if op_net is None and op_sec_idx >= 0:
@@ -1004,13 +1313,20 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
     parent_sub_col: TableColumn | None = None
     for c in amt_cols:
         joined = normalize_acct_label(" ".join(c.header_path))
-        if c.is_total_col or re.search(r"股东权益合计|所有者权益合计|权益合计|权益总计|totalequity$", joined):
+        leaf_n = normalize_acct_label(re.sub(r"(?:\$['’]000|千元|万元|百万元|美元|港元|港币|元|\s)+$", "", to_simplified(c.leaf_header)))
+        if c.is_total_col or re.search(r"股东权益合计|所有者权益合计|权益合计|权益总计|总权益|totalequity$|^total$|^总额$|^合计$", leaf_n) or re.search(r"股东权益合计|所有者权益合计|权益合计|权益总计|totalequity$", joined):
             total_eq_col = c
-        elif re.search(r"归属于母公司.*小计|equityattributabletoowners|subtotal", joined):
+        elif c.is_subtotal_col or re.search(r"归属于母公司.*小计|普通股股东小计|equityattributabletoowners|ordinaryshareholderssub-?total|subtotal", joined):
             parent_sub_col = c
     # If table has a rightmost total col not explicitly tagged, check last col header.
     if total_eq_col is None and amt_cols[-1].is_total_col:
         total_eq_col = amt_cols[-1]
+
+    # Facing-spread right-hand continuation tables (all amount rows unlabeled) lack left-page equity cols;
+    # skip parent-subtotal sum and check only total_eq_col == parent_sub_col + mi_cols.
+    is_unlabeled_right_spread = all(
+        r.raw_label == "" for r in table.rows if not r.is_section_header and r.has_any_amount
+    )
 
     # 1. Horizontal checks per data row.
     if total_eq_col is not None:
@@ -1027,29 +1343,30 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
             tot_v = row.values.get(total_eq_col.col_idx)
             if tot_v is None:
                 continue
-            # Parent subtotal horizontal check.
+            # Parent subtotal horizontal check (skip on unlabeled right-hand spread continuation pages).
             if parent_sub_col is not None and row.values.get(parent_sub_col.col_idx) is not None and p_comps:
-                p_vals = [(c, row.values.get(c.col_idx)) for c in p_comps if row.values.get(c.col_idx) is not None]
-                if p_vals:
-                    calc = sum((v for _, v in p_vals), Decimal("0"))
-                    ev = [EvidenceRef(row.phys_table_no, row.phys_row_idx, c.col_idx, c.leaf_header, row.raw_cells.get(c.col_idx, ""), v, "component") for c, v in p_vals]
-                    ev.append(row_ev(row, parent_sub_col.col_idx, "total"))
-                    checks.append(build_numeric_check(
-                        level=CheckLevel.L1,
-                        category="权益表横向勾稽",
-                        statement_or_note=f"{table.statement_type} ({table.table_id})",
-                        scope=table.scope,
-                        period=format_col_period(total_eq_col),
-                        title=f"{row.label} 归母小计(横向)",
-                        formula=format_sum_formula([(c.leaf_header, v, 1) for c, v in p_vals]),
-                        calculated=calc,
-                        disclosed=row.values[parent_sub_col.col_idx],
-                        tolerance=tolerance,
-                        currency=table.currency,
-                        unit=table.unit,
-                        evidence=ev,
-                        id_parts=(table.table_id, row.row_idx, "eq_h_parent"),
-                    ))
+                if not is_unlabeled_right_spread:
+                    p_vals = [(c, row.values.get(c.col_idx)) for c in p_comps if row.values.get(c.col_idx) is not None]
+                    if p_vals:
+                        calc = sum((v for _, v in p_vals), Decimal("0"))
+                        ev = [EvidenceRef(row.phys_table_no, row.phys_row_idx, c.col_idx, c.leaf_header, row.raw_cells.get(c.col_idx, ""), v, "component") for c, v in p_vals]
+                        ev.append(row_ev(row, parent_sub_col.col_idx, "total"))
+                        checks.append(build_numeric_check(
+                            level=CheckLevel.L1,
+                            category="权益表横向勾稽",
+                            statement_or_note=f"{table.statement_type} ({table.table_id})",
+                            scope=table.scope,
+                            period=format_col_period(total_eq_col),
+                            title=f"{row.label} 归母小计(横向)",
+                            formula=format_sum_formula([(c.leaf_header, v, 1) for c, v in p_vals]),
+                            calculated=calc,
+                            disclosed=row.values[parent_sub_col.col_idx],
+                            tolerance=tolerance,
+                            currency=table.currency,
+                            unit=table.unit,
+                            evidence=ev,
+                            id_parts=(table.table_id, row.row_idx, "eq_h_parent"),
+                        ))
                 # Total equity == parent subtotal + minority interests.
                 t_comps = [(parent_sub_col, row.values[parent_sub_col.col_idx])] + [
                     (c, row.values[c.col_idx]) for c in mi_cols if row.values.get(c.col_idx) is not None
@@ -1131,13 +1448,50 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
                     continue
                 tci_summary_rows = [
                     r for r in valid_between
-                    if re.search(r"^(?:本年)?(?:综合收益总额|全面收益总额)|^totalcomprehensiveincome", normalize_acct_label(r.label))
+                    if re.search(
+                        r"^(?:本年|本年度|年度|年内)?(?:综合收益|全面收益|全面收入)(?:[╱/][（(]?开支[)）]?)?总额|"
+                        r"^totalcomprehensiveincome",
+                        normalize_acct_label(r.label),
+                    )
                 ]
+                # Exclude profit + all OCI rows between profit and each TCI summary row (handles HKEX multi-row OCI).
+                tci_excluded_idxs: set[int] = set()
+                for tci_r in tci_summary_rows:
+                    np_r = next(
+                        (
+                            r for r in reversed(valid_between)
+                            if r.row_idx < tci_r.row_idx
+                            and re.search(
+                                r"^(?:本年|本年度)?(?:净利润|年度溢利|本年溢利|溢利|利润)|^纯利$|^(?:net)?profitfortheyear$",
+                                normalize_acct_label(r.label),
+                            )
+                        ),
+                        None,
+                    )
+                    if np_r is not None:
+                        for r_in in valid_between:
+                            if np_r.row_idx <= r_in.row_idx < tci_r.row_idx:
+                                tci_excluded_idxs.add(r_in.row_idx)
+                        tci_comps = [
+                            (r_in, 1) for r_in in valid_between
+                            if np_r.row_idx <= r_in.row_idx < tci_r.row_idx
+                        ]
+                        if len(tci_comps) >= 2 and tci_r.values.get(cidx) is not None:
+                            tci_chk = _sum_check_for_rows(
+                                table=table, col=col, total_row=tci_r, components=tci_comps,
+                                category="权益表纵向勾稽",
+                                title=f"{col.leaf_header or col.col_idx} {tci_r.label[:14]}小计",
+                                tolerance=tolerance, id_tag=f"{tag}_tci_{tci_r.row_idx}",
+                            )
+                            if tci_chk:
+                                checks.append(tci_chk)
                 min_ind = min(r.indent for r in valid_between)
                 top_between = []
                 in_profit_dist = False
                 profit_dist_ind = 0
                 for r in valid_between:
+                    if r.row_idx in tci_excluded_idxs:
+                        continue
                     rn = normalize_acct_label(r.label)
                     if any(
                         0 < tci_r.row_idx - r.row_idx <= 3

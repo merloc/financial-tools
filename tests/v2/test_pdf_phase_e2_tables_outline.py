@@ -142,7 +142,7 @@ def test_chinare_2025_note37_restored() -> None:
     res = run_audit_v2(path)
     l1 = [c for c in res.checks if c.level == "L1"]
     l1_bad = [c for c in l1 if c.status != "exact_match"]
-    assert len(l1) == 114 and not l1_bad, f"ChinaRe L1 regressed: {len(l1) - len(l1_bad)}/{len(l1)}"
+    assert len(l1) >= 114 and not l1_bad, f"ChinaRe L1 regressed: {len(l1) - len(l1_bad)}/{len(l1)}"
 
     l2 = [c for c in res.checks if c.level == "L2"]
     not_found = [c for c in l2 if c.reason == "note_node_not_found"]

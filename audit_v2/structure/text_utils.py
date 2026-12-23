@@ -151,7 +151,7 @@ _PERIOD_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 _POINT_HINT_RE = re.compile(
-    r"as\s+at|balance\s+as\s+at|at\s+\d{1,2}\s+[a-z]+|\d{1,2}月\d{1,2}日|年初|年末|期初|期末|opening|closing",
+    r"as\s+at|balance\s+as\s+at|at\s+\d{1,2}\s+[a-z]+|\d{1,2}月\d{1,2}日|财政年初|财政年末|年初|年末|期初|期末|opening|closing",
     re.IGNORECASE,
 )
 _CONTINUATION_SUFFIX_RE = re.compile(
@@ -312,7 +312,7 @@ def is_date_or_period_header(text: str) -> bool:
     stripped_unit = compact(_strip_currency_unit_suffix(to_simplified(raw)))
     if _YEAR_ONLY_RE.fullmatch(stripped_unit):
         return True
-    if re.fullmatch(r"(?:年初|年末|期初|期末)(?:余额|餘額)?", compact(raw)):
+    if re.fullmatch(r"(?:于?(?:财政)?(?:年初|年末|期初|期末))(?:余额|餘額|结余|結餘)?", compact(raw)):
         return True
     if _EN_YEAR_RE.search(raw) and _PERIOD_HINT_RE.search(raw):
         return True
@@ -327,9 +327,9 @@ def parse_period_info(text: str, *, fallback_year: int | None = None, statement_
         return PeriodInfo()
 
     balance_edge = ""
-    if re.search(r"年初|期初|opening|at\s+1\s+january|1\s+january|1月1日", norm, re.IGNORECASE):
+    if re.search(r"财政年初|年初|期初|opening|at\s+1\s+january|1\s+january|1月1日", norm, re.IGNORECASE):
         balance_edge = "opening"
-    elif re.search(r"年末|期末|closing|at\s+31\s+december|31\s+december|12月31日", norm, re.IGNORECASE):
+    elif re.search(r"财政年末|年末|期末|closing|at\s+31\s+december|31\s+december|12月31日", norm, re.IGNORECASE):
         balance_edge = "closing"
 
     is_duration_stmt = statement_type in {"利润表", "全面收益表", "现金流量表"}
@@ -386,6 +386,12 @@ def parse_period_info(text: str, *, fallback_year: int | None = None, statement_
             return PeriodInfo(kind="point", label=f"{y:04d}-12-31", year=y, end_date=f"{y:04d}-12-31", balance_edge="closing")
         return PeriodInfo(kind="duration" if has_duration_hint else "year", label=f"{y:04d}", year=y, end_date=f"{y:04d}-12-31")
 
+    if has_duration_hint:
+        m_yr = _EN_YEAR_RE.search(norm)
+        if m_yr:
+            y = int(m_yr.group(1))
+            return PeriodInfo(kind="duration", label=f"{y:04d}年度", year=y, start_date=f"{y:04d}-01-01", end_date=f"{y:04d}-12-31")
+
     if balance_edge:
         if fallback_year:
             date_str = f"{fallback_year:04d}-01-01" if balance_edge == "opening" else f"{fallback_year:04d}-12-31"
@@ -413,7 +419,7 @@ def detect_scope(text: str) -> str:
         re.search(
             r"母公司|本公司|本行|"
             r"(?:^|及|、)银行(?:资产负债表|财务状况表|利润表|损益表|综合收益表|全面收益表|现金流量表|股东权益变动表|所有者权益变动表|权益变动表|财务报表|口径|$)|"
-            r"(?<!联营)(?<!合营)(?<!子)(?<!保险)(?<!证券)(?<!信托)(?<!基金)(?<!财务)(?<!控股)(?<!租赁)(?<!关联)(?<!集团)公司(?!名|法|章程|债|股|发|业|简|的|及|与|和|间|内)|"
+            r"(?<!联营)(?<!合营)(?<!子)(?<!附属)(?<!控股)(?<!保险)(?<!证券)(?<!信托)(?<!基金)(?<!财务)(?<!租赁)(?<!关联)(?<!集团)(?<!集团内)(?<!内)公司(?!名|法|章程|债|股|发|业|简|的|及|与|和|间|内|款项)|"
             r"(?<!\w)company(?!\s+name)",
             c,
         )
@@ -429,6 +435,12 @@ def detect_scope(text: str) -> str:
 
 
 _UNIT_SCALE_TO_YUAN: dict[str, Decimal] = {
+    "分": Decimal("0.01"),
+    "仙": Decimal("0.01"),
+    "美仙": Decimal("0.01"),
+    "港仙": Decimal("0.01"),
+    "cent": Decimal("0.01"),
+    "cents": Decimal("0.01"),
     "元": Decimal("1"),
     "千元": Decimal("1000"),
     "万元": Decimal("10000"),

@@ -41,10 +41,17 @@ _RATE_HEADER_RE = re.compile(
     r"汇率|折算率|利率|贴现率|折现率|exchange\s+rate|interest\s+rate|discount\s+rate|per\s+share|每股",
     re.IGNORECASE,
 )
-_TOTAL_COL_RE = re.compile(r"(?:合计|总计|总额|\btotal\b)$", re.IGNORECASE)
+_TOTAL_COL_RE = re.compile(r"(?:合计|总计|总额|总权益|\btotal\s*equity|\btotal\b)$", re.IGNORECASE)
 _SUBTOTAL_COL_RE = re.compile(r"(?:小计|sub[- ]?total)$", re.IGNORECASE)
+_COL_UNIT_TAIL_RE = re.compile(
+    r"(?:(?:HK|US|RMB|CNY)\s*\$?\s*['’]000(?:,000)?|\$\s*['’]000(?:,000)?|"
+    r"(?:百万|十万|万|千)?(?:美元|港元|港币|人民币|元)|"
+    r"\b(?:HKD|USD|RMB|CNY)\b|\s)+$",
+    re.IGNORECASE,
+)
 
 _MEASURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"百万股|千股|万股|股数|股份数目|no\.?\s*of\s*shares|number\s+of\s+shares", re.IGNORECASE), "share_count"),
     (re.compile(r"摊余成本|amortized\s+cost|amortised\s+cost", re.IGNORECASE), "amortized_cost"),
     (re.compile(r"账面净值|账面价值|净值|净额|净敞口|carrying\s+(?:amount|value)|net\s+(?:amount|book|carrying|value)", re.IGNORECASE), "net"),
     (re.compile(r"减值准备|坏账准备|跌价准备|信用损失准备|累计折旧|累计摊销|loss\s+allowance|impairment|provision|allowance", re.IGNORECASE), "provision"),
@@ -67,8 +74,10 @@ _TOTAL_ROW_RE = re.compile(
 )
 _SUBTOTAL_ROW_RE = re.compile(
     r"(?:小计|sub[- ]?total)$|"
+    r"^小计[（(][^）)]+[）)]$|"
     r"^(?:经营|投资|筹资)活动(?:现金)?(?:流入|流出)小计$|"
-    r"^保险服务业绩$|^营运资本变动前的经营活动现金流量$|^经营活动产生的现金$|^归属于母公司股东权益$|"
+    r"^保险服务业绩$|^投资回报$|^(?:净投资业绩|投资业绩净额)$|^分占联营公司及合资公司溢利前溢利$|"
+    r"^营运资本变动前的经营活动现金流量$|^经营活动产生的现金$|^归属于母公司股东权益$|"
     r"^insurance\s+service\s+result$",
     re.IGNORECASE,
 )
@@ -81,14 +90,16 @@ _DEDUCT_ROW_RE = re.compile(r"^(?:减|less|deduct)\s*[：:]", re.IGNORECASE)
 _ADD_ROW_RE = re.compile(r"^(?:加|add|plus)\s*[：:]", re.IGNORECASE)
 
 _ROLLFORWARD_ROW_RE = re.compile(
-    r"^(?:年初|期初|年末|期末|本年(?:初|末|增加|减少|计提|转入|转出|购置|处置)|本期(?:增加|减少|计提)|"
-    r"20\d{2}\s*年\s*(?:1\s*月\s*1\s*日|12\s*月\s*31\s*日)|"
+    r"^(?:年初|期初|年末|期末|于?财政(?:年初|年末)|本年(?:初|末|增加|减少|计提|转入|转出|购置|处置)|本期(?:增加|减少|计提)|"
+    r"于?(?:20\d{2}\s*年)?\s*(?:1\s*月\s*1\s*日|12\s*月\s*31\s*日)|"
     r"opening|closing|at\s+1\s+january|at\s+31\s+december|as\s+at\s+(?:1\s+january|31\s+december))",
     re.IGNORECASE,
 )
 _ROLLFORWARD_BLOCK_RE = re.compile(
-    r"^(?:原值|原价|成本|账面原值|累计折旧(?:和摊销|及摊销)?|累计摊销|(?:资产)?减值准备|信用损失准备|账面价值|账面净值|净额|净值|公允价值|"
-    r"cost|accumulated\s+depreciation(?:[^a-z]*amortisation)?|accumulated\s+amorti[sz]ation|"
+    r"^(?:原值|原价|成本|账面原值|成本或(?:重估|估值)(?:或公平值)?|"
+    r"累计(?:折旧|摊销)(?:(?:和|及)(?:摊销|减值(?:准备)?))?|"
+    r"(?:资产)?减值(?:准备|亏损)?|信用损失准备|账面价值|账面净值|净额|净值|公允价值|公平值|估值|"
+    r"cost|accumulated\s+(?:depreciation|amorti[sz]ation)(?:\s+and\s+impairment)?|"
     r"impairment(?:\s+provision|\s+losses?)?|net\s+book\s+value|carrying\s+amount)\s*[：:]?\s*$",
     re.IGNORECASE,
 )
@@ -462,7 +473,7 @@ def _build_columns(
         if measure_role == "default":
             measure_role = _detect_measure_role(joined)
 
-        leaf_c = compact(leaf)
+        leaf_c = compact(_COL_UNIT_TAIL_RE.sub("", to_simplified(leaf)))
         is_sub_col = bool(_SUBTOTAL_COL_RE.search(leaf_c))
         is_tot_col = bool(_TOTAL_COL_RE.search(leaf_c)) and not is_sub_col
         group_key = hp[:-1] if len(hp) > 1 else ()
@@ -482,6 +493,62 @@ def _build_columns(
                 group_key=group_key,
             )
         )
+
+    # Split paired dual-date parent headers (e.g. '于2025年12月31日 于2024年12月31日' spanning 2k columns).
+    _pair_date_re = re.compile(r"于?(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
+    ci_p = 0
+    while ci_p < len(columns):
+        hp0 = columns[ci_p].header_path
+        if columns[ci_p].role != ColumnRole.AMOUNT or len(hp0) < 2:
+            ci_p += 1
+            continue
+        parent_txt = to_simplified(hp0[0])
+        dm = list(_pair_date_re.finditer(parent_txt))
+        if len(dm) == 2 and dm[0].group(1) != dm[1].group(1):
+            run_end = ci_p + 1
+            while (
+                run_end < len(columns)
+                and columns[run_end].role == ColumnRole.AMOUNT
+                and columns[run_end].header_path
+                and columns[run_end].header_path[0] == hp0[0]
+            ):
+                run_end += 1
+            run_len = run_end - ci_p
+            if run_len >= 2 and run_len % 2 == 0:
+                half = run_len // 2
+                p1 = parse_period_info(dm[0].group(0), statement_type=statement_type)
+                p2 = parse_period_info(dm[1].group(0), statement_type=statement_type)
+                if p1.kind != "unknown" and p2.kind != "unknown":
+                    for k in range(half):
+                        columns[ci_p + k].period = p1
+                        columns[ci_p + half + k].period = p2
+            ci_p = run_end
+            continue
+        ci_p += 1
+
+    # Single-period propagation: if all dated AMOUNT columns in this table share the exact same PeriodInfo,
+    # propagate it to the remaining undated AMOUNT columns (e.g. multi-segment single-year tables).
+    amt_dated_sigs = {
+        (
+            c.period.kind,
+            c.period.year,
+            c.period.label,
+            c.period.start_date,
+            c.period.end_date,
+            c.period.balance_edge,
+        )
+        for c in columns
+        if c.role == ColumnRole.AMOUNT and c.period.kind != "unknown"
+    }
+    if len(amt_dated_sigs) == 1:
+        sig = next(iter(amt_dated_sigs))
+        shared_p = PeriodInfo(
+            kind=sig[0], year=sig[1], label=sig[2],
+            start_date=sig[3], end_date=sig[4], balance_edge=sig[5],
+        )
+        for c in columns:
+            if c.role == ColumnRole.AMOUNT and c.period.kind == "unknown":
+                c.period = shared_p
 
     # Ensure at least one label column exists when col 0 is non-numeric text or empty header.
     if columns and not any(c.role == ColumnRole.LABEL for c in columns):
@@ -579,6 +646,83 @@ def _is_total_or_subtotal_label(label: str) -> tuple[bool, bool]:
     return False, False
 
 
+_MAJOR_BOUNDARY_SEC_RE = re.compile(
+    r"^(?:资产|负债|权益|股东权益|所有者权益|本公司股东应占资本及储备|assets|liabilities|equity|"
+    r"表示为|呈列为|represented\s+by|注|附注|notes?)[：:]?\s*$|"
+    r"^[（(][a-z][)）]\s+\S",
+    re.IGNORECASE,
+)
+_NET_ASSET_DATA_RE = re.compile(r"^(?:资产净值|净资产|netassets)$", re.IGNORECASE)
+
+
+def _apply_unlabeled_rule_subtotals(rows: list[TableRow]) -> None:
+    """Classify unlabeled horizontal-rule numeric rows structurally as subtotal vs total.
+
+    Strictly border/structure-driven (zero numeric guessing). Only activates when the table
+    contains >= 2 labeled amount rows so facing-spread right-hand continuation pages stay
+    unlabeled without forged '合计' labels.
+    """
+    labeled_amt_count = sum(
+        1 for r in rows
+        if not r.is_section_header and r.has_any_amount and r.raw_label.strip()
+    )
+    if labeled_amt_count < 2:
+        return
+
+    n = len(rows)
+    for i, r in enumerate(rows):
+        if r.is_section_header or not r.has_any_amount or r.raw_label.strip() or r.label.strip():
+            continue
+        prev_data = next(
+            (rows[k] for k in range(i - 1, -1, -1) if not rows[k].is_section_header and rows[k].has_any_amount),
+            None,
+        )
+        if prev_data is None:
+            continue
+        has_rule = (
+            r.has_top_border
+            or r.has_bottom_border
+            or r.is_double_bottom
+            or prev_data.has_bottom_border
+        )
+        if not has_rule:
+            continue
+        if r.is_double_bottom:
+            r.is_total = True
+            r.is_subtotal = False
+            r.label = "合计"
+            r.raw_label = ""
+            continue
+        # Scan forward within the same section until a major/sub-section boundary.
+        has_more_in_section = False
+        for k in range(i + 1, n):
+            nxt = rows[k]
+            nxt_simp = to_simplified(nxt.label).strip()
+            if nxt.is_section_header:
+                if _MAJOR_BOUNDARY_SEC_RE.search(nxt_simp):
+                    break
+                continue
+            if not nxt.has_any_amount:
+                continue
+            nxt_norm = compact(nxt_simp).lower()
+            if _NET_ASSET_DATA_RE.fullmatch(nxt_norm):
+                break
+            if nxt.is_memo:
+                continue
+            if nxt.raw_label.strip():
+                has_more_in_section = True
+                break
+        if has_more_in_section:
+            r.is_subtotal = True
+            r.is_total = False
+            r.label = "小计"
+        else:
+            r.is_total = True
+            r.is_subtotal = False
+            r.label = "合计"
+        r.raw_label = ""
+
+
 def _classify_archetype(
     rows: list[TableRow],
     columns: list[TableColumn],
@@ -598,11 +742,11 @@ def _classify_archetype(
         if _ROLLFORWARD_ROW_RE.search(to_simplified(r.label))
     )
     has_opening = any(
-        re.search(r"年初|期初|opening|1\s*january|1\s*月\s*1\s*日|20\d{2}\s*年\s*12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
+        re.search(r"年初|期初|财政年初|opening|1\s*january|1\s*月\s*1\s*日|20\d{2}\s*年\s*12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
     has_closing = any(
-        re.search(r"年末|期末|closing|31\s*december|12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
+        re.search(r"年末|期末|财政年末|closing|31\s*december|12\s*月\s*31\s*日", to_simplified(r.label), re.IGNORECASE)
         for r in rows
     )
     if (has_opening and has_closing and (rf_edges >= 2 or rf_blocks >= 2)) or (
@@ -964,19 +1108,6 @@ def parse_raw_table(
         is_total, is_subtotal = _is_total_or_subtotal_label(label)
         if not is_total and not is_subtotal and full_en:
             is_total, is_subtotal = _is_total_or_subtotal_label(full_en)
-        # Global accounting convention: an unlabelled numeric row enclosed by top/bottom/double
-        # border lines right after detail rows is a total row.
-        if (
-            not label
-            and has_amt
-            and rows
-            and (has_top or has_bot or is_dbl_bot)
-            and any(not r.is_section_header and r.has_any_amount for r in rows[-3:])
-        ):
-            is_total = True
-            label = "合计"
-            raw_lbl = ""
-            simp_lbl = "合计"
         is_memo = bool(_MEMO_ROW_RE.search(simp_lbl))
         cur_indent = lbl_style.effective_indent
         if is_memo:
@@ -1027,6 +1158,7 @@ def parse_raw_table(
             )
         )
 
+    _apply_unlabeled_rule_subtotals(rows)
     archetype = _classify_archetype(rows, columns, statement_type)
     is_signed = _detect_signed_expense(rows, statement_type)
     return LogicalTable(
