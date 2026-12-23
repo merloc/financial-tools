@@ -103,7 +103,8 @@ def _classify_main_statement_type(raw: RawTable) -> str:
 
     # 3. Balance sheet (assets / liabilities / equity totals).
     if re.search(
-        r"资产总计|负债合计|负债及股东权益总计|负债和股东权益总计|"
+        r"资产总计|资产合计|负债合计|负债及股东权益总计|负债和股东权益总计|"
+        r"负债及权益总计|负债和权益合计|权益合计|"
         r"total\s+assets|total\s+liabilities|equity\s+and\s+liabilities|total\s+equity\s+and\s+liabilities",
         lower_all,
     ) or (
@@ -113,8 +114,11 @@ def _classify_main_statement_type(raw: RawTable) -> str:
         return "资产负债表"
 
     # 4. Separate statement of comprehensive income (HKFRS style).
-    if re.search(r"other\s+comprehensive\s+income\s+for\s+the\s+year|total\s+comprehensive\s+income\s+for\s+the\s+year", lower_all) and not re.search(
-        r"insurance\s+revenue|profit\s+before\s+income\s+tax|营业收入|营业利润",
+    if (
+        re.search(r"other\s+comprehensive\s+income\s+for\s+the\s+year|total\s+comprehensive\s+income\s+for\s+the\s+year", lower_all)
+        or re.search(r"综合收益表|全面收益表", hint)
+    ) and not re.search(
+        r"insurance\s+revenue|profit\s+before\s+income\s+tax|营业收入|营业利润|保险服务收入|税前利润|利润总额",
         lower_all,
     ):
         return "全面收益表"
@@ -122,6 +126,7 @@ def _classify_main_statement_type(raw: RawTable) -> str:
     # 5. Income statement.
     if re.search(
         r"营业收入|营业支出|营业利润|利润总额|净利润|基本每股收益|"
+        r"保险服务收入|保险服务业绩|税前利润|除税前溢利|年度溢利|"
         r"insurance\s+revenue|insurance\s+service\s+expenses|profit\s+before\s+income\s+tax|"
         r"net\s+profit\s+for\s+the\s+year|earnings\s+per\s+share",
         lower_all,

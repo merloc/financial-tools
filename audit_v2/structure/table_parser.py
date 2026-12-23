@@ -57,8 +57,10 @@ _MEASURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 _TOTAL_ROW_RE = re.compile(
     r"^(?:.*?(?:合计|总计|总额)$|"
     r"total(?:\s+[a-z0-9,&/()\- ]+)?$|"
-    r"负债及股东权益总计|负债和股东权益总计|资产总计|负债合计|股东权益合计|归属于母公司股东权益合计|"
-    r"综合收益总额|净利润|利润总额|营业利润|营业总收入|营业收入|营业总支出|营业支出|"
+    r"负债及股东权益总计|负债和股东权益总计|负债及权益总计|负债和权益合计|"
+    r"资产总计|资产合计|负债合计|股东权益合计|权益合计|归属于母公司股东权益合计|"
+    r"综合收益总额|本年综合收益总额|全面收益总额|净利润|本年利润|年度溢利|利润总额|税前利润|除税前溢利|"
+    r"营业利润|营业总收入|营业收入|收入合计|营业总支出|营业支出|保险服务费用及其他费用合计|"
     r"profit\s+before\s+(?:income\s+)?tax|net\s+profit(?:\s+for\s+the\s+year)?|total\s+comprehensive\s+income|"
     r"total\s+assets|total\s+liabilities|total\s+equity(?:\s+and\s+liabilities)?)",
     re.IGNORECASE,
@@ -66,6 +68,7 @@ _TOTAL_ROW_RE = re.compile(
 _SUBTOTAL_ROW_RE = re.compile(
     r"(?:小计|sub[- ]?total)$|"
     r"^(?:经营|投资|筹资)活动(?:现金)?(?:流入|流出)小计$|"
+    r"^保险服务业绩$|^营运资本变动前的经营活动现金流量$|^经营活动产生的现金$|^归属于母公司股东权益$|"
     r"^insurance\s+service\s+result$",
     re.IGNORECASE,
 )

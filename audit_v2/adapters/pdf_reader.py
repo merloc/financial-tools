@@ -92,6 +92,7 @@ _NON_WRAP_PREV_RE = re.compile(
     r"(?:[：:]\s*$|^资产$|^负债$|^股东权益$|^所有者权益$|^原值$|^原价$|^成本$|"
     r"^净额$|^净值$|^累计折旧|^累计摊销|^减值准备|^账面价值$|^账面净值$|^其中[：:]?$|^包括|"
     r"^[一二三四五六七八九十]+[、.．]|^加[：:]|^减[：:]|合计$|总计$|小计$|其他综合收益$|"
+    r"综合收益总额$|全面收益总额$|total\s+comprehensive\s+income$|"
     r"^assets$|^liabilities$|^equity$|^total\b|^cost$)",
     re.IGNORECASE,
 )
@@ -286,23 +287,7 @@ def is_vector_text_pdf_for_v2(path: str | Path) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 # Stage P2: Baseline row clustering & vector horizontal-rule extraction
 # ---------------------------------------------------------------------------
-def _extract_hlines(page: pymupdf.Page) -> list[HLineBand]:
-    raw_segs: list[tuple[float, float, float]] = []
-    drawings = page.get_cdrawings()
-    if len(drawings) > 5000:
-        return []
-    for d in drawings:
-        rx0, ry0, rx1, ry1 = d["rect"]
-        # Accept thin horizontal rectangles and zero-height stroked lines (cdrawings uses plain tuples).
-        if (ry1 - ry0) <= 2.8 and (rx1 - rx0) >= 10.0:
-            raw_segs.append(((ry0 + ry1) / 2.0, rx0, rx1))
-            continue
-        for item in d.get("items") or ():
-            if item[0] == "l":
-                p1, p2 = item[1], item[2]
-                if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
-                    raw_segs.append(((p1[1] + p2[1]) / 2.0, min(p1[0], p2[0]), max(p1[0], p2[0])))
-
+def _build_hline_bands(raw_segs: list[tuple[float, float, float]]) -> list[HLineBand]:
     if not raw_segs:
         return []
     raw_segs.sort(key=lambda s: (s[0], s[1]))
@@ -333,24 +318,31 @@ def _extract_hlines(page: pymupdf.Page) -> list[HLineBand]:
     return collapsed
 
 
-def _extract_visual_rows(page: pymupdf.Page, *, y_tol: float = 2.0, gap_tol: float = 3.5) -> list[VisualRow]:
-    raw_spans: list[tuple[float, float, float, float, float, str, bool, float]] = []
-    info = page.get_text("dict")
-    for block in info.get("blocks", ()):
-        if block.get("type", 0) != 0:
+def _extract_hlines(page: pymupdf.Page) -> list[HLineBand]:
+    raw_segs: list[tuple[float, float, float]] = []
+    drawings = page.get_cdrawings()
+    if len(drawings) > 5000:
+        return []
+    for d in drawings:
+        rx0, ry0, rx1, ry1 = d["rect"]
+        # Accept thin horizontal rectangles and zero-height stroked lines (cdrawings uses plain tuples).
+        if (ry1 - ry0) <= 2.8 and (rx1 - rx0) >= 10.0:
+            raw_segs.append(((ry0 + ry1) / 2.0, rx0, rx1))
             continue
-        for line in block.get("lines", ()):
-            for sp in line.get("spans", ()):
-                txt = to_simplified_chars((sp.get("text") or "").translate(_WS_TRANS))
-                if not txt.strip():
-                    continue
-                x0, y0, x1, y1 = sp["bbox"]
-                oy = float(sp["origin"][1])
-                raw_spans.append((
-                    oy, y0, y1, x0, x1, txt.strip(),
-                    _is_bold_span(sp.get("font", ""), int(sp.get("flags", 0))),
-                    float(sp.get("size", 9.0)),
-                ))
+        for item in d.get("items") or ():
+            if item[0] == "l":
+                p1, p2 = item[1], item[2]
+                if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
+                    raw_segs.append(((p1[1] + p2[1]) / 2.0, min(p1[0], p2[0]), max(p1[0], p2[0])))
+    return _build_hline_bands(raw_segs)
+
+
+def _cluster_spans_to_visual_rows(
+    raw_spans: list[tuple[float, float, float, float, float, str, bool, float]],
+    *,
+    y_tol: float = 2.0,
+    gap_tol: float = 3.5,
+) -> list[VisualRow]:
     if not raw_spans:
         return []
     raw_spans.sort(key=lambda s: (s[0], s[3]))
@@ -404,6 +396,189 @@ def _extract_visual_rows(page: pymupdf.Page, *, y_tol: float = 2.0, gap_tol: flo
         )
         visual_rows.append(vr)
     return visual_rows
+
+
+def _extract_visual_rows(page: pymupdf.Page, *, y_tol: float = 2.0, gap_tol: float = 3.5) -> list[VisualRow]:
+    raw_spans: list[tuple[float, float, float, float, float, str, bool, float]] = []
+    info = page.get_text("dict")
+    for block in info.get("blocks", ()):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", ()):
+            for sp in line.get("spans", ()):
+                txt = to_simplified_chars((sp.get("text") or "").translate(_WS_TRANS))
+                if not txt.strip():
+                    continue
+                x0, y0, x1, y1 = sp["bbox"]
+                oy = float(sp["origin"][1])
+                raw_spans.append((
+                    oy, y0, y1, x0, x1, txt.strip(),
+                    _is_bold_span(sp.get("font", ""), int(sp.get("flags", 0))),
+                    float(sp.get("size", 9.0)),
+                ))
+    return _cluster_spans_to_visual_rows(raw_spans, y_tol=y_tol, gap_tol=gap_tol)
+
+
+def _detect_content_rotation(info: dict, drawings: list) -> int:
+    """Detect 90°/270° rotated table content inside a rot=0 portrait PDF page."""
+    n_ccw = 0
+    n_cw = 0
+    n_horiz = 0
+    for block in info.get("blocks", ()):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", ()):
+            dx, dy = line.get("dir", (1.0, 0.0))
+            if dy < -0.8:
+                n_ccw += 1
+            elif dy > 0.8:
+                n_cw += 1
+            elif abs(dx) > 0.8:
+                n_horiz += 1
+    n_vert = n_ccw + n_cw
+    if n_vert < 15 or n_vert / max(1, n_vert + n_horiz) < 0.60:
+        return 0
+    if not drawings or len(drawings) > 5000:
+        return 0
+    h_cnt = 0
+    v_cnt = 0
+    for d in drawings:
+        rx0, ry0, rx1, ry1 = d["rect"]
+        w, h = rx1 - rx0, ry1 - ry0
+        if h <= 2.8 and w >= 10.0:
+            h_cnt += 1
+        elif w <= 2.8 and h >= 10.0:
+            v_cnt += 1
+        else:
+            for item in d.get("items") or ():
+                if item[0] == "l":
+                    p1, p2 = item[1], item[2]
+                    if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
+                        h_cnt += 1
+                    elif abs(p1[0] - p2[0]) <= 1.0 and abs(p2[1] - p1[1]) >= 10.0:
+                        v_cnt += 1
+    if v_cnt >= 8 and v_cnt > h_cnt * 3:
+        return 90 if n_ccw >= n_cw else 270
+    return 0
+
+
+def _extract_page_visual_data(
+    page: pymupdf.Page,
+) -> tuple[float, float, list[VisualRow], list[HLineBand]]:
+    """Extract (eff_w, eff_h, visual_rows, hline_bands), normalizing 90°/270° rotated content."""
+    W, H = float(page.rect.width), float(page.rect.height)
+    info = page.get_text("dict")
+    drawings = page.get_cdrawings()
+    rot_dir = _detect_content_rotation(info, drawings)
+    if rot_dir == 0:
+        raw_spans: list[tuple[float, float, float, float, float, str, bool, float]] = []
+        for block in info.get("blocks", ()):
+            if block.get("type", 0) != 0:
+                continue
+            for line in block.get("lines", ()):
+                for sp in line.get("spans", ()):
+                    txt = to_simplified_chars((sp.get("text") or "").translate(_WS_TRANS))
+                    if not txt.strip():
+                        continue
+                    x0, y0, x1, y1 = sp["bbox"]
+                    oy = float(sp["origin"][1])
+                    raw_spans.append((
+                        oy, y0, y1, x0, x1, txt.strip(),
+                        _is_bold_span(sp.get("font", ""), int(sp.get("flags", 0))),
+                        float(sp.get("size", 9.0)),
+                    ))
+        vrows = _cluster_spans_to_visual_rows(raw_spans)
+        if not vrows or len(drawings) > 5000:
+            return W, H, vrows, []
+        raw_segs: list[tuple[float, float, float]] = []
+        for d in drawings:
+            rx0, ry0, rx1, ry1 = d["rect"]
+            if (ry1 - ry0) <= 2.8 and (rx1 - rx0) >= 10.0:
+                raw_segs.append(((ry0 + ry1) / 2.0, rx0, rx1))
+                continue
+            for item in d.get("items") or ():
+                if item[0] == "l":
+                    p1, p2 = item[1], item[2]
+                    if abs(p1[1] - p2[1]) <= 1.0 and abs(p2[0] - p1[0]) >= 10.0:
+                        raw_segs.append(((p1[1] + p2[1]) / 2.0, min(p1[0], p2[0]), max(p1[0], p2[0])))
+        return W, H, vrows, _build_hline_bands(raw_segs)
+
+    # Normalize rotated spans and vertical rules into horizontal reading coordinates.
+    eff_w, eff_h = H, W
+    rot_spans: list[tuple[float, float, float, float, float, str, bool, float]] = []
+    upright_top_spans: list[tuple[float, float, float, float, float, str, bool, float]] = []
+    for block in info.get("blocks", ()):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", ()):
+            dx, dy = line.get("dir", (1.0, 0.0))
+            for sp in line.get("spans", ()):
+                txt = to_simplified_chars((sp.get("text") or "").translate(_WS_TRANS))
+                if not txt.strip():
+                    continue
+                x0, y0, x1, y1 = sp["bbox"]
+                ox, oy = float(sp["origin"][0]), float(sp["origin"][1])
+                bold = _is_bold_span(sp.get("font", ""), int(sp.get("flags", 0)))
+                fsz = float(sp.get("size", 9.0))
+                if abs(dy) > 0.8:
+                    if rot_dir == 90:
+                        nx0, nx1 = H - y1, H - y0
+                        ny0, ny1 = x0, x1
+                        noy = ox
+                    else:
+                        nx0, nx1 = y0, y1
+                        ny0, ny1 = W - x1, W - x0
+                        noy = W - ox
+                    rot_spans.append((noy, ny0, ny1, nx0, nx1, txt.strip(), bold, fsz))
+                elif abs(dx) > 0.8 and y0 <= H * 0.20 and y0 < H * 0.88:
+                    upright_top_spans.append((oy, y0, y1, x0, x1, txt.strip(), bold, fsz))
+
+    rot_rows = _cluster_spans_to_visual_rows(rot_spans)
+    upright_rows = _cluster_spans_to_visual_rows(upright_top_spans)
+    kept_upright: list[VisualRow] = []
+    for ur in upright_rows:
+        t = _norm_text(ur.text)
+        if not t:
+            continue
+        if _MAIN_TITLE_RE.match(t) or _UNIT_LINE_RE.search(t) or re.search(r"截至.*止年度", t):
+            kept_upright.append(ur)
+
+    vrows = rot_rows
+    if kept_upright and rot_rows:
+        min_rot_y = min(r.origin_y for r in rot_rows)
+        gap_step = min(10.0, max(4.0, (min_rot_y - 14.0) / max(1, len(kept_upright))))
+        top_start = max(2.0, min(6.0, min_rot_y - 12.0 - gap_step * len(kept_upright)))
+        synth_rows: list[VisualRow] = []
+        for k, ur in enumerate(kept_upright):
+            sy = top_start + k * gap_step
+            shifted_toks = [
+                LineToken(
+                    x0=t.x0, x1=t.x1, text=t.text, bold=t.bold,
+                    font_size=t.font_size, y0=sy - 8.0, y1=sy + 2.0,
+                )
+                for t in ur.tokens
+            ]
+            synth_rows.append(VisualRow(origin_y=sy, y0=sy - 8.0, y1=sy + 2.0, tokens=shifted_toks))
+        vrows = synth_rows + rot_rows
+
+    raw_segs = []
+    for d in drawings:
+        rx0, ry0, rx1, ry1 = d["rect"]
+        if (rx1 - rx0) <= 2.8 and (ry1 - ry0) >= 10.0:
+            if rot_dir == 90:
+                raw_segs.append(((rx0 + rx1) / 2.0, H - ry1, H - ry0))
+            else:
+                raw_segs.append((W - (rx0 + rx1) / 2.0, ry0, ry1))
+            continue
+        for item in d.get("items") or ():
+            if item[0] == "l":
+                p1, p2 = item[1], item[2]
+                if abs(p1[0] - p2[0]) <= 1.0 and abs(p2[1] - p1[1]) >= 10.0:
+                    if rot_dir == 90:
+                        raw_segs.append(((p1[0] + p2[0]) / 2.0, H - max(p1[1], p2[1]), H - min(p1[1], p2[1])))
+                    else:
+                        raw_segs.append((W - (p1[0] + p2[0]) / 2.0, min(p1[1], p2[1]), max(p1[1], p2[1])))
+    return eff_w, eff_h, vrows, _build_hline_bands(raw_segs)
 
 
 def _margin_key(txt: str) -> str:
@@ -708,71 +883,88 @@ def _build_header_grid_rows(
         ]
         return [row_cells]
 
-    # Multi-level header: partition header VisualRows into parent row(s) above the first span rule and leaf row(s) below.
-    split_y = min(sr[0] for sr in span_rules)
-    top_vrs = [r for r in header_rows if r.origin_y < split_y]
-    bot_vrs = [r for r in header_rows if r.origin_y >= split_y]
-    if not top_vrs or not bot_vrs:
-        # Fallback to single collapsed header.
-        return _build_header_grid_rows(header_rows, col_bounds, [])
+    # Multi-level header: cluster span_rules into N ascending y-levels.
+    span_rules.sort(key=lambda sr: (sr[0], sr[1], sr[2]))
+    levels: list[tuple[float, list[tuple[int, int]]]] = []
+    for ry, c0, c1 in span_rules:
+        if levels and abs(ry - levels[-1][0]) <= 6.0:
+            levels[-1][1].append((c0, c1))
+        else:
+            levels.append((ry, [(c0, c1)]))
 
-    # Build top parent row with colspan derived from span_rules.
-    top_cells: list[GridCell | None] = [None] * n_cols
-    col_assigned: set[int] = set()
-    active_spans = sorted({(c0, c1) for ry, c0, c1 in span_rules if abs(ry - split_y) <= 25.0})
-    for c0, c1 in active_spans:
-        lx0, lx1 = col_bounds[c0][0], col_bounds[c1][1]
-        toks = [t for vr in top_vrs for t in vr.tokens if lx0 - 2.0 <= t.xc <= lx1 + 2.0]
-        if not toks:
-            continue
-        txt = " ".join(t.text for t in toks).strip()
-        bold = all(t.bold for t in toks)
-        cspan = c1 - c0 + 1
-        top_cells[c0] = GridCell(
-            row=0, col=c0, orig_row=0, orig_col=c0, rowspan=1, colspan=cspan,
-            text=txt, lines=(txt,),
-            style=CellStyle(top_border="single", bottom_border="single", bold=bold),
-        )
-        for ci in range(c0 + 1, c1 + 1):
-            top_cells[ci] = GridCell(
-                row=0, col=ci, orig_row=0, orig_col=c0, rowspan=1, colspan=cspan,
+    if len(levels) == 1:
+        split_y = levels[0][0]
+        top_vrs = [r for r in header_rows if r.origin_y < split_y]
+        bot_vrs = [r for r in header_rows if r.origin_y >= split_y]
+        if not top_vrs or not bot_vrs:
+            return _build_header_grid_rows(header_rows, col_bounds, [])
+
+    grid_rows: list[list[GridCell]] = []
+    prev_split_y = -1e9
+    for lvl_idx, (lvl_y, lvl_spans) in enumerate(levels):
+        lvl_vrs = [r for r in header_rows if prev_split_y <= r.origin_y < lvl_y]
+        prev_split_y = lvl_y
+        if not lvl_vrs and lvl_idx == 0:
+            return _build_header_grid_rows(header_rows, col_bounds, [])
+        row_cells: list[GridCell | None] = [None] * n_cols
+        col_assigned: set[int] = set()
+        for c0, c1 in sorted(set(lvl_spans)):
+            lx0, lx1 = col_bounds[c0][0], col_bounds[c1][1]
+            toks = [t for vr in lvl_vrs for t in vr.tokens if lx0 - 2.0 <= t.xc <= lx1 + 2.0]
+            if not toks:
+                continue
+            txt = " ".join(t.text for t in toks).strip()
+            bold = all(t.bold for t in toks)
+            cspan = c1 - c0 + 1
+            row_cells[c0] = GridCell(
+                row=lvl_idx, col=c0, orig_row=lvl_idx, orig_col=c0, rowspan=1, colspan=cspan,
                 text=txt, lines=(txt,),
                 style=CellStyle(top_border="single", bottom_border="single", bold=bold),
-                is_merged_continuation=True,
             )
-        col_assigned.update(range(c0, c1 + 1))
+            for ci in range(c0 + 1, c1 + 1):
+                row_cells[ci] = GridCell(
+                    row=lvl_idx, col=ci, orig_row=lvl_idx, orig_col=c0, rowspan=1, colspan=cspan,
+                    text=txt, lines=(txt,),
+                    style=CellStyle(top_border="single", bottom_border="single", bold=bold),
+                    is_merged_continuation=True,
+                )
+            col_assigned.update(range(c0, c1 + 1))
+        for ci in range(n_cols):
+            if ci in col_assigned:
+                continue
+            cx0, cx1 = col_bounds[ci]
+            toks = [t for vr in lvl_vrs for t in vr.tokens if cx0 - 2.0 <= t.xc <= cx1 + 2.0]
+            txt = " ".join(t.text for t in toks).strip()
+            bold = bool(toks) and all(t.bold for t in toks)
+            row_cells[ci] = GridCell(
+                row=lvl_idx, col=ci, orig_row=lvl_idx, orig_col=ci, rowspan=1, colspan=1,
+                text=txt, lines=(txt,) if txt else (),
+                style=CellStyle(top_border="single", bottom_border="single", bold=bold),
+            )
+        grid_rows.append([c for c in row_cells if c is not None])
 
-    for ci in range(n_cols):
-        if ci in col_assigned:
-            continue
-        cx0, cx1 = col_bounds[ci]
-        toks = [t for vr in top_vrs for t in vr.tokens if cx0 - 2.0 <= t.xc <= cx1 + 2.0]
-        txt = " ".join(t.text for t in toks).strip()
-        bold = bool(toks) and all(t.bold for t in toks)
-        top_cells[ci] = GridCell(
-            row=0, col=ci, orig_row=0, orig_col=ci, rowspan=1, colspan=1,
-            text=txt, lines=(txt,) if txt else (),
-            style=CellStyle(top_border="single", bottom_border="single", bold=bold),
-        )
-
-    # Build leaf header row.
+    leaf_vrs = [r for r in header_rows if r.origin_y >= levels[-1][0]]
+    if not leaf_vrs:
+        return _build_header_grid_rows(header_rows, col_bounds, [])
+    leaf_row_idx = len(levels)
     bot_texts: list[list[str]] = [[] for _ in range(n_cols)]
     bot_bold: list[bool] = [False] * n_cols
-    for vr in bot_vrs:
+    for vr in leaf_vrs:
         for ci, bkt in enumerate(_split_tokens_by_col(vr.tokens, col_bounds)):
             if bkt:
                 bot_texts[ci].append(" ".join(t.text for t in bkt))
                 bot_bold[ci] = bot_bold[ci] or all(t.bold for t in bkt)
     bot_cells = [
         GridCell(
-            row=1, col=ci, orig_row=1, orig_col=ci, rowspan=1, colspan=1,
+            row=leaf_row_idx, col=ci, orig_row=leaf_row_idx, orig_col=ci, rowspan=1, colspan=1,
             text=" ".join(bot_texts[ci]).strip(),
             lines=tuple(bot_texts[ci]),
             style=CellStyle(top_border="", bottom_border="single", bold=bot_bold[ci]),
         )
         for ci in range(n_cols)
     ]
-    return [[c for c in top_cells if c is not None], bot_cells]
+    grid_rows.append(bot_cells)
+    return grid_rows
 
 
 def _build_body_grid_rows(
@@ -960,15 +1152,65 @@ def _row_has_numeric(vr: VisualRow) -> bool:
     return any(_is_numeric_like(t.text) for t in vr.tokens)
 
 
+def _has_data_amount_token(vr: VisualRow) -> bool:
+    """True if a visual row contains an actual financial data amount (not just a year header)."""
+    for t in vr.tokens:
+        tx = t.text.strip()
+        if re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", tx):
+            return True
+        if re.match(r"^[（(]\d+(?:\.\d+)?[)）]$|^[-−]\d+(?:\.\d+)?$", tx):
+            return True
+    if (
+        len(vr.tokens) >= 3
+        and re.search(r"[\u3400-\u9fffA-Za-z]", vr.tokens[0].text)
+        and not re.match(r"^(?:附注|注|项目|notes?)$", vr.tokens[0].text.strip(), re.IGNORECASE)
+    ):
+        num_cnt = sum(
+            1 for t in vr.tokens[1:]
+            if _is_numeric_like(t.text) and not re.match(r"^(?:19|20)\d{2}$", t.text.strip())
+        )
+        if num_cnt >= 2:
+            return True
+    return False
+
+
 def _row_is_header_like(vr: VisualRow) -> bool:
     txt = vr.text
     if not txt:
         return False
-    # Header row shouldn't have large comma-formatted amounts (pure dates/years allowed).
-    has_big_amt = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in vr.tokens)
-    if has_big_amt:
+    # Header row shouldn't have data amounts (pure dates/years allowed).
+    if _has_data_amount_token(vr):
         return False
     return bool(_HEADER_KEYWORD_RE.search(txt))
+
+
+def _is_intable_subsection(
+    b_cur: HLineBand,
+    next_band: HLineBand,
+    after_rows: list[VisualRow],
+) -> bool:
+    """True when a wide gap after a horizontal rule begins an in-table subsection, not a new table."""
+    if len(after_rows) < 2:
+        return False
+    r0 = after_rows[0]
+    if r0.origin_y - b_cur.y >= 42.0:
+        return False
+    if _is_break_line(r0):
+        return False
+    t0 = r0.text.strip()
+    if len(t0) > 32 or t0.endswith(("。", "；", ";", ".")):
+        return False
+    if len(r0.tokens) >= 2 and _row_is_header_like(r0):
+        return False
+    if len(r0.tokens) >= 2 and any(re.search(r"20\d{2}年|附注|项目|金额", t.text) for t in r0.tokens):
+        return False
+    if not any(_row_has_numeric(r) for r in after_rows[1:5]):
+        return False
+    if any(len(r.tokens) >= 2 and _row_is_header_like(r) and not _row_has_numeric(r) for r in after_rows[1:4]):
+        return False
+    if abs(next_band.x0 - b_cur.x0) > 15.0 or abs(next_band.x1 - b_cur.x1) > 15.0:
+        return False
+    return True
 
 
 def _is_break_line(vr: VisualRow) -> bool:
@@ -1034,17 +1276,24 @@ def _segment_page_tables(
     ]
     median_pitch = sorted(pitches)[len(pitches) // 2] if pitches else 15.0
 
-    # Identify candidate full-width horizontal rules.
+    # Identify candidate full-width horizontal rules (exclude right-indented parent-header span rules).
     full_bands = [b for b in bands if b.total_width >= min_full_w]
     if not full_bands:
         return [("para", r) for r in rows]
+    max_band_w = max(b.total_width for b in full_bands)
+    min_full_x0 = min(b.x0 for b in full_bands)
+    filtered_full = [
+        b for b in full_bands
+        if not (b.x0 - min_full_x0 >= 60.0 and b.total_width < max_band_w * 0.85)
+    ]
+    if filtered_full:
+        full_bands = filtered_full
 
     def _peek_parent_header_top(top_y: float, consumed_y: float) -> float:
         cur_top = top_y
         above = [r for r in rows if consumed_y + 1.0 < r.origin_y < top_y - 1.0 and top_y - r.origin_y <= 32.0]
         for r in reversed(above[-2:]):
-            has_big = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in r.tokens)
-            if has_big or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
+            if _has_data_amount_token(r) or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
                 break
             if len(r.tokens) >= 2 or _GROUP_HEADER_HINT_RE.search(r.text):
                 cur_top = min(cur_top, r.y0)
@@ -1078,10 +1327,7 @@ def _segment_page_tables(
         if i + 1 < len(full_bands):
             b_hdr = full_bands[i + 1]
             between_th = [r for r in rows if b_top.y - 2.0 <= r.origin_y <= b_hdr.y + 1.0]
-            has_big_in_th = any(
-                re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text)
-                for r in between_th for t in r.tokens
-            )
+            has_big_in_th = any(_has_data_amount_token(r) for r in between_th)
             hdr_ok = bool(between_th) and len(between_th) <= 6 and not has_big_in_th
             if hdr_ok and not any(_row_is_header_like(r) for r in between_th):
                 next_b_y = full_bands[i + 2].y if i + 2 < len(full_bands) else 1e9
@@ -1106,8 +1352,9 @@ def _segment_page_tables(
                                 bot_idx = j
                                 break
                             if after_rows and (after_rows[0].origin_y - b_cur.y >= 18.0) and not _row_has_numeric(after_rows[0]):
-                                bot_idx = j
-                                break
+                                if not _is_intable_subsection(b_cur, full_bands[j + 1], after_rows):
+                                    bot_idx = j
+                                    break
                             if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
                                 j += 1
                                 continue
@@ -1138,11 +1385,26 @@ def _segment_page_tables(
 
         # Pattern C: header-underline-only table (e.g. Ping An) where header sits immediately above b_top.
         if not matched_ab:
-            above_c = [r for r in rows if consumed_y + 1.0 < r.origin_y <= b_top.y + 1.0 and b_top.y - r.origin_y <= 52.0]
+            above_spans = [
+                b for b in bands
+                if consumed_y + 1.0 < b.y < b_top.y - 2.0
+                and b_top.y - b.y <= 140.0
+                and b.x0 >= content_x0 + 40.0
+            ]
+            if above_spans:
+                lookback_dist = min(160.0, max(52.0, b_top.y - min(b.y for b in above_spans) + 24.0))
+                lookback_slice = 10
+            else:
+                lookback_dist = 52.0
+                lookback_slice = 4
+            above_c = [
+                r for r in rows
+                if consumed_y + 1.0 < r.origin_y <= b_top.y + 1.0
+                and b_top.y - r.origin_y <= lookback_dist
+            ]
             hdr_c: list[VisualRow] = []
-            for r in reversed(above_c[-4:]):
-                has_big = any(re.match(r"^[（(]?[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]?$", t.text) for t in r.tokens)
-                if has_big or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
+            for r in reversed(above_c[-lookback_slice:]):
+                if _has_data_amount_token(r) or _is_break_line(r) or _UNIT_LINE_RE.search(r.text):
                     break
                 hdr_c.append(r)
             hdr_c.reverse()
@@ -1164,8 +1426,9 @@ def _segment_page_tables(
                                 bot_idx_c = j
                                 break
                             if after_rows and (after_rows[0].origin_y - b_cur.y >= 18.0) and not _row_has_numeric(after_rows[0]):
-                                bot_idx_c = j
-                                break
+                                if not _is_intable_subsection(b_cur, full_bands[j + 1], after_rows):
+                                    bot_idx_c = j
+                                    break
                             if before_cur and after_rows and any(_row_has_numeric(r) for r in after_rows):
                                 j += 1
                                 continue
@@ -1247,9 +1510,8 @@ def read_pdf(path: str | Path) -> DocumentModel:
         pages_meta: list[tuple[int, float, float, list[VisualRow], list[HLineBand]]] = []
         for pno in range(start_idx, end_idx + 1):
             page = doc[pno]
-            vrows = _extract_visual_rows(page)
-            bands = _extract_hlines(page) if vrows else []
-            pages_meta.append((pno, float(page.rect.width), float(page.rect.height), vrows, bands))
+            pw, ph, vrows, bands = _extract_page_visual_data(page)
+            pages_meta.append((pno, pw, ph, vrows, bands))
     finally:
         doc.close()
 

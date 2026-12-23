@@ -94,22 +94,23 @@ def _sum_check_for_rows(
 def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck]:
     checks: list[AuditCheck] = []
     rows = table.rows
-    asset_totals = _find_rows(rows, r"^(?:资产总计|totalassets)$")
-    liab_totals = _find_rows(rows, r"^(?:负债合计|totalliabilities)$")
+    asset_totals = _find_rows(rows, r"^(?:资产总计|资产合计|总资产|totalassets)$")
+    liab_totals = _find_rows(rows, r"^(?:负债合计|负债总计|总负债|totalliabilities)$")
     liab_eq_totals = _find_rows(
         rows,
         r"^(?:负债及股东权益总计|负债和股东权益总计|负债及所有者权益总计|负债和所有者权益总计|"
+        r"负债及权益总计|负债和权益总计|负债及权益合计|负债和权益合计|"
         r"totalequityandliabilities|totalliabilitiesandequity)$",
     )
     eq_parent_rows = _find_rows(
         rows,
-        r"^(?:归属于母公司(?:股东|所有者)权益合计|equityattributabletoowners)",
+        r"^(?:归属于母公司(?:股东|所有者)权益(?:合计)?|equityattributabletoowners)",
     )
     eq_all_totals = _find_rows(
         rows,
-        r"^(?:股东权益合计|所有者权益合计|totalequity)$",
+        r"^(?:股东权益合计|所有者权益合计|权益合计|权益总计|totalequity)$",
     )
-    minority_eq_rows = _find_rows(rows, r"^(?:少数股东权益|non[- ]?controllinginterests)$")
+    minority_eq_rows = _find_rows(rows, r"^(?:少数股东权益|非控制性权益|non[- ]?controllinginterests)$")
 
     # Handle PRC tables where BOTH parent-equity subtotal and total-equity row are titled "股东权益合计".
     eq_parent_row: TableRow | None = eq_parent_rows[0] if eq_parent_rows else None
@@ -124,18 +125,18 @@ def _check_balance_sheet(table: LogicalTable, tolerance: Decimal) -> list[AuditC
     liab_total = liab_totals[0] if liab_totals else None
     liab_eq_total = liab_eq_totals[0] if liab_eq_totals else None
 
-    # Locate section header for equity ("股东权益" / "Equity") if present.
+    # Locate section header for equity ("股东权益" / "权益" / "Equity") if present.
     equity_header_idx = -1
     for r in rows:
         norm = normalize_acct_label(r.label)
-        if r.is_section_header and norm in {"股东权益", "所有者权益", "equity"}:
+        if r.is_section_header and norm in {"股东权益", "所有者权益", "权益", "equity"}:
             equity_header_idx = r.row_idx
             break
 
     # Identify liability start index (after 资产总计 or after 负债 section header).
     liab_start_idx = (asset_total.row_idx + 1) if asset_total else 0
     for r in rows:
-        if r.is_section_header and normalize_acct_label(r.label) in {"负债", "liabilities"}:
+        if r.is_section_header and normalize_acct_label(r.label) in {"负债", "负债和权益", "负债及权益", "liabilities"}:
             if r.row_idx >= liab_start_idx:
                 liab_start_idx = r.row_idx + 1
                 break
@@ -298,6 +299,13 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
         hits = _find_rows(rows, pattern)
         return hits[0] if hits else None
 
+    def find_one_amt(pattern: str) -> TableRow | None:
+        hits = _find_rows(rows, pattern)
+        for h in hits:
+            if h.has_any_amount:
+                return h
+        return hits[0] if hits else None
+
     # PRC markers
     rev_tot = find_one(r"^营业收入$|^营业总收入$")
     exp_tot = find_one(r"^营业支出$|^营业总成本$|^营业总支出$")
@@ -320,13 +328,22 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
     parent_tci = find_one(r"^归属于母公司(?:股东|所有者)的综合收益总额$")
     mi_tci = find_one(r"^归属于少数股东的综合收益总额$")
 
-    # HKFRS / IFRS markers
-    ins_res = find_one(r"^insuranceserviceresult$")
-    en_pbt = find_one(r"^profitbefore(?:income)?tax$")
-    en_tax = find_one(r"^incometax(?:expense)?$")
-    en_np = find_one(r"^(?:net)?profitfortheyear$")
-    en_oci = find_one(r"^othercomprehensiveincomefortheyear$")
-    en_tci = find_one(r"^totalcomprehensiveincomefortheyear$")
+    # HKFRS / IFRS markers (English + Chinese)
+    ins_res = find_one_amt(r"^(?:insuranceserviceresult|保险服务业绩)$")
+    hk_rev_tot = find_one_amt(r"^(?:收入合计|营业总收入合计)$")
+    hk_exp_tot = find_one_amt(r"^(?:保险服务费用及其他费用合计|支出合计|费用合计)$")
+    en_pbt = find_one_amt(r"^(?:profitbefore(?:income)?tax|税前利润|除税前溢利|除税前利润)$")
+    en_tax = find_one_amt(r"^(?:incometax(?:expense)?|所得税费用|所得税)$")
+    en_np = find_one_amt(r"^(?:(?:net)?profitfortheyear|本年利润|年度溢利|本年净利润|净利润)$")
+    hk_oci_reclass = find_one_amt(r"^在后续期间可被?重分类至损益的其他综合收益净额$")
+    hk_oci_nonreclass = find_one_amt(r"^在后续期间不可重分类至损益的其他综合收益净额$")
+    en_oci = find_one_amt(
+        r"^(?:othercomprehensiveincomefortheyear|其他综合收益(?:的)?税后净额|"
+        r"本年其他综合收益(?:的)?税后净额|本年其他综合收益)$"
+    )
+    en_tci = find_one_amt(
+        r"^(?:totalcomprehensiveincomefortheyear|综合收益总额|本年综合收益总额|全面收益总额|本年全面收益总额)$"
+    )
 
     for col in table.amount_columns:
         cidx = col.col_idx
@@ -537,91 +554,207 @@ def _check_income_statement(table: LogicalTable, tolerance: Decimal) -> list[Aud
             if chk:
                 checks.append(chk)
 
-        # --- HKFRS / IFRS cascade ---
-        if ins_res and ins_res.values.get(cidx) is not None:
-            comps = [
-                (r, 1) for r in rows
-                if r.row_idx < ins_res.row_idx
-                and not r.is_section_header and not r.is_memo
-                and r.values.get(cidx) is not None
-            ]
-            chk = _sum_check_for_rows(
-                table=table, col=col, total_row=ins_res, components=comps,
-                category="主表内部勾稽", title="Insurance service result", tolerance=tolerance, id_tag="en_ins",
-            )
-            if chk:
-                checks.append(chk)
-
-        if en_pbt and en_pbt.values.get(cidx) is not None:
-            start_idx = ins_res.row_idx + 1 if ins_res else 0
-            comps = ([(ins_res, 1)] if ins_res else []) + [
-                (r, 1) for r in rows
-                if start_idx <= r.row_idx < en_pbt.row_idx
-                and not r.is_section_header and not r.is_memo
-                and r.values.get(cidx) is not None
-            ]
-            chk = _sum_check_for_rows(
-                table=table, col=col, total_row=en_pbt, components=comps,
-                category="主表内部勾稽", title="Profit before income tax", tolerance=tolerance, id_tag="en_pbt",
-            )
-            if chk:
-                checks.append(chk)
-
-        if en_np and en_pbt and en_tax:
-            tx_val = en_tax.values.get(cidx)
-            tx_sign = 1 if (is_signed or (tx_val is not None and tx_val < 0)) else -1
-            chk = _sum_check_for_rows(
-                table=table, col=col, total_row=en_np,
-                components=[(en_pbt, 1), (en_tax, tx_sign)],
-                category="主表内部勾稽", title="Net profit = PBT + Income tax", tolerance=tolerance, id_tag="en_np",
-            )
-            if chk:
-                checks.append(chk)
-
-        if en_oci and en_oci.values.get(cidx) is not None:
-            start_idx = (en_np.row_idx + 1) if (en_np and en_np.row_idx < en_oci.row_idx) else 0
-            comps = [
-                (r, 1) for r in rows
-                if start_idx <= r.row_idx < en_oci.row_idx
-                and not r.is_section_header and not r.is_memo
-                and r.values.get(cidx) is not None
-            ]
-            chk = _sum_check_for_rows(
-                table=table, col=col, total_row=en_oci, components=comps,
-                category="主表内部勾稽", title="Other comprehensive income", tolerance=tolerance, id_tag="en_oci",
-            )
-            if chk:
-                checks.append(chk)
-
-        if en_tci and en_np and en_oci:
-            chk = _sum_check_for_rows(
-                table=table, col=col, total_row=en_tci,
-                components=[(en_np, 1), (en_oci, 1)],
-                category="主表内部勾稽", title="Total comprehensive income", tolerance=tolerance, id_tag="en_tci",
-            )
-            if chk:
-                checks.append(chk)
-
-        # HKFRS attribution blocks ("Owners of the parent" + "Non-controlling interests").
-        for anchor, tag in ((en_np, "en_np_attr"), (en_tci, "en_tci_attr")):
-            if anchor is None or anchor.values.get(cidx) is None:
-                continue
-            owners = next(
-                (r for r in rows if r.row_idx > anchor.row_idx and re.search(r"ownersoftheparent", normalize_acct_label(r.label))),
-                None,
-            )
-            nci = next(
-                (r for r in rows if owners is not None and r.row_idx > owners.row_idx and re.search(r"non[- ]?controllinginterests", normalize_acct_label(r.label))),
-                None,
-            )
-            if owners and nci and owners.row_idx - anchor.row_idx <= 4 and nci.row_idx - owners.row_idx <= 2:
+        # --- HKFRS / IFRS cascade (English + Chinese; skip on PRC statements to avoid duplicates) ---
+        if prof_before is None and op_prof is None:
+            if ins_res and ins_res.values.get(cidx) is not None:
+                comps = [
+                    (r, 1) for r in rows
+                    if r.row_idx < ins_res.row_idx
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_subtotal and not r.is_total
+                    and r.values.get(cidx) is not None
+                ]
                 chk = _sum_check_for_rows(
-                    table=table, col=col, total_row=anchor,
-                    components=[(owners, 1), (nci, 1)],
-                    category="主表内部勾稽", title=f"{anchor.label} attribution", tolerance=tolerance, id_tag=tag,
+                    table=table, col=col, total_row=ins_res, components=comps,
+                    category="主表内部勾稽", title=f"{ins_res.label}小计" if re.search(r"[\u4e00-\u9fff]", ins_res.label) else "Insurance service result",
+                    tolerance=tolerance, id_tag="en_ins",
                 )
                 if chk:
                     checks.append(chk)
+
+            if hk_rev_tot and hk_rev_tot.values.get(cidx) is not None:
+                comps = [
+                    (r, 1) for r in rows
+                    if r.row_idx < hk_rev_tot.row_idx
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_subtotal and not r.is_total
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=hk_rev_tot, components=comps,
+                    category="主表内部勾稽", title=f"{hk_rev_tot.label}明细加总",
+                    tolerance=tolerance, id_tag="hk_rev",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if hk_exp_tot and hk_exp_tot.values.get(cidx) is not None:
+                e_start = (hk_rev_tot.row_idx + 1) if (hk_rev_tot and hk_rev_tot.row_idx < hk_exp_tot.row_idx) else 0
+                comps = [
+                    (r, 1) for r in rows
+                    if e_start <= r.row_idx < hk_exp_tot.row_idx
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_subtotal and not r.is_total
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=hk_exp_tot, components=comps,
+                    category="主表内部勾稽", title=f"{hk_exp_tot.label}明细加总",
+                    tolerance=tolerance, id_tag="hk_exp",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if en_pbt and en_pbt.values.get(cidx) is not None:
+                if ins_res and ins_res.row_idx < en_pbt.row_idx:
+                    start_idx = ins_res.row_idx + 1
+                    comps = [(ins_res, 1)] + [
+                        (r, 1) for r in rows
+                        if start_idx <= r.row_idx < en_pbt.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and r.values.get(cidx) is not None
+                    ]
+                elif hk_rev_tot and hk_exp_tot and hk_rev_tot.row_idx < hk_exp_tot.row_idx < en_pbt.row_idx:
+                    exp_v = hk_exp_tot.values.get(cidx)
+                    exp_sign = 1 if (is_signed or (exp_v is not None and exp_v <= 0)) else -1
+                    comps = [(hk_rev_tot, 1), (hk_exp_tot, exp_sign)] + [
+                        (r, 1) for r in rows
+                        if hk_exp_tot.row_idx < r.row_idx < en_pbt.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and r.values.get(cidx) is not None
+                    ]
+                else:
+                    comps = [
+                        (r, 1) for r in rows
+                        if r.row_idx < en_pbt.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and r.values.get(cidx) is not None
+                    ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=en_pbt, components=comps,
+                    category="主表内部勾稽",
+                    title=en_pbt.label if re.search(r"[\u4e00-\u9fff]", en_pbt.label) else "Profit before income tax",
+                    tolerance=tolerance, id_tag="en_pbt",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if en_np and en_pbt and en_tax and en_pbt.row_idx < en_np.row_idx:
+                tx_val = en_tax.values.get(cidx)
+                tx_sign = 1 if (is_signed or (tx_val is not None and tx_val < 0)) else -1
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=en_np,
+                    components=[(en_pbt, 1), (en_tax, tx_sign)],
+                    category="主表内部勾稽",
+                    title=f"{en_np.label}={en_pbt.label}+{en_tax.label}" if re.search(r"[\u4e00-\u9fff]", en_np.label) else "Net profit = PBT + Income tax",
+                    tolerance=tolerance, id_tag="en_np",
+                )
+                if chk:
+                    checks.append(chk)
+
+            for sub_row, sec_pat, tag in (
+                (hk_oci_reclass, r"在后续期间可被?重分类至损益的项目", "hk_oci_rc"),
+                (hk_oci_nonreclass, r"在后续期间不可重分类至损益的项目", "hk_oci_nr"),
+            ):
+                if sub_row is None or sub_row.values.get(cidx) is None:
+                    continue
+                sec_start = 0
+                for r in rows:
+                    if r.row_idx >= sub_row.row_idx:
+                        break
+                    rn = normalize_acct_label(r.label)
+                    if r.is_section_header and re.search(sec_pat, rn):
+                        sec_start = r.row_idx + 1
+                if sec_start == 0:
+                    prev_bounds = [
+                        r.row_idx + 1 for r in (en_np, hk_oci_reclass, hk_oci_nonreclass)
+                        if r is not None and r.row_idx < sub_row.row_idx
+                    ]
+                    sec_start = max(prev_bounds) if prev_bounds else 0
+                sub_comps = [
+                    (r, 1) for r in rows
+                    if sec_start <= r.row_idx < sub_row.row_idx
+                    and not r.is_section_header and not r.is_memo
+                    and not r.is_subtotal and not r.is_total
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=sub_row, components=sub_comps,
+                    category="主表内部勾稽", title=sub_row.label, tolerance=tolerance, id_tag=tag,
+                )
+                if chk:
+                    checks.append(chk)
+
+            if en_oci and en_oci.values.get(cidx) is not None:
+                if (
+                    hk_oci_reclass and hk_oci_nonreclass
+                    and hk_oci_reclass.row_idx < en_oci.row_idx
+                    and hk_oci_nonreclass.row_idx < en_oci.row_idx
+                    and hk_oci_reclass.values.get(cidx) is not None
+                    and hk_oci_nonreclass.values.get(cidx) is not None
+                ):
+                    comps = [(hk_oci_reclass, 1), (hk_oci_nonreclass, 1)]
+                else:
+                    start_idx = (en_np.row_idx + 1) if (en_np and en_np.row_idx < en_oci.row_idx) else 0
+                    comps = [
+                        (r, 1) for r in rows
+                        if start_idx <= r.row_idx < en_oci.row_idx
+                        and not r.is_section_header and not r.is_memo
+                        and not r.is_subtotal and not r.is_total
+                        and r.values.get(cidx) is not None
+                    ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=en_oci, components=comps,
+                    category="主表内部勾稽",
+                    title=en_oci.label if re.search(r"[\u4e00-\u9fff]", en_oci.label) else "Other comprehensive income",
+                    tolerance=tolerance, id_tag="en_oci",
+                )
+                if chk:
+                    checks.append(chk)
+
+            if en_tci and en_np and en_oci and en_np.row_idx < en_tci.row_idx and en_oci.row_idx < en_tci.row_idx:
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=en_tci,
+                    components=[(en_np, 1), (en_oci, 1)],
+                    category="主表内部勾稽",
+                    title=f"{en_tci.label}={en_np.label}+{en_oci.label}" if re.search(r"[\u4e00-\u9fff]", en_tci.label) else "Total comprehensive income",
+                    tolerance=tolerance, id_tag="en_tci",
+                )
+                if chk:
+                    checks.append(chk)
+
+            # HKFRS attribution blocks ("Owners of the parent" / "母公司股东" + "Non-controlling interests" / "非控制性权益"/"少数股东权益").
+            for anchor, tag in ((en_np, "en_np_attr"), (en_tci, "en_tci_attr")):
+                if anchor is None or anchor.values.get(cidx) is None:
+                    continue
+                owners = next(
+                    (
+                        r for r in rows
+                        if r.row_idx > anchor.row_idx
+                        and r.row_idx - anchor.row_idx <= 4
+                        and re.search(r"ownersoftheparent|^(?:母公司股东|本公司股东|归属于母公司股东)$", normalize_acct_label(r.label))
+                    ),
+                    None,
+                )
+                nci = next(
+                    (
+                        r for r in rows
+                        if owners is not None
+                        and r.row_idx > owners.row_idx
+                        and r.row_idx - owners.row_idx <= 2
+                        and re.search(r"non[- ]?controllinginterests|^(?:非控制性权益|少数股东权益|少数股东损益)$", normalize_acct_label(r.label))
+                    ),
+                    None,
+                )
+                if owners and nci:
+                    chk = _sum_check_for_rows(
+                        table=table, col=col, total_row=anchor,
+                        components=[(owners, 1), (nci, 1)],
+                        category="主表内部勾稽", title=f"{anchor.label} attribution" if not re.search(r"[\u4e00-\u9fff]", anchor.label) else f"{anchor.label}(归母+非控制性权益)",
+                        tolerance=tolerance, id_tag=tag,
+                    )
+                    if chk:
+                        checks.append(chk)
     return checks
 
 
@@ -633,20 +766,37 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
         hits = _find_rows(rows, pattern)
         return hits[0] if hits else None
 
+    def find_one_amt(pattern: str) -> TableRow | None:
+        hits = _find_rows(rows, pattern)
+        for h in hits:
+            if h.has_any_amount:
+                return h
+        return hits[0] if hits else None
+
     # PRC & HKFRS cash flow milestones
     op_in = find_one(r"^经营活动现金流入小计$")
     op_out = find_one(r"^经营活动现金流出小计$")
-    op_net = find_one(r"^经营活动.*现金流量净额$|^netcash(?:flows?)?.*operating")
+    op_net = find_one_amt(r"^经营活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*operating")
     inv_in = find_one(r"^投资活动现金流入小计$")
     inv_out = find_one(r"^投资活动现金流出小计$")
-    inv_net = find_one(r"^投资活动.*现金流量净额$|^netcash(?:flows?)?.*investing")
+    inv_net = find_one_amt(r"^投资活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*investing")
     fin_in = find_one(r"^筹资活动现金流入小计$")
     fin_out = find_one(r"^筹资活动现金流出小计$")
-    fin_net = find_one(r"^筹资活动.*现金流量净额$|^netcash(?:flows?)?.*financing")
-    fx_eff = find_one(r"汇率变动对现金(?:及现金等价物)?的影响|effects?offoreignexchangerate|effects?ofexchangerate|exchangeratedifferences")
-    net_inc = find_one(r"^现金及现金等价物净(?:增加|减少)额$|^netincrease(?:/\(decrease\))?incash|^net(?:increase|decrease)incash")
-    open_bal = find_one(r"(?:年初|期初)现金及现金等价物余额|cashandcashequivalentsat(?:the)?beginning")
-    close_bal = find_one(r"(?:年末|期末)现金及现金等价物余额|cashandcashequivalentsat(?:the)?end")
+    fin_net = find_one_amt(r"^(?:筹资|融资)活动.*现金(?:流量)?净额$|^netcash(?:flows?)?.*financing")
+    fx_eff = find_one_amt(
+        r"汇率变动(?:对现金(?:及现金等价物)?)?的影响|"
+        r"effects?offoreignexchangerate|effects?ofexchangerate|exchangeratedifferences"
+    )
+    net_inc = find_one_amt(
+        r"^现金及现金等价物(?:净)?(?:增加|减少)(?:[╱/][（(]?(?:减少|增加)[)）]?)?净?额$|"
+        r"^netincrease(?:/\(decrease\))?incash|^net(?:increase|decrease)incash"
+    )
+    open_bal = find_one_amt(r"(?:年初|期初)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?beginning")
+    close_bal = find_one_amt(r"(?:年末|期末)(?:的)?现金及现金等价物(?:余额)?|cashandcashequivalentsat(?:the)?end")
+    cf_before_wc = find_one_amt(
+        r"^营运资本变动前的经营活动现金流量$|^operatingcashflows?before(?:movementsin)?workingcapital"
+    )
+    cf_from_ops = find_one_amt(r"^经营活动产生的现金$|^cash(?:generatedfrom|usedin)operations")
 
     # Activity section start boundaries (for detail sums when inflow/outflow subtotals exist or direct HKFRS).
     def find_sec_start(pattern: str, fallback: int) -> int:
@@ -656,14 +806,85 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
                 return r.row_idx + 1
         return fallback
 
-    op_start = find_sec_start(r"经营活动|operatingactivities", 0)
-    inv_start = find_sec_start(r"投资活动|investingactivities", (op_net.row_idx + 1) if op_net else 0)
-    fin_start = find_sec_start(r"筹资活动|financingactivities", (inv_net.row_idx + 1) if inv_net else 0)
+    op_sec_idx = find_sec_start(r"经营活动|operatingactivities", -1)
+    inv_sec_idx = find_sec_start(r"投资活动|investingactivities", -1)
+    fin_sec_idx = find_sec_start(r"筹资活动|融资活动|financingactivities", -1)
+
+    # Generic "小计" fallback for HKEX Chinese cash flow sections.
+    if op_net is None and op_sec_idx >= 0:
+        upper = min(
+            [idx for idx in (inv_sec_idx, fin_sec_idx, net_inc.row_idx if net_inc else -1) if idx >= op_sec_idx],
+            default=len(rows),
+        )
+        subs = [r for r in rows if op_sec_idx <= r.row_idx < upper and r.has_any_amount and normalize_acct_label(r.label) == "小计"]
+        if subs:
+            op_net = subs[-1]
+    if inv_net is None and inv_sec_idx >= 0:
+        upper = min(
+            [idx for idx in (fin_sec_idx, net_inc.row_idx if net_inc else -1) if idx >= inv_sec_idx],
+            default=len(rows),
+        )
+        subs = [r for r in rows if inv_sec_idx <= r.row_idx < upper and r.has_any_amount and normalize_acct_label(r.label) == "小计"]
+        if subs:
+            inv_net = subs[-1]
+    if fin_net is None and fin_sec_idx >= 0:
+        upper = min(
+            [idx for idx in (fx_eff.row_idx if fx_eff else -1, net_inc.row_idx if net_inc else -1) if idx >= fin_sec_idx],
+            default=len(rows),
+        )
+        subs = [r for r in rows if fin_sec_idx <= r.row_idx < upper and r.has_any_amount and normalize_acct_label(r.label) == "小计"]
+        if subs:
+            fin_net = subs[-1]
+
+    op_start = op_sec_idx if op_sec_idx >= 0 else 0
+    inv_start = inv_sec_idx if inv_sec_idx >= 0 else ((op_net.row_idx + 1) if op_net else 0)
+    fin_start = fin_sec_idx if fin_sec_idx >= 0 else ((inv_net.row_idx + 1) if inv_net else 0)
 
     is_signed = table.is_signed_expense_presentation
 
     for col in table.amount_columns:
         cidx = col.col_idx
+        # Indirect-method operating milestones (e.g., HKFRS Chinese cash flow statements).
+        if op_net and not (op_in and op_out):
+            if cf_before_wc and op_start <= cf_before_wc.row_idx < op_net.row_idx and cf_before_wc.values.get(cidx) is not None:
+                wc_comps = [
+                    (r, 1) for r in rows
+                    if op_start <= r.row_idx < cf_before_wc.row_idx
+                    and not r.is_section_header and not r.is_memo and not r.is_subtotal
+                    and (
+                        not r.is_total
+                        or bool(re.search(
+                            r"^(?:税前利润|除税前溢利|除税前利润|利润总额|净利润|本年利润|年度溢利|profitbefore(?:income)?tax|(?:net)?profitfortheyear)$",
+                            normalize_acct_label(r.label),
+                        ))
+                    )
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=cf_before_wc, components=wc_comps,
+                    category="主表内部勾稽", title=cf_before_wc.label, tolerance=tolerance, id_tag="cf_before_wc",
+                )
+                if chk:
+                    checks.append(chk)
+            if (
+                cf_before_wc and cf_from_ops
+                and cf_before_wc.row_idx < cf_from_ops.row_idx < op_net.row_idx
+                and cf_before_wc.values.get(cidx) is not None
+                and cf_from_ops.values.get(cidx) is not None
+            ):
+                ops_comps = [(cf_before_wc, 1)] + [
+                    (r, 1) for r in rows
+                    if cf_before_wc.row_idx < r.row_idx < cf_from_ops.row_idx
+                    and not r.is_section_header and not r.is_memo and not r.is_subtotal and not r.is_total
+                    and r.values.get(cidx) is not None
+                ]
+                chk = _sum_check_for_rows(
+                    table=table, col=col, total_row=cf_from_ops, components=ops_comps,
+                    category="主表内部勾稽", title=cf_from_ops.label, tolerance=tolerance, id_tag="cf_from_ops",
+                )
+                if chk:
+                    checks.append(chk)
+
         for act_name, start_idx, sub_in, sub_out, net_row in (
             ("经营活动", op_start, op_in, op_out, op_net),
             ("投资活动", inv_start, inv_in, inv_out, inv_net),
@@ -708,12 +929,27 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
                     if chk:
                         checks.append(chk)
                 else:
-                    comps = [
-                        (r, 1) for r in rows
-                        if start_idx <= r.row_idx < net_row.row_idx
-                        and not r.is_section_header and not r.is_memo and not r.is_subtotal and not r.is_total
-                        and r.values.get(cidx) is not None
-                    ]
+                    if act_name == "经营活动" and cf_from_ops and start_idx <= cf_from_ops.row_idx < net_row.row_idx and cf_from_ops.values.get(cidx) is not None:
+                        comps = [(cf_from_ops, 1)] + [
+                            (r, 1) for r in rows
+                            if cf_from_ops.row_idx < r.row_idx < net_row.row_idx
+                            and not r.is_section_header and not r.is_memo and not r.is_subtotal and not r.is_total
+                            and r.values.get(cidx) is not None
+                        ]
+                    elif act_name == "经营活动" and cf_before_wc and start_idx <= cf_before_wc.row_idx < net_row.row_idx and cf_before_wc.values.get(cidx) is not None:
+                        comps = [(cf_before_wc, 1)] + [
+                            (r, 1) for r in rows
+                            if cf_before_wc.row_idx < r.row_idx < net_row.row_idx
+                            and not r.is_section_header and not r.is_memo and not r.is_subtotal and not r.is_total
+                            and r.values.get(cidx) is not None
+                        ]
+                    else:
+                        comps = [
+                            (r, 1) for r in rows
+                            if start_idx <= r.row_idx < net_row.row_idx
+                            and not r.is_section_header and not r.is_memo and not r.is_subtotal and not r.is_total
+                            and r.values.get(cidx) is not None
+                        ]
                     chk = _sum_check_for_rows(
                         table=table, col=col, total_row=net_row, components=comps,
                         category="主表内部勾稽", title=f"{act_name}现金流量净额(明细加总)", tolerance=tolerance, id_tag=f"{act_name}_net_direct",
@@ -723,9 +959,11 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
 
         if net_inc and net_inc.values.get(cidx) is not None:
             comps = []
-            for r in (op_net, inv_net, fin_net, fx_eff):
+            for r in (op_net, inv_net, fin_net):
                 if r and r.values.get(cidx) is not None:
                     comps.append((r, 1))
+            if fx_eff and fx_eff.row_idx < net_inc.row_idx and fx_eff.values.get(cidx) is not None:
+                comps.append((fx_eff, 1))
             if len(comps) >= 2:
                 chk = _sum_check_for_rows(
                     table=table, col=col, total_row=net_inc, components=comps,
@@ -735,10 +973,20 @@ def _check_cash_flow(table: LogicalTable, tolerance: Decimal) -> list[AuditCheck
                     checks.append(chk)
 
         if close_bal and open_bal and net_inc:
+            close_comps = [(open_bal, 1), (net_inc, 1)]
+            if (
+                fx_eff
+                and net_inc.row_idx < fx_eff.row_idx < close_bal.row_idx
+                and fx_eff.values.get(cidx) is not None
+            ):
+                close_comps.append((fx_eff, 1))
+                close_title = "期末现金及现金等价物余额=期初+净增加额+汇率影响"
+            else:
+                close_title = "期末现金及现金等价物余额=期初+净增加额"
             chk = _sum_check_for_rows(
                 table=table, col=col, total_row=close_bal,
-                components=[(open_bal, 1), (net_inc, 1)],
-                category="主表内部勾稽", title="期末现金及现金等价物余额=期初+净增加额", tolerance=tolerance, id_tag="cf_close",
+                components=close_comps,
+                category="主表内部勾稽", title=close_title, tolerance=tolerance, id_tag="cf_close",
             )
             if chk:
                 checks.append(chk)
@@ -756,7 +1004,7 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
     parent_sub_col: TableColumn | None = None
     for c in amt_cols:
         joined = normalize_acct_label(" ".join(c.header_path))
-        if c.is_total_col or re.search(r"股东权益合计|所有者权益合计|totalequity$", joined):
+        if c.is_total_col or re.search(r"股东权益合计|所有者权益合计|权益合计|权益总计|totalequity$", joined):
             total_eq_col = c
         elif re.search(r"归属于母公司.*小计|equityattributabletoowners|subtotal", joined):
             parent_sub_col = c
@@ -881,12 +1129,24 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
                 valid_between = [r for r in between if r.values.get(cidx) is not None]
                 if not valid_between:
                     continue
+                tci_summary_rows = [
+                    r for r in valid_between
+                    if re.search(r"^(?:本年)?(?:综合收益总额|全面收益总额)|^totalcomprehensiveincome", normalize_acct_label(r.label))
+                ]
                 min_ind = min(r.indent for r in valid_between)
                 top_between = []
                 in_profit_dist = False
                 profit_dist_ind = 0
                 for r in valid_between:
                     rn = normalize_acct_label(r.label)
+                    if any(
+                        0 < tci_r.row_idx - r.row_idx <= 3
+                        for tci_r in tci_summary_rows
+                    ) and re.search(
+                        r"^(?:本年)?净利润$|^(?:本年)?年度溢利$|^本年利润$|^其他综合收益|^(?:net)?profitfortheyear$|^othercomprehensiveincome",
+                        rn,
+                    ):
+                        continue
                     is_pd_child = bool(re.search(r"^(?:提取盈余公积|提取一般风险准备|对股东|对所有者|其他利润分配|appropriation)", rn))
                     if is_pd_child and in_profit_dist:
                         continue
@@ -897,9 +1157,9 @@ def _check_equity_changes(table: LogicalTable, tolerance: Decimal) -> list[Audit
                         continue
                     if in_profit_dist and r.indent <= profit_dist_ind and not is_pd_child:
                         in_profit_dist = False
-                    if r.indent > min_ind and any(
+                    if r.indent > min_ind + 40 and any(
                         re.search(r"综合收益总额|利润分配|所有者投入|与所有者", normalize_acct_label(p.label))
-                        and p.indent < r.indent and p.row_idx < r.row_idx
+                        and p.indent + 40 < r.indent and p.row_idx < r.row_idx
                         for p in valid_between
                     ):
                         continue

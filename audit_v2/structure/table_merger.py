@@ -24,11 +24,33 @@ def _column_signature(table: LogicalTable) -> list[tuple[str, str, str, str]]:
     ]
 
 
+_OPENING_ROW_RE = re.compile(r"1月1日|年初余额|期初余额|at1january", re.IGNORECASE)
+_CLOSING_ROW_RE = re.compile(r"12月31日|年末余额|期末余额|at31december", re.IGNORECASE)
+
+
 def _can_merge_pair(prev: LogicalTable, curr: LogicalTable) -> bool:
     if prev.region != curr.region:
         return False
-    # Never merge separate equity change tables (different years/column widths).
+    # Allow merging a single reporting year's equity change table split vertically across consecutive pages,
+    # while never merging separate years or differing column layouts.
     if prev.statement_type == "股东权益变动表" or curr.statement_type == "股东权益变动表":
+        if (
+            prev.region == "main"
+            and prev.statement_type == "股东权益变动表"
+            and curr.statement_type == "股东权益变动表"
+            and prev.scope == curr.scope
+            and len(prev.amount_columns) == len(curr.amount_columns) >= 4
+            and curr.phys_table_nos[0] - prev.phys_table_nos[-1] <= 1
+        ):
+            prev_has_open = any(not r.is_section_header and _OPENING_ROW_RE.search(compact(r.label)) for r in prev.rows)
+            prev_has_close = any(not r.is_section_header and _CLOSING_ROW_RE.search(compact(r.label)) for r in prev.rows)
+            curr_has_open = any(not r.is_section_header and _OPENING_ROW_RE.search(compact(r.label)) for r in curr.rows)
+            if prev_has_open and not prev_has_close and not curr_has_open:
+                prev_years = {c.period.year for c in prev.columns if c.period.year}
+                curr_years = {c.period.year for c in curr.columns if c.period.year}
+                if prev_years and curr_years and prev_years != curr_years:
+                    return False
+                return True
         return False
     if len(prev.amount_columns) != len(curr.amount_columns) or not prev.amount_columns:
         return False
