@@ -112,6 +112,7 @@ jobs:
           if zips:
               zip_path = zips[0]
           elif parts:
+              assert (vol_dir / "MergeAndStart.bat").is_file(), "Missing MergeAndStart.bat for split package"
               tmp = Path(tempfile.gettempdir()) / "joined_verify.zip"
               with tmp.open("wb") as out:
                   for p in parts:
@@ -138,17 +139,21 @@ jobs:
           pyz = ZlibArchiveReader(str(tmp_pyz))
           required_modules = [
               "audit_v2.pipeline",
+              "audit_v2.adapters.pdf_reader",
               "audit_v2.checks.l1_main_statements",
               "audit_v2.checks.l2_main_to_note",
               "audit_v2.checks.l3_note_tables",
               "audit_v2.integration.envelope_adapter",
+              "pymupdf",
           ]
           missing = [m for m in required_modules if m not in pyz.toc]
           assert not missing, f"Missing modules in EXE PYZ: {missing}"
           carchive_entries = [str(k).replace("\\", "/").lower() for k in reader.toc]
           lxml_pyd = [k for k in carchive_entries if k.startswith("lxml/etree") and k.endswith(".pyd")]
           assert lxml_pyd, f"Missing compiled lxml.etree .pyd binary in EXE CArchive; lxml entries={[k for k in carchive_entries if 'lxml' in k][:10]}"
-          print(f"PYZ & BINARY VERIFIED: all required audit_v2 modules present, lxml binary={lxml_pyd}.")
+          mupdf_bins = [k for k in carchive_entries if "mupdf" in k and (k.endswith(".pyd") or k.endswith(".dll"))]
+          assert mupdf_bins, f"Missing compiled PyMuPDF native binary (.pyd/.dll) in EXE CArchive; matches={[k for k in carchive_entries if 'pymupdf' in k or 'fitz' in k][:10]}"
+          print(f"PYZ & BINARY VERIFIED: all required audit_v2/pymupdf modules present, lxml binary={lxml_pyd}, mupdf binaries={mupdf_bins[:5]}.")
 
           sha_file = vol_dir / "SHA256SUMS.txt"
           if sha_file.is_file():

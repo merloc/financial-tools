@@ -24,7 +24,7 @@ $SpecDirectory = Join-Path $env:TEMP "annual-check-pyi-spec"
 $OcrDirectory = Join-Path $ProjectRoot "产出\tesseract-runtime"
 $TemplatePath = Join-Path $ProjectRoot "样板\新华保险_2025年度_勾稽底稿.xlsx"
 
-& $Python -c "import PyInstaller, fitz, docx, lxml, openpyxl, audit_v2; print('Build dependencies OK')"
+& $Python -c "import PyInstaller, pymupdf, fitz, docx, lxml, openpyxl, audit_v2; print('Build dependencies OK')"
 if ($LASTEXITCODE -ne 0) {
     throw "Build dependencies are missing. Install requirements-build.txt first."
 }
@@ -41,8 +41,10 @@ $PyiArgs = @(
     "--collect-submodules", "lxml",
     "--collect-binaries", "lxml",
     "--hidden-import", "lxml._elementpath",
+    "--hidden-import", "audit_v2.adapters.pdf_reader",
     "--hidden-import", "audit_v2.integration.envelope_adapter",
     "--hidden-import", "audit_v2.pipeline",
+    "--hidden-import", "pymupdf",
     "--exclude-module", "numpy",
     "--exclude-module", "onnxruntime",
     "--exclude-module", "pymupdf4llm",
@@ -131,7 +133,7 @@ SHA-256：$ArchiveSha
 1. 将 $PackageBase 解压到本地任意文件夹。
 2. 双击 AnnualReportCheck.exe 启动工作台（无需预装 Python）。
 3. 处理扫描版 PDF 时按弹窗提示按需下载 OCR 组件；拒绝不影响 Word 与文本型 PDF。
-4. Word (.docx) 默认启用 V2 结构化原生审计引擎（纯离线、秒级出结果）。
+4. Word (.docx) 与原生文本型 PDF 默认启用 V2 结构化审计引擎（纯离线、秒级出结果）；扫描件或数字字体缺失的 PDF 自动回退 OCR 流程。
 "@
     [System.IO.File]::WriteAllText((Join-Path $VolumeDirectory "README-邮件使用说明.txt"), $EmailReadme, [System.Text.UTF8Encoding]::new($false))
     Write-Host "Single-file EXE email package created: $DeliveredZip ($ArchiveSize bytes)"
@@ -173,7 +175,7 @@ set "ROOT=%~dp0"
 set "ZIP_PATH=%ROOT%$PackageBase"
 set "EXTRACT_DIR=%ROOT%$PackageStem"
 echo Joining package parts...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "`$parts = @(Get-ChildItem -LiteralPath '%ROOT%' -Filter '$PackageBase.part.*' -File | Sort-Object Name); if (`$parts.Count -lt 2) { throw 'Download all package parts first.' }; `$out = [IO.File]::Create('%ZIP_PATH%'); try { foreach (`$p in `$parts) { `$in = [IO.File]::OpenRead(`$p.FullName); try { `$in.CopyTo(`$out) } finally { `$in.Dispose() } } } finally { `$out.Dispose() }; `$actual = (Get-FileHash -LiteralPath '%ZIP_PATH%' -Algorithm SHA256).Hash.ToLower(); if (`$actual -ne '$ArchiveSha') { throw 'Package SHA256 mismatch.' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "`$parts = @(Get-ChildItem -LiteralPath '%ROOT%' -Filter '$PackageBase.part.*' -File | Sort-Object Name); if (`$parts.Count -lt 2) { throw 'Download all package parts first.' }; `$out = [IO.File]::Create('%ZIP_PATH%'); try { foreach (`$p in `$parts) { `$in = [IO.File]::OpenRead(`$p.FullName); try { `$in.CopyTo(`$out) } finally { `$in.Dispose() } } } finally { `$out.Dispose() }; `$sha = [System.Security.Cryptography.SHA256]::Create(); `$fs = [IO.File]::OpenRead('%ZIP_PATH%'); try { `$actual = ([BitConverter]::ToString(`$sha.ComputeHash(`$fs))).Replace('-', '').ToLower() } finally { `$fs.Dispose(); `$sha.Dispose() }; if (`$actual -ne '$ArchiveSha') { throw 'Package SHA256 mismatch.' }"
 if errorlevel 1 (
     echo Join or checksum verification failed.
     pause
